@@ -1,0 +1,43 @@
+# Use Para Atualizar Tema e Componentes UI
+
+## Tema
+
+- A paleta inteira sai da primária da integração **Tema** (`deriveTheme` da lib), aplicada no layout raiz
+  (`src/features/theme/palette.ts`). Primária de fábrica: laranja `#ea580c` (`DEFAULT_PRIMARY` em
+  `src/lib/theme/assets.ts`), provisória até o dono escolher a marca.
+- Modos Claro e Escuro por pessoa (`ThemeModeToggle`, cookie `tema-modo`); a variante `dark:` segue o `data-theme`.
+- Cores só por tokens (`bg-background`, `bg-card`, `text-muted-foreground`, `bg-primary`, `text-primary-text`,
+  `bg-primary-subtle`, `bg-panel`...). Transparência com `bg-primary/15` ou
+  `color-mix(in_oklab,var(--primary)_18%,transparent)`. Nunca hex nem `hsl(var(--x))` na interface; cor fixa só com
+  par `dark:`. Confira toda tela nova nos dois modos.
+- Tokens ligados ao Tailwind em `src/app/globals.css`.
+
+## Marca
+
+- Arquivos de fábrica em `public/brand/`: `logo.svg` (texto claro, modo Escuro), `logo-claro.svg` (texto escuro, modo
+  Claro) e `icone.svg` (favicon e menu recolhido). São provisórios: um "F" sobre quadrado laranja e o nome FomIA.
+- Logos enviados em `/integracoes` › Tema ficam no Storage S3 (`/api/tema/assets/{logo,logoClaro,icone}`) e valem no
+  lugar dos de fábrica. Exiba sempre por `ThemeLogo`.
+
+## Componentes
+
+- Base: Shadcn/Radix em `src/components/ui`, mais `list`, `motion`, `feedback`, `form-page` e `wizard`; crie
+  wrappers por composição.
+- Casca com rail lateral em `src/features/layout`; itens do menu em `src/features/layout/navigation.ts` (`APP_NAV`).
+- Componentes com responsabilidade única, até ~200 linhas. Ícones só de lucide-react; toasts só de sonner.
+- Componente de lib sem `"use client"` entra por um wrapper cliente, nunca direto num Server Component.
+- Controle deslizante (planejado para a geração de receitas): use o `@radix-ui/react-slider` já instalado.
+
+## Estados de tela
+
+- Carregamento com skeleton que acompanha a estrutura final; vazio com ícone + texto + ação; erro com
+  "Tentar novamente"; confirmação em ações críticas.
+
+## Animações
+
+- Framer Motion (`src/components/motion`) para entrada/saída e trocas de estado, 150–300 ms, respeitando
+  `prefers-reduced-motion`.
+
+## Formulários
+
+- react-hook-form com o mesmo schema Zod da API e mensagens em pt-BR.

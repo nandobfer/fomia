@@ -1,0 +1,7 @@
+# Aplicado junto do docker-compose.yml pelo deploy (-f docker-compose.yml -f docker-compose.deploy.yml).
+# Fixa a imagem construída no GitHub Actions e impede build/pull no servidor:
+# docker compose ... -p <projeto> up -d --no-build --pull never app
+services:
+  app:
+    image: ${FOMIA_IMAGE:?defina FOMIA_IMAGE (repositório:tag)}
+    pull_policy: never

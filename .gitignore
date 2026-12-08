@@ -1,0 +1,20 @@
+# Ambiente
+.env
+.env.*
+!.env.example
+
+# Dependências e build
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Sistema
+.DS_Store
+*.log
+
+# Worktrees do desenvolvimento agêntico (prévias do Opex)
+/worktrees/

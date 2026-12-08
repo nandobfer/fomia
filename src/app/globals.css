@@ -1,0 +1,173 @@
+@import "tailwindcss";
+/* Componentes do @engramind/client (aba Memórias do Engramind): o Tailwind gera as classes que ele usa. */
+@source "../../node_modules/@engramind/client/dist";
+/* Central de integrações (@nandobfer/integracoes): lista, páginas, campos, rotinas, logs e módulos. */
+@source "../../node_modules/@nandobfer/integracoes/dist";
+
+/* Variante `dark:` pelo modo da pessoa (`data-theme` no <html>, integração Tema), nunca pelo sistema. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Cores do Tema (`@nandobfer/integracoes/tema`): o layout raiz injeta `THEME_BRIDGE_CSS` + `themeCss(deriveTheme(...))`,
+ * que definem os tokens abaixo como cores completas (os dois modos por `light-dark()`), todos derivados da primária
+ * salva. Aqui só se ligam ao Tailwind (`bg-primary`, `bg-primary/15`...). Nada de `var(--x))`.
+ */
+@theme inline {
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-text: var(--primary-text);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-panel: var(--panel);
+  --color-panel-glow: var(--panel-glow);
+
+  /* Menu lateral (destaque na primária). */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+
+  /* Formatação do markdown. */
+  --color-md-heading: var(--md-heading);
+  --color-md-strong: var(--md-strong);
+  --color-md-code: var(--md-code);
+  --color-md-quote: var(--md-quote);
+  --color-agent-tool: var(--agent-tool);
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+}
+
+@theme {
+  /* Cores SEMÂNTICAS fixas (não são de marca). */
+  --color-success: #22c55e;
+  --color-warning: #fbbf24;
+  --color-danger: #ef4444;
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+
+  @keyframes accordion-down {
+    from { height: 0; }
+    to { height: var(--radix-accordion-content-height); }
+  }
+  @keyframes accordion-up {
+    from { height: var(--radix-accordion-content-height); }
+    to { height: 0; }
+  }
+}
+
+@utility container {
+  margin-inline: auto;
+  padding-inline: 2rem;
+  @media (width >= --theme(--breakpoint-lg)) {
+    max-width: --theme(--breakpoint-lg);
+  }
+  @media (width >= --theme(--breakpoint-xl)) {
+    max-width: --theme(--breakpoint-xl);
+  }
+  @media (width >= --theme(--breakpoint-2xl)) {
+    max-width: --theme(--breakpoint-2xl);
+  }
+}
+
+
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+}
+
+@layer base {
+  /*
+   * Fora do Tema: raio, cores extras dos gráficos (as `--chart-1..6` vêm do Tema) e as do markdown, nos dois modos.
+   */
+  :root {
+    --radius: 0.5rem;
+    /* Cores extras das linhas dos gráficos (uma cor distinta por série). */
+    --chart-7: #fb923c;
+    --chart-8: #60a5fa;
+    --chart-9: #f87171;
+    --chart-10: #a3e635;
+    /* Cores por significado das séries dos agentes. */
+    --chart-positive-1: #34d399;
+    --chart-positive-2: #38bdf8;
+    --chart-info-1: var(--primary);
+    --chart-info-2: #f472b6;
+    --chart-info-3: var(--muted-foreground);
+    --chart-negative-1: #f87171;
+    --chart-negative-2: #fb923c;
+    --chart-negative-3: #facc15;
+    /* Markdown: títulos na cor da marca, negrito/marcadores âmbar, código verde, citação e ferramentas ciano. */
+    --md-heading: var(--primary-text);
+    --md-strong: light-dark(#b45309, #fbbf24);
+    --md-code: light-dark(#047857, #34d399);
+    --md-quote: light-dark(#0e7490, #22d3ee);
+    --agent-tool: light-dark(#0e7490, #22d3ee);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-sans);
+  }
+  button {
+    cursor: pointer;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 45%, transparent);
+  }
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--primary) 35%, transparent);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--primary) 55%, transparent);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

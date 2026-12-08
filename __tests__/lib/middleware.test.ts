@@ -1,0 +1,41 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+
+const getToken = vi.fn()
+vi.mock("next-auth/jwt", () => ({ getToken: (...args: unknown[]) => getToken(...args) }))
+
+const { default: middleware, isPublicRoute } = await import("@/proxy")
+
+const request = (path: string) => new NextRequest(new URL(path, "http://app.test"))
+
+describe("proxy de autenticação", () => {
+    beforeEach(() => getToken.mockReset())
+
+    it("rotas públicas passam sem sessão", async () => {
+        getToken.mockResolvedValue(null)
+        for (const path of ["/", "/termos", "/privacidade", "/sign-in", "/api/health", "/api/tema/assets/logo", "/api/engramind/webhook", "/api/v1/whoami", "/api/openapi.json"]) {
+            expect(isPublicRoute(path)).toBe(true)
+            expect((await middleware(request(path))).headers.get("location")).toBeNull()
+        }
+    })
+
+    it("página sem sessão vai para a entrada levando o destino", async () => {
+        getToken.mockResolvedValue(null)
+        const response = await middleware(request("/administracao/usuarios"))
+        expect(response.status).toBe(307)
+        expect(response.headers.get("location")).toBe("http://app.test/sign-in?callbackUrl=%2Fadministracao%2Fusuarios")
+    })
+
+    it("API sem sessão responde 401 em JSON", async () => {
+        getToken.mockResolvedValue(null)
+        const response = await middleware(request("/api/users"))
+        expect(response.status).toBe(401)
+        expect(await response.json()).toMatchObject({ success: false, code: "UNAUTHENTICATED" })
+    })
+
+    it("com sessão, a tela de entrada manda para o destino seguro", async () => {
+        getToken.mockResolvedValue({ id: "665f00000000000000000001" })
+        const response = await middleware(request("/sign-in?callbackUrl=https://evil.com"))
+        expect(response.headers.get("location")).toBe("http://app.test/inicio")
+    })
+})
