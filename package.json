@@ -24,7 +24,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@engramind/client": "0.14.0",
     "@hookform/resolvers": "^5.2.2",
-    "@nandobfer/integracoes": "github:nandobfer/integracoes#v0.11.0",
+    "@nandobfer/integracoes": "github:nandobfer/integracoes#v0.27.3",
     "@nandobfer/perfix": "github:nandobfer/Perfix#2ceef0948fcbc99f6943589048b365665912def8",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",
