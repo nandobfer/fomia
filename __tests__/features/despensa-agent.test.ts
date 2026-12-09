@@ -52,6 +52,17 @@ describe("resposta do agente", () => {
         expect(item!.nutricional.sodioMg).toBeNull()
     })
 
+    it("item com mais de 50 fotos válidas abre a conferência com todas", () => {
+        const ids = Array.from({ length: 60 }, (_, i) => `F${i}`)
+        const [item] = readAgentAnswer(JSON.stringify({ itens: [{ nome: "Café", quantidade: 1, unidade: "unidade", fotos: ids }] }), ids, key)
+        expect(item!.fotos).toHaveLength(60)
+    })
+
+    it("quantidade pequena positiva não vira zero", () => {
+        const [item] = readAgentAnswer('{"itens":[{"nome":"Sal","quantidade":0.0004,"unidade":"kg"}]}', [], key)
+        expect(item!.quantidade).toBe(0.0004)
+    })
+
     it("lista vazia é 'nenhum item'", () => {
         expect(readAgentAnswer('{"itens": []}', [], key)).toEqual([])
     })

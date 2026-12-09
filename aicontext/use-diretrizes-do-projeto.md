@@ -100,7 +100,8 @@ das fotos da despensa (até 10 MB cada, uma por requisição). Um proxy na frent
 ## Pendências
 
 - Lista final de opções de restrição/preferência das receitas: TBD.
-- `@nandobfer/integracoes`: exportar o catálogo de modelos no servidor e `inputModalities` de todos os provedores, para
-  o servidor barrar um modelo sem imagem no Agente de Despensa (hoje só a tela filtra).
+- `@nandobfer/integracoes`: informar `inputModalities` de todos os provedores (hoje só OpenCode Go e Command Code), para
+  o Agente de Despensa barrar no servidor também os modelos de Gemini, OpenAI, Anthropic, Gateway e customizados que
+  não leem imagem (sem a informação, eles passam com o aviso de modalidade desconhecida).
 - Domínio público e TLS: TBD.
 - Pipeline do GitHub Actions: TBD.

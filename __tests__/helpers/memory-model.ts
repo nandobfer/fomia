@@ -8,7 +8,7 @@ import { Types } from "mongoose"
 type Doc = Record<string, unknown> & { _id: Types.ObjectId }
 type Filter = Record<string, unknown>
 
-const same = (a: unknown, b: unknown) => (a instanceof Types.ObjectId || b instanceof Types.ObjectId ? String(a) === String(b) : a === b)
+const same = (a: unknown, b: unknown) => (a instanceof Types.ObjectId || b instanceof Types.ObjectId ? String(a) === String(b) : (a ?? null) === (b ?? null))
 
 function matchValue(actual: unknown, expected: unknown): boolean {
     if (expected && typeof expected === "object" && !(expected instanceof Types.ObjectId) && !(expected instanceof Date) && !Array.isArray(expected)) {
@@ -42,6 +42,7 @@ function apply(doc: Doc, update: Record<string, Record<string, unknown>>, insert
     for (const [key, value] of Object.entries(update.$set ?? {})) doc[key] = deepClone(value)
     if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) doc[key] = deepClone(value)
     for (const [key, value] of Object.entries(update.$push ?? {})) doc[key] = [...((doc[key] as unknown[]) ?? []), deepClone(value)]
+    for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = ((doc[key] as number | undefined) ?? 0) + (value as number)
     for (const [key, value] of Object.entries(update.$addToSet ?? {})) {
         const list = (doc[key] as unknown[]) ?? []
         doc[key] = list.some((item) => same(item, value)) ? list : [...list, value]
@@ -113,6 +114,16 @@ export function memoryModel() {
             return { deletedCount: index >= 0 ? 1 : 0 }
         },
         create: async (doc: Record<string, unknown>) => model.seed(doc),
+        insertMany: async (rows: Record<string, unknown>[]) => rows.map((row) => model.seed(deepClone(row))),
+        deleteMany: async (filter: Filter) => {
+            const before = docs.length
+            const keep = docs.filter((row) => !matches(row, filter))
+            docs.splice(0, docs.length, ...keep)
+            return { deletedCount: before - keep.length }
+        },
+        /** Estado para simular transação: `restore(snapshot())` desfaz o que foi gravado depois. */
+        snapshot: () => docs.map((row) => deepClone(row)),
+        restore: (rows: Doc[]) => void docs.splice(0, docs.length, ...rows),
     }
     return model
 }

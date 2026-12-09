@@ -34,11 +34,15 @@ export interface IPantryItem {
     quantidade: number
     unidade: "unidade" | "g" | "kg" | "ml" | "l"
     categorias: string[]
+    /** Categorias sem acento nem caixa (filtro: "Grãos" e "graos" são a mesma opção). */
+    categoriasNormalizadas: string[]
     marca: string | null
     codigoBarras: string | null
     nutricional: IPantryNutrition
     nutricionalExtra: { nome: string; valor: number; unidade: string }[]
     fotos: IPantryPhoto[]
+    /** Versão do item (sobe a cada gravação): a soma só grava sobre a versão que leu. */
+    versao: number
     createdAt: Date
     updatedAt: Date
 }
@@ -72,16 +76,19 @@ const PantryItemSchema = new Schema<IPantryItem>(
         quantidade: { type: Number, required: true, min: 0 },
         unidade: { type: String, required: true, enum: ["unidade", "g", "kg", "ml", "l"] },
         categorias: { type: [String], default: [] },
+        categoriasNormalizadas: { type: [String], default: [] },
         marca: { type: String, default: null },
         codigoBarras: { type: String, default: null },
         nutricional: { type: NutritionSchema, default: () => ({}) },
         nutricionalExtra: { type: [new Schema({ nome: String, valor: Number, unidade: String }, { _id: false })], default: [] },
         fotos: { type: [PantryPhotoSchema], default: [] },
+        versao: { type: Number, default: 0 },
     },
     { collection: "pantry_items", timestamps: true },
 )
 
 PantryItemSchema.index({ userId: 1, nomeNormalizado: 1 })
 PantryItemSchema.index({ userId: 1, codigoBarras: 1 })
+PantryItemSchema.index({ userId: 1, categoriasNormalizadas: 1 })
 
 export const PantryItem: Model<IPantryItem> = (mongoose.models.PantryItem as Model<IPantryItem>) ?? mongoose.model<IPantryItem>("PantryItem", PantryItemSchema)

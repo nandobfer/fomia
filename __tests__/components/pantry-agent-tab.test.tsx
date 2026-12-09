@@ -18,9 +18,14 @@ const MODELS: AiModelDto[] = [
 ]
 
 vi.mock("@nandobfer/integracoes/ia/react", () => ({
-    useAiProviderStatuses: () => ({ providers: [{ id: "gemini", integrationId: "ai_gemini", name: "Gemini", configured: true, connected: true }] }),
+    useAiProviderStatuses: () => ({
+        providers: [
+            { id: "gemini", integrationId: "ai_gemini", name: "Gemini", configured: true, connected: true },
+            { id: "jev", integrationId: "ai_jev", name: "JEV", configured: true, connected: true },
+        ],
+    }),
     useAiModels: () => ({ data: MODELS, isLoading: false, isError: false, error: null }),
-    AiProviderTabs: () => <div>Provedores</div>,
+    AiProviderTabs: ({ providers, allowed }: { providers: { id: string; name: string }[]; allowed: string[] }) => <p>Provedores: {providers.filter((item) => allowed.includes(item.id)).map((item) => item.name).join(",")}</p>,
     ModelPickerField: ({ models, onPick }: { models: { data?: AiModelDto[] }; onPick: (model: AiModelDto) => void }) => (
         <div>
             {(models.data ?? []).map((model) => (
@@ -50,6 +55,7 @@ describe("aba do Agente de Despensa", () => {
     it("esconde o modelo sem imagem e avisa no de modalidade desconhecida", async () => {
         render(withQuery(<PantryAgentTab onDirtyChange={() => undefined} />))
         expect(await screen.findByRole("button", { name: "Com visão" })).toBeTruthy()
+        expect(screen.getByText("Provedores: Gemini")).toBeTruthy()
         expect(screen.queryByRole("button", { name: "Só texto" })).toBeNull()
         expect(screen.getByText("Reservas: visao,desconhecido")).toBeTruthy()
         expect(screen.queryByText(/Não sabemos se este modelo lê imagens/)).toBeNull()

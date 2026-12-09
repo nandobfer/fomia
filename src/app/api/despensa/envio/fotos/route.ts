@@ -6,7 +6,10 @@ import { addSubmissionPhoto } from "@/features/despensa/server/submissions"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-/** POST /api/despensa/envio/fotos — multipart com UMA foto (`foto`) e o tipo (`tipo` = nota | embalagem). */
+/**
+ * POST /api/despensa/envio/fotos — multipart com UMA foto (`foto`), o tipo (`tipo` = nota | embalagem) e, quando a tela
+ * já tem um rascunho, o `envioId` dele (descartado: 409, sem criar outro).
+ */
 export const POST = withAuthRoute(
     async ({ req, auth }) => {
         let form: FormData
@@ -19,7 +22,8 @@ export const POST = withAuthRoute(
         const tipo = pantryPhotoKindSchema.safeParse(form.get("tipo"))
         if (!(file instanceof File)) return fail(400, "Escolha uma foto.", "PHOTO_MISSING")
         if (!tipo.success) return fail(400, "Tipo de foto inválido.", "VALIDATION_ERROR")
-        return ok(await addSubmissionPhoto(auth.userId, file, tipo.data))
+        const envioId = form.get("envioId")
+        return ok(await addSubmissionPhoto(auth.userId, file, tipo.data, typeof envioId === "string" && envioId ? envioId : null))
     },
     { permission: "pantry.use" },
 )

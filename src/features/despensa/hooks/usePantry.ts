@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import axios from "axios"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
@@ -8,7 +9,7 @@ import { userChannel } from "@/lib/pusher/channel-names"
 import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
 import type { ApiResponse } from "@/lib/types/api"
 import { PANTRY_SUBMISSION_EVENT, type PantryPhotoKind } from "../constants"
-import type { PantryListFilters, ReviewItem } from "../schemas"
+import type { PantryListFilters, ReviewItem, SubmissionRef } from "../schemas"
 import type { PantryAgentAvailabilityDto, PantryItemDto, PantrySaveResultDto, PantrySubmissionDto } from "../types"
 
 /** Dados da Minha despensa no navegador (TanStack Query sobre o axios do projeto, sem prefixar `/api`). */
@@ -78,17 +79,29 @@ export function usePantrySubmission(userId: string) {
 
 const setSubmission = (queryClient: ReturnType<typeof useQueryClient>, data: PantrySubmissionDto | null) => queryClient.setQueryData(pantryKeys.submission, data)
 
+/** 409 (envio mudou em outra aba, despensa mudou): relê o envio e a lista para a tela mostrar o estado atual. */
+function refreshOnConflict(queryClient: ReturnType<typeof useQueryClient>, error: unknown) {
+    if (!axios.isAxiosError(error) || error.response?.status !== 409) return
+    void queryClient.invalidateQueries({ queryKey: pantryKeys.submission })
+    void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
+}
+
 export function useAddPantryPhoto() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async ({ file, tipo }: { file: File; tipo: PantryPhotoKind }) => {
+        /** `envioId`: o rascunho que a tela começou (descartado no meio, o servidor recusa em vez de criar outro). */
+        mutationFn: async ({ file, tipo, envioId }: { file: File; tipo: PantryPhotoKind; envioId: string | null }) => {
             const form = new FormData()
             form.append("foto", file)
             form.append("tipo", tipo)
+            if (envioId) form.append("envioId", envioId)
             return unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/fotos", form)).data)
         },
         onSuccess: (data) => setSubmission(queryClient, data),
-        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível enviar a foto.")),
+        onError: (error) => {
+            toast.error(apiErrorMessage(error, "Não foi possível enviar a foto."))
+            refreshOnConflict(queryClient, error)
+        },
     })
 }
 
@@ -116,26 +129,32 @@ export function useReadPantrySubmission() {
 export function useCancelPantrySubmission() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async () => {
-            await api.delete<ApiResponse<null>>("/despensa/envio")
+        mutationFn: async (ref: SubmissionRef) => {
+            await api.delete<ApiResponse<null>>(`/despensa/envio?${new URLSearchParams({ id: ref.id, revisao: String(ref.revisao) })}`)
             return null
         },
         onSuccess: () => setSubmission(queryClient, null),
-        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível cancelar o envio.")),
+        onError: (error) => {
+            toast.error(apiErrorMessage(error, "Não foi possível cancelar o envio."))
+            refreshOnConflict(queryClient, error)
+        },
     })
 }
 
 export function useSavePantryReview() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (itens: ReviewItem[]) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", { itens })).data),
+        mutationFn: async (input: SubmissionRef & { itens: ReviewItem[] }) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", input)).data),
         onSuccess: (result) => {
             setSubmission(queryClient, null)
             toast.success(result.somados ? `Despensa atualizada: ${result.criados} novo(s), ${result.somados} somado(s)` : `Despensa atualizada: ${result.criados} item(ns) novo(s)`)
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
             void queryClient.invalidateQueries({ queryKey: pantryKeys.categories })
         },
-        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível salvar na despensa.")),
+        onError: (error) => {
+            toast.error(apiErrorMessage(error, "Não foi possível salvar na despensa."))
+            refreshOnConflict(queryClient, error)
+        },
     })
 }
 

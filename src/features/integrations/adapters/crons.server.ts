@@ -13,7 +13,7 @@ const APP_JOB_RUNNERS: Record<string, InternalJobRunner> = {
     },
     [PANTRY_CLEANUP_JOB_ID]: async () => {
         const result = await (await import("@/features/despensa/server/cleanup")).cleanupPantrySubmissions()
-        return `${result.descartados} envio(s) descartado(s), ${result.parados} leitura(s) parada(s) marcada(s) como erro`
+        return `${result.descartados} envio(s) descartado(s), ${result.parados} leitura(s) parada(s) marcada(s) como erro, ${result.fotosApagadas} foto(s) apagada(s), ${result.fotosPendentes} pendente(s)`
     },
 }
 

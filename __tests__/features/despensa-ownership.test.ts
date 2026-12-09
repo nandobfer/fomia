@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Types } from "mongoose"
 import { NextRequest } from "next/server"
 import { memoryModel } from "../helpers/memory-model"
+import { memoryTransaction } from "../helpers/memory-transaction"
 import { EMPTY_NUTRITION } from "@/features/despensa/schemas"
 
 /**
@@ -10,6 +11,8 @@ import { EMPTY_NUTRITION } from "@/features/despensa/schemas"
  */
 
 const items = memoryModel()
+const submissions = memoryModel()
+const trash = memoryModel()
 const deleteFile = vi.fn(async () => undefined)
 const recordAudit = vi.fn(async () => undefined)
 const ana = new Types.ObjectId().toHexString()
@@ -18,6 +21,9 @@ let session: { userId: string; permissions: string[] } = { userId: ana, permissi
 
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined) }))
 vi.mock("@/lib/db/models/PantryItem", () => ({ PantryItem: items }))
+vi.mock("@/lib/db/models/PantrySubmission", () => ({ PantrySubmission: submissions }))
+vi.mock("@/lib/db/models/PantryStorageTrash", () => ({ PantryStorageTrash: trash }))
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(items, submissions, trash) }))
 vi.mock("@nandobfer/integracoes/storage-s3/server", () => ({ deleteFile, getFileObject: async () => ({ body: null, contentLength: 0 }) }))
 vi.mock("@/lib/audit/record", () => ({ recordAudit }))
 vi.mock("@/features/legal/server/current", () => ({ isTermsAcceptancePending: async () => false }))
@@ -33,15 +39,18 @@ const service = await import("@/features/despensa/server/items")
 const itemRoute = await import("@/app/api/despensa/itens/[id]/route")
 const listRoute = await import("@/app/api/despensa/itens/route")
 const photoRoute = await import("@/app/api/despensa/itens/[id]/fotos/[fotoId]/route")
+const submissionPhotoRoute = await import("@/app/api/despensa/envio/fotos/[fotoId]/route")
 
-const seed = (userId: string, nome: string) =>
-    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, unidade: "kg", categorias: [], marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
+const seed = (userId: string, nome: string, categorias: string[] = []) =>
+    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, unidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
 const params = <T>(value: T) => ({ params: Promise.resolve(value) })
 const request = (url: string, init?: RequestInit) => new NextRequest(new URL(url, "http://localhost"), init as ConstructorParameters<typeof NextRequest>[1])
 
 describe("privacidade da despensa", () => {
     beforeEach(() => {
         items.reset()
+        submissions.reset()
+        trash.reset()
         vi.clearAllMocks()
         session = { userId: ana, permissions: ["pantry.use"] }
     })
@@ -94,6 +103,28 @@ describe("privacidade da despensa", () => {
         session = { userId: ana, permissions: [] }
         const response = await listRoute.GET(request("/api/despensa/itens"), params({}))
         expect(response.status).toBe(403)
+    })
+
+    it("fotos do item e do envio nunca ficam no cache do navegador", async () => {
+        const own = seed(ana, "Arroz")
+        const id = String(own._id)
+        const item = await photoRoute.GET(request(`/api/despensa/itens/${id}/fotos/f1`), params({ id, fotoId: "f1" }))
+        expect(item.status).toBe(200)
+        expect(item.headers.get("Cache-Control")).toBe("private, no-store")
+        submissions.seed({ userId: new Types.ObjectId(ana), status: "rascunho", fotos: [{ id: "e1", key: `despensa/${ana}/envios/s/e1.jpg`, tipo: "nota", mediaType: "image/jpeg", nome: "n" }], revisao: 0 })
+        const envio = await submissionPhotoRoute.GET(request("/api/despensa/envio/fotos/e1"), params({ fotoId: "e1" }))
+        expect(envio.status).toBe(200)
+        expect(envio.headers.get("Cache-Control")).toBe("private, no-store")
+    })
+
+    it("o filtro de categoria acha as variantes de grafia que a opção representa", async () => {
+        seed(ana, "Arroz", ["Grãos"])
+        seed(ana, "Feijão", ["graos"])
+        seed(ana, "Leite", ["Laticínios"])
+        const options = await service.listPantryCategories(ana)
+        expect(options).toEqual(["Grãos", "Laticínios"])
+        const filtered = await service.listPantryItems(ana, { busca: "", categorias: ["Grãos"] })
+        expect(filtered.map((item) => item.nome).sort()).toEqual(["Arroz", "Feijão"])
     })
 
     it("id inválido responde 404", async () => {

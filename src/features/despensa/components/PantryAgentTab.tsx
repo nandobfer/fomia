@@ -5,7 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Controller, useForm, useWatch } from "react-hook-form"
 import { toast } from "sonner"
-import { getAiProvider, type AiModelDto, type AiProviderId } from "@nandobfer/integracoes/ia"
+import { getAiProvider, isAiTextProviderId, type AiModelDto, type AiProviderId } from "@nandobfer/integracoes/ia"
 import { aiAgentSettingsSchema, type AiAgentSettings, type AiAgentSettingsDto } from "@nandobfer/integracoes/ia/agents"
 import { AiProviderTabs, FallbackModelsField, ModelPickerField, TemperatureInput, VariantSelectField, useAiModels, useAiProviderStatuses, type AiHubTabProps } from "@nandobfer/integracoes/ia/react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -49,7 +49,9 @@ export function PantryAgentTab({ onDirtyChange }: AiHubTabProps) {
     const ids = useId()
     const client = useQueryClient()
     const query = useQuery({ queryKey: settingsKey, queryFn: async () => unwrapApi((await api.get<ApiResponse<AiAgentSettingsDto>>(SETTINGS_PATH)).data) })
-    const { providers } = useAiProviderStatuses()
+    // Só provedores que geram texto: o JEV (decisão estruturada) não lê envios.
+    const { providers: allProviders } = useAiProviderStatuses()
+    const providers = useMemo(() => allProviders.filter((item) => isAiTextProviderId(item.id)), [allProviders])
     const form = useForm<AiAgentSettings>({ resolver: zodResolver(aiAgentSettingsSchema), values: query.data?.settings })
     const dirty = form.formState.isDirty
     useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])

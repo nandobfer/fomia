@@ -80,13 +80,17 @@ export const reviewItemSchema = z.object({
     codigoBarras: nullableText(40),
     nutricional: nutritionSchema,
     nutricionalExtra: z.array(nutritionExtraSchema).max(40),
-    /** Ids das fotos de embalagem do envio (a primeira é a frente). */
-    fotos: z.array(z.string().min(1).max(64)).max(50),
+    /** Ids das fotos de embalagem do envio (a primeira é a capa). Sem teto: o envio não limita a quantidade de fotos. */
+    fotos: z.array(z.string().min(1).max(64)),
     foraDaNota: z.boolean(),
 })
 export type ReviewItem = z.infer<typeof reviewItemSchema>
 
-export const saveReviewSchema = z.object({ itens: z.array(reviewItemSchema).min(1).max(500) })
+/** Envio que a tela mostrou: salvar e cancelar só valem sobre ele e sobre essa revisão. */
+export const submissionRefSchema = z.object({ id: z.string().min(1).max(64), revisao: z.number().int().nonnegative() })
+export type SubmissionRef = z.infer<typeof submissionRefSchema>
+
+export const saveReviewSchema = submissionRefSchema.extend({ itens: z.array(reviewItemSchema).min(1).max(500) })
 export type SaveReviewInput = z.infer<typeof saveReviewSchema>
 
 /** Ajuste de quantidade de um item salvo: aceita zero (em falta), nunca negativo. */

@@ -7,12 +7,12 @@ import { saveSubmissionReview } from "@/features/despensa/server/submissions"
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-/** POST /api/despensa/envio/salvar — grava a conferência com as regras de soma. */
+/** POST /api/despensa/envio/salvar — `{ id, revisao, itens }`: grava a conferência mostrada com as regras de soma. */
 export const POST = withAuthRoute(
     async ({ req, auth }) => {
         const body = await parseBody(req, saveReviewSchema)
         if (!body.ok) return body.response
-        return ok(await saveSubmissionReview(auth.userId, body.data.itens))
+        return ok(await saveSubmissionReview(auth.userId, body.data))
     },
     { permission: "pantry.use" },
 )

@@ -56,6 +56,31 @@ describe("Minha despensa", () => {
         expect(screen.queryByRole("button", { name: /Ler com IA/ })).toBeNull()
     })
 
+    it("não descarta com fotos subindo; depois descarta o envio mostrado", async () => {
+        fakeApiState.submission = submissionDto({ texto: "x" })
+        let release: () => void = () => undefined
+        fakeApiState.uploadGate = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        renderScreen()
+        await screen.findByRole("button", { name: "Descartar envio" })
+        const gallery = screen.getAllByTestId("photo-picker-gallery")[1]!
+        fireEvent.change(gallery, { target: { files: [new File([new Uint8Array(4)], "a.jpg", { type: "image/jpeg" }), new File([new Uint8Array(4)], "b.jpg", { type: "image/jpeg" })] } })
+        // Uma requisição em andamento e outra na fila: descartar fica bloqueado, com o motivo visível.
+        await waitFor(() => expect((screen.getByRole("button", { name: "Descartar envio" }) as HTMLButtonElement).disabled).toBe(true))
+        expect(screen.getByText("Aguarde as fotos terminarem de subir para ler ou descartar o envio.")).toBeTruthy()
+        const uploads = fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos")
+        expect(uploads).toHaveLength(1)
+        expect((uploads[0]!.body as FormData).get("envioId")).toBe("s1")
+        release()
+        await waitFor(() => expect((screen.getByRole("button", { name: "Descartar envio" }) as HTMLButtonElement).disabled).toBe(false))
+        expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos")).toHaveLength(2)
+        fireEvent.click(screen.getByRole("button", { name: "Descartar envio" }))
+        const dialog = await screen.findByRole("alertdialog")
+        fireEvent.click(within(dialog).getByRole("button", { name: "Descartar" }))
+        await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/envio?id=s1&revisao=3")).toBe(true))
+    })
+
     it("estado vazio convida ao primeiro envio", async () => {
         renderScreen()
         expect(await screen.findByText("Sua despensa está vazia")).toBeTruthy()

@@ -1,13 +1,13 @@
 import { Types } from "mongoose"
-import { deleteFile } from "@nandobfer/integracoes/storage-s3/server"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
 import { PantryItem, type IPantryItem } from "@/lib/db/models/PantryItem"
-import { loggerFor } from "@/lib/logger"
+import { withTransaction } from "@/lib/db/transaction"
 import { EMPTY_NUTRITION, type PantryListFilters } from "../schemas"
 import { escapeRegex, normalizeName, uniqueCategories } from "../normalize"
 import type { PantryItemDto } from "../types"
+import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
 
 /**
  * Itens da Minha despensa (SOMENTE servidor). Toda consulta filtra pela dona (`userId`): item de outra pessoa (ou id
@@ -42,7 +42,8 @@ export function pantryListFilter(userId: string, filters: PantryListFilters): Re
     return {
         userId: new Types.ObjectId(userId),
         ...(busca ? { nomeNormalizado: { $regex: escapeRegex(busca) } } : {}),
-        ...(filters.categorias.length ? { categorias: { $in: filters.categorias } } : {}),
+        // Mesma chave das opções do filtro: "Grãos" acha também os itens gravados com "graos".
+        ...(filters.categorias.length ? { categoriasNormalizadas: { $in: filters.categorias.map(normalizeName) } } : {}),
     }
 }
 
@@ -72,29 +73,24 @@ export async function adjustPantryQuantity(userId: string, id: string, quantidad
     await dbConnect()
     const before = await PantryItem.findOne({ _id, userId: new Types.ObjectId(userId) }).lean<IPantryItem>()
     if (!before) throw notFound()
-    const after = await PantryItem.findOneAndUpdate({ _id, userId: new Types.ObjectId(userId) }, { $set: { quantidade } }, { new: true }).lean<IPantryItem>()
+    const after = await PantryItem.findOneAndUpdate({ _id, userId: new Types.ObjectId(userId) }, { $set: { quantidade }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
     if (!after) throw notFound()
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: before.quantidade, unidade: before.unidade }, depois: { quantidade, unidade: after.unidade } })
     return toPantryItemDto(after)
 }
 
-/** Apaga as fotos do Storage sem derrubar a operação (falha só vai para o log). */
-export async function deleteStoredPhotos(userId: string, keys: readonly string[]): Promise<void> {
-    const results = await Promise.allSettled(keys.map((key) => deleteFile(key)))
-    const failed = results.filter((result) => result.status === "rejected").length
-    if (failed) loggerFor({ userId }).warn({ failed, total: keys.length }, "[despensa] Fotos não apagadas do Storage")
-}
-
+/** Remove o item e registra as fotos para exclusão na mesma transação; depois tenta apagá-las do Storage. */
 export async function removePantryItem(userId: string, id: string): Promise<void> {
     const _id = toObjectId(id)
     if (!_id) throw notFound()
     await dbConnect()
-    const removed = await PantryItem.findOneAndDelete({ _id, userId: new Types.ObjectId(userId) }).lean<IPantryItem>()
+    const removed = await withTransaction(async (session) => {
+        const row = await PantryItem.findOneAndDelete({ _id, userId: new Types.ObjectId(userId) }, { session }).lean<IPantryItem>()
+        if (row) await queuePhotoDeletion(userId, (row.fotos ?? []).map((foto) => foto.key), session)
+        return row
+    })
     if (!removed) throw notFound()
-    await deleteStoredPhotos(
-        userId,
-        (removed.fotos ?? []).map((foto) => foto.key),
-    )
+    await flushPhotoDeletionQuietly((removed.fotos ?? []).map((foto) => foto.key))
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: removed.quantidade, unidade: removed.unidade, fotos: removed.fotos?.length ?? 0 } })
 }
 

@@ -28,6 +28,10 @@ export interface IPantrySubmission {
     /** Falha da última leitura (texto curto, sem conteúdo do envio). */
     erro: string | null
     processandoDesde: Date | null
+    /** Sobe a cada mudança: salvar e cancelar só valem sobre a revisão que a tela mostrou. */
+    revisao: number
+    /** Id da leitura em andamento: só ela grava o resultado (uma leitura expirada não sobrescreve a nova). */
+    tentativa: string | null
     createdAt: Date
     updatedAt: Date
 }
@@ -53,6 +57,8 @@ const PantrySubmissionSchema = new Schema<IPantrySubmission>(
         semItens: { type: Boolean, default: false },
         erro: { type: String, default: null },
         processandoDesde: { type: Date, default: null },
+        revisao: { type: Number, default: 0 },
+        tentativa: { type: String, default: null },
     },
     { collection: "pantry_submissions", timestamps: true },
 )

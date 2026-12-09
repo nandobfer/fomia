@@ -55,7 +55,7 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
     const submit = () => {
         const items = drafts.map(draftToReviewItem)
         if (items.some((item) => item === null)) return
-        save.mutate(items as ReviewItem[])
+        save.mutate({ id: submission.id, revisao: submission.revisao, itens: items as ReviewItem[] })
     }
 
     return (
@@ -108,7 +108,7 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
                 cancelLabel="Voltar"
                 variant="destructive"
                 pending={cancel.isPending}
-                onConfirm={() => cancel.mutate(undefined, { onSuccess: () => setConfirmCancel(false) })}
+                onConfirm={() => cancel.mutate({ id: submission.id, revisao: submission.revisao }, { onSettled: () => setConfirmCancel(false) })}
             />
         </Card>
     )

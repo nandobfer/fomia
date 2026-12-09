@@ -33,6 +33,12 @@ describe("unidades", () => {
         expect(formatAmount(5.5, "kg")).toBe("5,5 kg")
         expect(formatAmount(2, "l")).toBe("2 L")
     })
+
+    it("incremento pequeno não some na conversão nem aparece como zero", () => {
+        expect(convertQuantity(0.4, "g", "kg")).toBe(0.0004)
+        expect(formatAmount(0.0004, "kg")).toBe("< 0,001 kg")
+        expect(formatAmount(0, "kg")).toBe("0 kg")
+    })
 })
 
 describe("normalização", () => {
@@ -54,7 +60,7 @@ describe("normalização", () => {
         expect(() => new RegExp(pattern)).not.toThrow()
         expect(new RegExp(pattern).test("arroz (5kg) [promo")).toBe(true)
         const filter = pantryListFilter("507f1f77bcf86cd799439011", { busca: "Feijão (", categorias: ["Grãos"] })
-        expect(filter).toMatchObject({ nomeNormalizado: { $regex: "feijao \\(" }, categorias: { $in: ["Grãos"] } })
+        expect(filter).toMatchObject({ nomeNormalizado: { $regex: "feijao \\(" }, categoriasNormalizadas: { $in: ["graos"] } })
         expect(String(filter.userId)).toBe("507f1f77bcf86cd799439011")
     })
 })

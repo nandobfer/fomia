@@ -27,6 +27,8 @@ export interface PantrySubmissionPhotoDto {
 
 export interface PantrySubmissionDto {
     id: string
+    /** Revisão mostrada (volta em salvar e cancelar). */
+    revisao: number
     status: PantrySubmissionStatusDto
     texto: string
     fotos: PantrySubmissionPhotoDto[]

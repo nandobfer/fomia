@@ -7,26 +7,33 @@ import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
 import { PantryItem, type IPantryItem, type IPantryPhoto } from "@/lib/db/models/PantryItem"
 import { PantrySubmission, type IPantrySubmission, type IPantrySubmissionPhoto } from "@/lib/db/models/PantrySubmission"
+import { withTransaction } from "@/lib/db/transaction"
 import { loggerFor } from "@/lib/logger"
 import { publishUserEvent } from "@/lib/pusher/channels"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_EXTENSIONS, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_SUBMISSION_EVENT, type PantryPhotoKind } from "../constants"
 import { planMerge, type MergeableItem } from "../merge"
-import { normalizeBarcode, normalizeName } from "../normalize"
-import { EMPTY_NUTRITION, reviewItemSchema, type ReviewItem } from "../schemas"
+import { normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
+import { EMPTY_NUTRITION, reviewItemSchema, type ReviewItem, type SubmissionRef } from "../schemas"
 import type { PantrySaveResultDto, PantrySubmissionDto } from "../types"
 import { loadPantryAgentSettings, pantryAgentAvailability } from "./agent-settings"
-import { PANTRY_AUDIT_ENTITY, deleteStoredPhotos, loadAllPantryItems } from "./items"
+import { PANTRY_AUDIT_ENTITY, loadAllPantryItems } from "./items"
 import { readPantrySubmission } from "./reader"
 import { reconcileStalePantrySubmissions } from "./reconcile"
+import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
 
 /**
  * Envio à IA da Minha despensa (SOMENTE servidor): um envio aberto por pessoa, fotos uma por requisição no Storage,
  * leitura fora do ciclo HTTP (`runAfterResponse`) com aviso em `private-user-{id}`, conferência, salvar com as regras
  * de soma e cancelar. As fotos nunca vão para o banco nem para os logs: aqui só as chaves.
+ *
+ * Toda mudança sobe a `revisao` do envio: salvar e cancelar só valem sobre o envio e a revisão que a tela mostrou
+ * (aba antiga recebe 409). Cada leitura tem a própria `tentativa`: só ela grava o resultado.
  */
 
 const oid = (id: string) => new Types.ObjectId(id)
 const conflict = (message: string, code: string) => new DomainError(409, message, code)
+const submissionChanged = () => conflict("O envio mudou em outra aba. A tela foi atualizada; confira e tente de novo.", "SUBMISSION_CHANGED")
+const bump = { $inc: { revisao: 1 } }
 
 export function toSubmissionDto(doc: IPantrySubmission): PantrySubmissionDto {
     const propostas = (doc.propostas ?? []).flatMap((raw) => {
@@ -35,6 +42,7 @@ export function toSubmissionDto(doc: IPantrySubmission): PantrySubmissionDto {
     })
     return {
         id: String(doc._id),
+        revisao: doc.revisao ?? 0,
         status: doc.status,
         texto: doc.texto ?? "",
         fotos: (doc.fotos ?? []).map(({ id, tipo, nome, mediaType }) => ({ id, tipo, nome, mediaType })),
@@ -60,7 +68,7 @@ export async function getOpenSubmission(userId: string, now = new Date()): Promi
 async function ensureOpen(userId: string): Promise<IPantrySubmission> {
     const doc = await PantrySubmission.findOneAndUpdate(
         { userId: oid(userId) },
-        { $setOnInsert: { userId: oid(userId), status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, processandoDesde: null } },
+        { $setOnInsert: { userId: oid(userId), status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, processandoDesde: null, revisao: 0, tentativa: null } },
         { upsert: true, new: true },
     ).lean<IPantrySubmission>()
     if (!doc) throw new Error("Envio não criado")
@@ -78,23 +86,33 @@ export function validatePhoto(file: { type: string; size: number }): void {
     if (file.size <= 0 || file.size > PANTRY_PHOTO_MAX_BYTES) throw new DomainError(400, PANTRY_MESSAGES.photoTooLarge, "PHOTO_TOO_LARGE")
 }
 
-export const submissionPhotoKey = (userId: string, submissionId: string, photoId: string, mediaType: string) =>
-    `despensa/${userId}/envios/${submissionId}/${photoId}.${PANTRY_PHOTO_EXTENSIONS[mediaType as keyof typeof PANTRY_PHOTO_EXTENSIONS] ?? "jpg"}`
-export const itemPhotoKey = (userId: string, itemId: string, photoId: string, mediaType: string) =>
-    `despensa/${userId}/itens/${itemId}/${photoId}.${PANTRY_PHOTO_EXTENSIONS[mediaType as keyof typeof PANTRY_PHOTO_EXTENSIONS] ?? "jpg"}`
+const extensionOf = (mediaType: string) => PANTRY_PHOTO_EXTENSIONS[mediaType as keyof typeof PANTRY_PHOTO_EXTENSIONS] ?? "jpg"
+export const submissionPhotoKey = (userId: string, submissionId: string, photoId: string, mediaType: string) => `despensa/${userId}/envios/${submissionId}/${photoId}.${extensionOf(mediaType)}`
+export const itemPhotoKey = (userId: string, itemId: string, photoId: string, mediaType: string) => `despensa/${userId}/itens/${itemId}/${photoId}.${extensionOf(mediaType)}`
 
-export async function addSubmissionPhoto(userId: string, file: File, tipo: PantryPhotoKind): Promise<PantrySubmissionDto> {
+/**
+ * Acrescenta uma foto. Com `envioId` (o rascunho que a tela começou), só vale para ESSE envio: descartado ou trocado,
+ * responde 409 em vez de criar outro. Sem `envioId`, cria o rascunho quando não há envio aberto.
+ */
+export async function addSubmissionPhoto(userId: string, file: File, tipo: PantryPhotoKind, envioId?: string | null): Promise<PantrySubmissionDto> {
     validatePhoto(file)
     await dbConnect()
-    const doc = await ensureOpen(userId)
+    let doc: IPantrySubmission | null
+    if (envioId) {
+        doc = Types.ObjectId.isValid(envioId) ? await PantrySubmission.findOne({ _id: oid(envioId), userId: oid(userId) }).lean<IPantrySubmission>() : null
+        if (!doc) throw submissionChanged()
+    } else {
+        doc = await ensureOpen(userId)
+    }
     assertEditable(doc)
     const id = randomUUID()
     const photo: IPantrySubmissionPhoto = { id, key: submissionPhotoKey(userId, String(doc._id), id, file.type), tipo, mediaType: file.type, nome: file.name.slice(0, 120) }
     await uploadFile(photo.key, new Uint8Array(await file.arrayBuffer()), file.type)
-    const updated = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), status: { $in: EDITABLE } }, { $push: { fotos: photo }, $set: { semItens: false } }, { new: true }).lean<IPantrySubmission>()
+    const updated = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), status: { $in: EDITABLE } }, { $push: { fotos: photo }, $set: { semItens: false }, ...bump }, { new: true }).lean<IPantrySubmission>()
     if (!updated) {
-        await deleteStoredPhotos(userId, [photo.key])
-        throw conflict("O envio mudou enquanto a foto subia. Tente de novo.", "SUBMISSION_CHANGED")
+        await queuePhotoDeletion(userId, [photo.key])
+        await flushPhotoDeletionQuietly([photo.key])
+        throw submissionChanged()
     }
     return toSubmissionDto(updated)
 }
@@ -105,9 +123,13 @@ export async function removeSubmissionPhoto(userId: string, photoId: string): Pr
     const photo = doc?.fotos.find((row) => row.id === photoId)
     if (!doc || !photo) throw new DomainError(404, "Foto não encontrada", "NOT_FOUND")
     assertEditable(doc)
-    const updated = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), status: { $in: EDITABLE } }, { $pull: { fotos: { id: photoId } } }, { new: true }).lean<IPantrySubmission>()
-    if (!updated) throw conflict("O envio mudou. Recarregue a página.", "SUBMISSION_CHANGED")
-    await deleteStoredPhotos(userId, [photo.key])
+    const updated = await withTransaction(async (session) => {
+        const row = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), status: { $in: EDITABLE } }, { $pull: { fotos: { id: photoId } }, ...bump }, { new: true, session }).lean<IPantrySubmission>()
+        if (row) await queuePhotoDeletion(userId, [photo.key], session)
+        return row
+    })
+    if (!updated) throw submissionChanged()
+    await flushPhotoDeletionQuietly([photo.key])
     return toSubmissionDto(updated)
 }
 
@@ -129,8 +151,8 @@ async function notify(userId: string, id: string, status: string): Promise<void>
 }
 
 /**
- * Pede a leitura: grava o texto, marca `processando` e devolve na hora (a rota responde 202). A leitura roda depois
- * da resposta. Sem agente configurado: 409 com a mensagem da tela.
+ * Pede a leitura: grava o texto, marca `processando` com uma tentativa nova e devolve na hora (a rota responde 202).
+ * A leitura roda depois da resposta. Sem agente configurado: 409 com a mensagem da tela.
  */
 export async function startSubmissionReading(userId: string, texto: string, now = new Date()): Promise<PantrySubmissionDto> {
     await dbConnect()
@@ -141,21 +163,26 @@ export async function startSubmissionReading(userId: string, texto: string, now 
     const doc = await ensureOpen(userId)
     assertEditable(doc)
     if (!texto.trim() && doc.fotos.length === 0) throw new DomainError(400, PANTRY_MESSAGES.emptySubmission, "SUBMISSION_EMPTY")
+    const tentativa = randomUUID()
     const updated = await PantrySubmission.findOneAndUpdate(
         { _id: doc._id, userId: oid(userId), status: { $in: EDITABLE } },
-        { $set: { status: "processando", texto, semItens: false, erro: null, propostas: [], processandoDesde: now } },
+        { $set: { status: "processando", texto, semItens: false, erro: null, propostas: [], processandoDesde: now, tentativa }, ...bump },
         { new: true },
     ).lean<IPantrySubmission>()
-    if (!updated) throw conflict("O envio mudou. Recarregue a página.", "SUBMISSION_CHANGED")
+    if (!updated) throw submissionChanged()
     const id = String(updated._id)
-    runAfterResponse("despensa-ler-envio", () => processSubmission(userId, id))
+    runAfterResponse("despensa-ler-envio", () => processSubmission(userId, id, tentativa))
     return toSubmissionDto(updated)
 }
 
-/** Leitura em segundo plano. Só grava se o envio ainda estiver em `processando` (cancelado no meio = descartado). */
-export async function processSubmission(userId: string, submissionId: string): Promise<void> {
+/**
+ * Leitura em segundo plano. Só grava se o envio ainda estiver em `processando` NESTA tentativa: cancelado, expirado ou
+ * substituído por uma leitura nova, o resultado é descartado.
+ */
+export async function processSubmission(userId: string, submissionId: string, tentativa: string): Promise<void> {
     await dbConnect()
-    const doc = await PantrySubmission.findOne({ _id: oid(submissionId), userId: oid(userId), status: "processando" }).lean<IPantrySubmission>()
+    const current = { _id: oid(submissionId), userId: oid(userId), status: "processando" as const, tentativa }
+    const doc = await PantrySubmission.findOne(current).lean<IPantrySubmission>()
     if (!doc) return
     const [{ settings }, despensa] = await Promise.all([loadPantryAgentSettings(), loadAllPantryItems(userId)])
     const result = await readPantrySubmission({
@@ -166,25 +193,31 @@ export async function processSubmission(userId: string, submissionId: string): P
         despensa: despensa.map((item) => ({ nome: item.nome, categorias: item.categorias ?? [], updatedAt: new Date(item.updatedAt ?? 0) })),
         settings,
     })
+    const base = { processandoDesde: null, tentativa: null }
     const set =
         result.kind === "itens"
-            ? { status: "conferencia", propostas: result.itens, semItens: false, erro: null, processandoDesde: null }
+            ? { ...base, status: "conferencia", propostas: result.itens, semItens: false, erro: null }
             : result.kind === "vazio"
-              ? { status: "rascunho", propostas: [], semItens: true, erro: null, processandoDesde: null }
-              : { status: "erro", propostas: [], semItens: false, erro: PANTRY_MESSAGES.readFailed, processandoDesde: null }
-    const updated = await PantrySubmission.updateOne({ _id: doc._id, userId: oid(userId), status: "processando" }, { $set: set })
+              ? { ...base, status: "rascunho", propostas: [], semItens: true, erro: null }
+              : { ...base, status: "erro", propostas: [], semItens: false, erro: PANTRY_MESSAGES.readFailed }
+    const updated = await PantrySubmission.updateOne(current, { $set: set, ...bump })
     if (updated.modifiedCount) await notify(userId, submissionId, set.status)
 }
 
-/** Cancela o envio (rascunho, erro ou conferência): apaga as fotos e não grava nada. */
-export async function cancelSubmission(userId: string): Promise<void> {
+/**
+ * Cancela o envio (rascunho, erro ou conferência) que a tela mostrou: apaga o envio e registra as fotos para exclusão
+ * na mesma transação; nada é gravado na despensa. Envio trocado ou mudado em outra aba: 409.
+ */
+export async function cancelSubmission(userId: string, ref: SubmissionRef): Promise<void> {
     await dbConnect()
-    const doc = await PantrySubmission.findOneAndDelete({ userId: oid(userId) }).lean<IPantrySubmission>()
-    if (!doc) return
-    await deleteStoredPhotos(
-        userId,
-        doc.fotos.map((foto) => foto.key),
-    )
+    if (!Types.ObjectId.isValid(ref.id)) throw submissionChanged()
+    const removed = await withTransaction(async (session) => {
+        const row = await PantrySubmission.findOneAndDelete({ _id: oid(ref.id), userId: oid(userId), revisao: ref.revisao }, { session }).lean<IPantrySubmission>()
+        if (row) await queuePhotoDeletion(userId, row.fotos.map((foto) => foto.key), session)
+        return row
+    })
+    if (!removed) throw submissionChanged()
+    await flushPhotoDeletionQuietly(removed.fotos.map((foto) => foto.key))
 }
 
 type MergePhoto = IPantryPhoto & { origem: "item" | "envio" }
@@ -221,8 +254,8 @@ function reviewToMergeable(item: ReviewItem, photos: ReadonlyMap<string, IPantry
     }
 }
 
-/** Copia as fotos que vieram do envio para a pasta do item; devolve a lista final só com chaves de item. */
-async function settlePhotos(userId: string, itemId: string, fotos: readonly MergePhoto[]): Promise<IPantryPhoto[]> {
+/** Lista final de fotos do item: as do envio são copiadas para a pasta do item (chave anotada em `copied`). */
+async function settlePhotos(userId: string, itemId: string, fotos: readonly MergePhoto[], copied: string[]): Promise<IPantryPhoto[]> {
     const out: IPantryPhoto[] = []
     for (const foto of fotos) {
         if (foto.origem === "item") {
@@ -231,61 +264,101 @@ async function settlePhotos(userId: string, itemId: string, fotos: readonly Merg
         }
         const key = itemPhotoKey(userId, itemId, foto.id, foto.mediaType)
         await copyFile(foto.key, key)
+        copied.push(key)
         out.push({ id: foto.id, key, mediaType: foto.mediaType })
     }
     return out
 }
 
-const persistable = (dados: MergeableItem<MergePhoto>, fotos: IPantryPhoto[]) => ({
-    nome: dados.nome,
-    nomeNormalizado: normalizeName(dados.nome),
-    quantidade: dados.quantidade,
-    unidade: dados.unidade,
-    categorias: dados.categorias,
-    marca: dados.marca,
-    codigoBarras: normalizeBarcode(dados.codigoBarras),
-    nutricional: dados.nutricional,
-    nutricionalExtra: dados.nutricionalExtra,
-    fotos,
-})
+const persistable = (dados: MergeableItem<MergePhoto>, fotos: IPantryPhoto[]) => {
+    const categorias = uniqueCategories(dados.categorias)
+    return {
+        nome: dados.nome,
+        nomeNormalizado: normalizeName(dados.nome),
+        quantidade: dados.quantidade,
+        unidade: dados.unidade,
+        categorias,
+        categoriasNormalizadas: categorias.map(normalizeName),
+        marca: dados.marca,
+        codigoBarras: normalizeBarcode(dados.codigoBarras),
+        nutricional: dados.nutricional,
+        nutricionalExtra: dados.nutricionalExtra,
+        fotos,
+    }
+}
+
+/** Um item somado mudou entre a leitura e a gravação (ex.: ajuste de quantidade): o plano é refeito. */
+class PantryChangedError extends Error {}
+
+const SAVE_ATTEMPTS = 3
+
+/** Itens enviados = subconjunto das propostas desta conferência (chaves únicas, sem item que a IA não propôs). */
+function assertProposedKeys(doc: IPantrySubmission, itens: readonly ReviewItem[]): void {
+    const proposed = new Set(toSubmissionDto(doc).propostas.map((item) => item.chave))
+    const seen = new Set<string>()
+    for (const item of itens) {
+        if (!proposed.has(item.chave) || seen.has(item.chave)) throw new DomainError(400, "A conferência só pode salvar os itens que a IA propôs, cada um uma vez.", "REVIEW_ITEM_UNKNOWN")
+        seen.add(item.chave)
+    }
+}
 
 /**
- * Salva a conferência: soma pelas regras (`planMerge`), cria os itens novos, passa as fotos usadas para a pasta do item
- * e apaga o envio com todas as fotos dele (nota e as não usadas). Só a conferência aberta da pessoa.
+ * Salva a conferência que a tela mostrou (`id` + `revisao`). Numa única transação: soma pelas regras (`planMerge`) com
+ * cada item existente gravado só sobre a versão lida, cria os novos, apaga o envio e registra as fotos dele para
+ * exclusão. As fotos usadas são copiadas para a pasta do item ANTES (chaves do item); se a transação falhar, as cópias
+ * são descartadas e nada fica gravado, então tentar de novo não soma em dobro. Item alterado no meio: refaz o plano.
  */
-export async function saveSubmissionReview(userId: string, itens: readonly ReviewItem[]): Promise<PantrySaveResultDto> {
+export async function saveSubmissionReview(userId: string, input: SubmissionRef & { itens: readonly ReviewItem[] }): Promise<PantrySaveResultDto> {
     await dbConnect()
-    const doc = await findOpen(userId)
-    if (!doc || doc.status !== "conferencia") throw conflict("Não há conferência aberta para salvar.", "SUBMISSION_NOT_IN_REVIEW")
+    if (!Types.ObjectId.isValid(input.id)) throw submissionChanged()
+    const doc = await PantrySubmission.findOne({ _id: oid(input.id), userId: oid(userId) }).lean<IPantrySubmission>()
+    if (!doc || doc.revisao !== input.revisao || doc.status !== "conferencia") throw submissionChanged()
+    assertProposedKeys(doc, input.itens)
     const photos = new Map(doc.fotos.filter((foto) => foto.tipo === "embalagem").map((foto) => [foto.id, foto]))
-    // Trava a conferência (salvar duas vezes não duplica itens).
-    const locked = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), status: "conferencia" }, { $set: { status: "processando", processandoDesde: new Date() } }).lean<IPantrySubmission>()
-    if (!locked) throw conflict("A conferência já foi salva ou cancelada.", "SUBMISSION_CHANGED")
-    try {
-        const existentes = await loadAllPantryItems(userId)
-        const plan = planMerge(existentes.map(existingToMergeable), itens.map((item) => reviewToMergeable(item, photos)))
-        const criados: string[] = []
-        for (const criacao of plan.criacoes) {
-            const _id = new Types.ObjectId()
-            const fotos = await settlePhotos(userId, String(_id), criacao.dados.fotos)
-            await PantryItem.create({ _id, userId: oid(userId), ...persistable(criacao.dados, fotos) })
-            criados.push(String(_id))
+    const envioKeys = doc.fotos.map((foto) => foto.key)
+
+    for (let attempt = 1; ; attempt += 1) {
+        const copied: string[] = []
+        try {
+            const existentes = await loadAllPantryItems(userId)
+            const versions = new Map(existentes.map((item) => [String(item._id), item.versao ?? 0]))
+            const plan = planMerge(existentes.map(existingToMergeable), input.itens.map((item) => reviewToMergeable(item, photos)))
+            const creations: (ReturnType<typeof persistable> & { _id: Types.ObjectId; userId: Types.ObjectId; versao: number })[] = []
+            for (const criacao of plan.criacoes) {
+                const _id = new Types.ObjectId()
+                creations.push({ _id, userId: oid(userId), versao: 0, ...persistable(criacao.dados, await settlePhotos(userId, String(_id), criacao.dados.fotos, copied)) })
+            }
+            const updates: { id: string; versao: number; dados: ReturnType<typeof persistable> }[] = []
+            for (const atualizacao of plan.atualizacoes) {
+                updates.push({ id: atualizacao.id, versao: versions.get(atualizacao.id) ?? 0, dados: persistable(atualizacao.dados, await settlePhotos(userId, atualizacao.id, atualizacao.dados.fotos, copied)) })
+            }
+            await withTransaction(async (session) => {
+                for (const update of updates) {
+                    const versao = update.versao === 0 ? { $in: [0, null] } : update.versao
+                    const result = await PantryItem.updateOne({ _id: oid(update.id), userId: oid(userId), versao }, { $set: update.dados, $inc: { versao: 1 } }, { session })
+                    if (!result.matchedCount) throw new PantryChangedError()
+                }
+                if (creations.length) await PantryItem.insertMany(creations, { session })
+                const removed = await PantrySubmission.deleteOne({ _id: doc._id, userId: oid(userId), revisao: input.revisao, status: "conferencia" }, { session })
+                if (!removed.deletedCount) throw submissionChanged()
+                await queuePhotoDeletion(userId, envioKeys, session)
+            })
+            await flushPhotoDeletionQuietly(envioKeys)
+            const criados = creations.map((row) => String(row._id))
+            const somados = updates.map((row) => row.id)
+            await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: String(doc._id), acao: "SALVAR_DESPENSA", depois: { itensConferidos: input.itens.length, criados, somados } })
+            return { criados: criados.length, somados: somados.length }
+        } catch (error) {
+            // Nada foi gravado: as cópias na pasta dos itens não têm referência e vão para a exclusão.
+            if (copied.length) {
+                await queuePhotoDeletion(userId, copied).catch(() => undefined)
+                await flushPhotoDeletionQuietly(copied)
+            }
+            if (error instanceof PantryChangedError) {
+                if (attempt < SAVE_ATTEMPTS) continue
+                throw conflict("A despensa mudou enquanto salvava. Tente de novo.", "PANTRY_CHANGED")
+            }
+            throw error
         }
-        const somados: string[] = []
-        for (const atualizacao of plan.atualizacoes) {
-            const fotos = await settlePhotos(userId, atualizacao.id, atualizacao.dados.fotos)
-            await PantryItem.updateOne({ _id: oid(atualizacao.id), userId: oid(userId) }, { $set: persistable(atualizacao.dados, fotos) })
-            somados.push(atualizacao.id)
-        }
-        await PantrySubmission.deleteOne({ _id: doc._id, userId: oid(userId) })
-        await deleteStoredPhotos(
-            userId,
-            doc.fotos.map((foto) => foto.key),
-        )
-        await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: String(doc._id), acao: "SALVAR_DESPENSA", depois: { itensConferidos: itens.length, criados, somados } })
-        return { criados: criados.length, somados: somados.length }
-    } catch (error) {
-        await PantrySubmission.updateOne({ _id: doc._id, userId: oid(userId) }, { $set: { status: "conferencia", processandoDesde: null } })
-        throw error
     }
 }

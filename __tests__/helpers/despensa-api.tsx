@@ -12,9 +12,11 @@ export interface FakeApiState {
     items: PantryItemDto[]
     categories: string[]
     calls: { method: string; url: string; body?: unknown }[]
+    /** Segura o upload de fotos até o teste liberar. */
+    uploadGate: Promise<void>
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [] }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], uploadGate: Promise.resolve() }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
@@ -31,6 +33,10 @@ export const fakeApi = {
         fakeApiState.calls.push({ method: "post", url, body })
         if (url === "/despensa/envio/ler") return ok({ ...fakeApiState.submission, status: "processando" })
         if (url === "/despensa/envio/salvar") return ok({ criados: 1, somados: 0 })
+        if (url === "/despensa/envio/fotos") {
+            await fakeApiState.uploadGate
+            return ok(fakeApiState.submission)
+        }
         return ok(null)
     }),
     patch: vi.fn(async (url: string, body?: unknown) => {
@@ -44,7 +50,7 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [] })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], uploadGate: Promise.resolve() })
 }
 
 export function withQuery(children: ReactNode) {
@@ -82,4 +88,4 @@ export const pantryItem = (overrides: Partial<PantryItemDto> = {}): PantryItemDt
     ...overrides,
 })
 
-export const submissionDto = (overrides: Partial<PantrySubmissionDto> = {}): PantrySubmissionDto => ({ id: "s1", status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, ...overrides })
+export const submissionDto = (overrides: Partial<PantrySubmissionDto> = {}): PantrySubmissionDto => ({ id: "s1", revisao: 3, status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, ...overrides })

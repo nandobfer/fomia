@@ -30,7 +30,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   de fábrica já nasce com ela. Perfis criados depois recebem a marcação pelo administrador.
 - Toda leitura e escrita filtra pela dona da sessão (`userId`). Item, envio ou foto de outra pessoa responde **404**,
   inclusive para o administrador.
-- As fotos ficam no Storage S3 e chegam à tela só por rota autenticada, com `Cache-Control: private`. O banco guarda
+- As fotos ficam no Storage S3 e chegam à tela só por rota autenticada, com `Cache-Control: private, no-store` (o navegador nunca as reaproveita sem
+  passar pela rota). O banco guarda
   só as chaves, e o conteúdo das fotos não entra em logs.
 
 ## Item
@@ -77,23 +78,42 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 - **Sem agente disponível:** o envio fica desabilitado com "O cadastro por IA ainda não foi configurado. Fale com o
   administrador.". A rota de leitura responde 409 `PANTRY_AGENT_UNAVAILABLE`.
 - **Conferência:**
-  - edita todos os campos e remove itens;
+  - edita todos os campos e remove itens, inclusive as fotos de cada item: usar ou tirar qualquer foto de embalagem do
+    envio e escolher a capa (a primeira);
   - mostra "Será somado a <nome> (<quantidade> <unidade>)" pela mesma `planMerge` do servidor, e "Não está na nota"
     para embalagens sem item na nota;
   - só salva com nome, quantidade maior que zero e unidade da lista; os itens incompletos ficam destacados;
   - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada.
+- **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Salvar (`{ id, revisao, itens }`) e
+  cancelar (`?id=&revisao=`) só valem sobre o envio e a revisão que a tela mostrou; outro envio ou outra revisão
+  responde 409 `SUBMISSION_CHANGED` e a tela relê o estado.
+- **Leitura por tentativa:** cada leitura grava um id de `tentativa`; só ela grava o resultado. Uma leitura expirada
+  que termina depois de uma nova tentativa é descartada.
 - **Salvar:**
-  - aplica as regras de soma;
-  - copia as fotos de embalagem usadas para `despensa/<userId>/itens/<itemId>/…`;
-  - apaga a nota, as fotos não usadas e o envio;
+  - só aceita um subconjunto das propostas daquela conferência (chaves únicas; item não proposto: 400
+    `REVIEW_ITEM_UNKNOWN`), com os campos editados;
+  - copia antes as fotos de embalagem usadas para `despensa/<userId>/itens/<itemId>/…`;
+  - numa **transação** do MongoDB (o banco é um replica set, `src/lib/db/transaction.ts`): soma cada item existente só
+    sobre a `versao` que leu, cria os novos, apaga o envio e registra as fotos dele para exclusão. Falha no meio não
+    grava nada (as cópias são descartadas), então tentar de novo não soma em dobro;
+  - item alterado no meio (ex.: ajuste de quantidade confirmado): o plano é refeito sobre o estado atual (até 3 vezes;
+    depois, 409 `PANTRY_CHANGED`);
   - audita `SALVAR_DESPENSA`.
+- **Fotos durante o descarte:** cada upload leva o `envioId` do rascunho que a tela começou; descartado, o servidor
+  responde 409 em vez de criar outro. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
+  com o motivo na tela.
+- **Exclusão de fotos (`pantry_storage_trash`):** cancelar, remover item, remover foto e salvar registram as chaves na
+  mesma transação que tira a referência; elas saem do registro só quando o Storage confirma. Falha do Storage fica
+  para a rotina diária.
 - **Lista:**
-  - ordem alfabética, com busca por trecho do nome (regex escapada) e filtro por uma ou mais categorias (`$in`);
-  - um item salvo só permite **ajustar a quantidade** (≥ 0, auditoria `AJUSTAR_QUANTIDADE_DESPENSA`) e **remover**,
-    com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria `REMOVER_ITEM_DESPENSA`);
+  - ordem alfabética, com busca por trecho do nome (regex escapada) e filtro por uma ou mais categorias, comparadas
+    sem acento nem caixa (`categoriasNormalizadas`): a opção "Grãos" acha também os itens gravados com "graos";
+  - um item salvo só permite **ajustar a quantidade** (≥ 0, auditoria `AJUSTAR_QUANTIDADE_DESPENSA`, sobe a `versao`)
+    e **remover**, com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria
+    `REMOVER_ITEM_DESPENSA`);
   - com quantidade 0, o item aparece como "Em falta".
 - **Rotina diária `despensa-limpar-envios` (03:30):** descarta envios em `rascunho`, `conferencia` ou `erro` sem
-  mudança há mais de 7 dias, junto com as fotos.
+  mudança há mais de 7 dias e apaga as fotos registradas para exclusão (inclusive as que o Storage recusou antes).
 
 ## Regras de soma (`planMerge`)
 
@@ -102,8 +122,9 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
    - o código de barras é igual, mesmo com nomes diferentes. O código igual tem prioridade sobre o nome.
 2. Se os dois itens têm códigos de barras diferentes, nada soma: cria outro item.
 3. Se só um tem código de barras, soma, e o resultado fica com o código.
-4. g↔kg e ml↔L convertem para a unidade do item de destino, com arredondamento em 3 casas. Unidades que não se
-   convertem criam outro item com o mesmo nome.
+4. g↔kg e ml↔L convertem para a unidade do item de destino (precisão de 6 casas: 0,4 g num item em kg vira
+   0,0004 kg, nunca zero; a tela mostra até 3 casas e "< 0,001" abaixo disso). Unidades que não se convertem criam
+   outro item com o mesmo nome.
 5. Os dados do destino ficam. Só os campos vazios (marca, código, cada campo nutricional) são preenchidos. Categorias,
    linhas extras e fotos novas são acrescentadas.
 6. Itens do mesmo envio são processados em ordem e somam entre si.
@@ -115,13 +136,17 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   extras.
 - A aba "Agente de Despensa" fica no hub **Integrações › Agentes**. Ela usa `GET`/`PUT /api/despensa/agente` (com
   `integrations.view` e `integrations.edit`) e é montada com as peças de `@nandobfer/integracoes/ia/react`.
+- **Provedores:** só os que geram texto (`isAiTextProviderId`). O JEV não aparece na aba, é recusado ao salvar e, se já
+  estiver gravado, deixa o agente indisponível ("O provedor escolhido não gera texto…").
 - **Modelos multimodais (D1):**
   - a lista esconde os modelos cujas `inputModalities` são conhecidas e não incluem imagem;
   - modelos sem modalidade informada aparecem, e ao escolher um deles a tela avisa "Não sabemos se este modelo lê
     imagens. Faça um envio com foto para conferir.";
   - não há teste com imagem;
-  - **Limite:** só o cliente filtra. O servidor não consegue barrar um modelo sem imagem enquanto a lib não exportar o
-    catálogo de modelos.
+  - o servidor confere também (`server/model-modalities.ts`): pelo catálogo da central (`listAiModels`, do subpath
+    público `@nandobfer/integracoes/modules/*`), salvar recusa principal ou reserva que sabidamente não lê imagem
+    (400 `MODEL_WITHOUT_IMAGE_INPUT`) e uma configuração antiga assim fica indisponível. Modalidade desconhecida passa;
+    catálogo fora do ar não recusa nada.
 - **Chamada ao modelo:**
   - `runModelChain(modelChainOf(principal, reservas))` + `streamAi`;
   - as fotos vão em `files`, na ordem em que estão rotuladas no prompt;
@@ -145,11 +170,11 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 | `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade (`{ quantidade ≥ 0 }`), remover |
 | `GET` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Foto do item |
 | `GET` | `/api/despensa/categorias` | Categorias já usadas |
-| `GET`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio), cancelar |
+| `GET`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio), cancelar (`?id=&revisao=`) |
 | `POST` | `/api/despensa/envio/fotos` | Adicionar uma foto |
 | `GET`, `DELETE` | `/api/despensa/envio/fotos/{fotoId}` | Ver, remover a foto do envio |
 | `POST` | `/api/despensa/envio/ler` | Pedir a leitura (`{ texto }`, 202) |
-| `POST` | `/api/despensa/envio/salvar` | Salvar a conferência (`{ itens }`) |
+| `POST` | `/api/despensa/envio/salvar` | Salvar a conferência (`{ id, revisao, itens }`) |
 | `GET` | `/api/despensa/agente/disponibilidade` | `{ disponivel }` para a tela |
 | `GET`, `PUT` | `/api/despensa/agente` | Configuração do agente |
 

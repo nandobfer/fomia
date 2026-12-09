@@ -11,7 +11,8 @@ export const staleProcessingBefore = (now: Date) => new Date(now.getTime() - PAN
 export async function reconcileStalePantrySubmissions(now = new Date(), userId?: string): Promise<number> {
     const result = await PantrySubmission.updateMany(
         { ...(userId ? { userId } : {}), status: "processando", processandoDesde: { $lt: staleProcessingBefore(now) } },
-        { $set: { status: "erro", erro: PANTRY_MESSAGES.readFailed, processandoDesde: null } },
+        // A tentativa expirada deixa de valer: se ela ainda terminar, não grava (`processSubmission` confere a tentativa).
+        { $set: { status: "erro", erro: PANTRY_MESSAGES.readFailed, processandoDesde: null, tentativa: null }, $inc: { revisao: 1 } },
     )
     return result.modifiedCount
 }

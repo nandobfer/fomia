@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Loader2, RotateCw, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -38,6 +38,13 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     const [pending, setPending] = useState<PendingUpload[]>([])
     const [confirmDiscard, setConfirmDiscard] = useState(false)
     const queue = useRef(Promise.resolve())
+    // Rascunho a que as fotos da fila pertencem e a "geração" da fila: descartar invalida o que ainda não subiu.
+    const envioRef = useRef<string | null>(submission?.id ?? null)
+    const generation = useRef(0)
+    const currentId = submission?.id ?? null
+    useEffect(() => {
+        if (currentId) envioRef.current = currentId
+    }, [currentId])
     const addPhoto = useAddPantryPhoto()
     const removePhoto = useRemovePantryPhoto()
     const read = useReadPantrySubmission()
@@ -47,6 +54,7 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     const processing = status === "processando" || read.isPending
     const unavailable = available === false
     const locked = processing || unavailable || cancel.isPending
+    const uploading = pending.length > 0
     const photos = submission?.fotos ?? []
     const hasContent = texto.trim().length > 0 || photos.length > 0
 
@@ -55,9 +63,12 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
         for (const file of files) {
             const item: PendingUpload = { localId: crypto.randomUUID(), tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null }
             setPending((current) => [...current, item])
+            const startedIn = generation.current
             queue.current = queue.current.then(async () => {
                 try {
-                    await addPhoto.mutateAsync({ file, tipo })
+                    if (startedIn !== generation.current) return
+                    const dto = await addPhoto.mutateAsync({ file, tipo, envioId: envioRef.current })
+                    envioRef.current = dto.id
                 } catch {
                     // A mensagem já saiu no toast do hook.
                 } finally {
@@ -145,13 +156,14 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                     onRemove={(photoId) => removePhoto.mutate(photoId)}
                     onReject={(file, reason) => toast.error(rejectionMessage(file, reason))}
                 />
+                {uploading && <p className="text-right text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>}
                 <div className="flex flex-wrap justify-end gap-2">
                     {submission && (
-                        <Button type="button" variant="outline" disabled={locked} onClick={() => setConfirmDiscard(true)}>
+                        <Button type="button" variant="outline" disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
                             Descartar envio
                         </Button>
                     )}
-                    <Button type="button" disabled={locked || pending.length > 0 || !hasContent} onClick={submit}>
+                    <Button type="button" disabled={locked || uploading || !hasContent} onClick={submit}>
                         <Sparkles className="mr-2 h-4 w-4" aria-hidden />
                         Ler com IA
                     </Button>
@@ -166,14 +178,20 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                 cancelLabel="Voltar"
                 variant="destructive"
                 pending={cancel.isPending}
-                onConfirm={() =>
-                    cancel.mutate(undefined, {
-                        onSuccess: () => {
-                            setConfirmDiscard(false)
-                            setTexto("")
+                onConfirm={() => {
+                    if (!submission || uploading) return
+                    generation.current += 1
+                    cancel.mutate(
+                        { id: submission.id, revisao: submission.revisao },
+                        {
+                            onSuccess: () => {
+                                envioRef.current = null
+                                setTexto("")
+                            },
+                            onSettled: () => setConfirmDiscard(false),
                         },
-                    })
-                }
+                    )
+                }}
             />
         </Card>
     )

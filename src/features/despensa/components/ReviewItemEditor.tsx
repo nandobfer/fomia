@@ -1,7 +1,7 @@
 "use client"
 
 import { useId } from "react"
-import { AlertTriangle, Info, Plus, Trash2, X } from "lucide-react"
+import { AlertTriangle, Info, Plus, Star, Trash2, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ChipInput } from "@/components/ui/chip-input"
@@ -47,7 +47,11 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
     const id = useId()
     const issues = reviewDraftIssues(item)
     const set = <K extends keyof ReviewDraft>(key: K, value: ReviewDraft[K]) => onChange({ ...item, [key]: value })
-    const itemPhotos = item.fotos.flatMap((fotoId) => photos.filter((photo) => photo.id === fotoId))
+    // Todas as fotos de embalagem do envio: as do item primeiro (na ordem dele), depois as que podem ser associadas.
+    const embalagens = photos.filter((photo) => photo.tipo === "embalagem")
+    const orderedPhotos = [...item.fotos.flatMap((fotoId) => embalagens.filter((photo) => photo.id === fotoId)), ...embalagens.filter((photo) => !item.fotos.includes(photo.id))]
+    const togglePhoto = (photoId: string) => set("fotos", item.fotos.includes(photoId) ? item.fotos.filter((fotoId) => fotoId !== photoId) : [...item.fotos, photoId])
+    const makeCover = (photoId: string) => set("fotos", [photoId, ...item.fotos.filter((fotoId) => fotoId !== photoId)])
     const title = item.nome.trim() || "Item sem nome"
 
     return (
@@ -161,15 +165,34 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 </div>
             </details>
 
-            {itemPhotos.length > 0 && (
-                <div className="mt-4 flex flex-wrap gap-2">
-                    {itemPhotos.map((photo, index) => (
-                        <div key={photo.id} className="relative h-16 w-16 overflow-hidden rounded-md border bg-muted">
-                            {/* eslint-disable-next-line @next/next/no-img-element -- foto privada, servida pela API com a sessão da dona */}
-                            {browserShows(photo.mediaType) ? <img src={photoUrl(photo.id)} alt={photo.nome || `Foto ${index + 1}`} className="h-full w-full object-cover" loading="lazy" /> : <span className="flex h-full items-center justify-center p-1 text-center text-xs text-muted-foreground">{photo.nome || "HEIC"}</span>}
-                            {index === 0 && <span className="absolute inset-x-0 bottom-0 bg-background/80 text-center text-xs">Frente</span>}
-                        </div>
-                    ))}
+            {embalagens.length > 0 && (
+                <div className="mt-4 flex flex-col gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">Fotos da embalagem deste item (a primeira é a capa na lista)</p>
+                    <ul className="flex flex-wrap gap-3">
+                        {orderedPhotos.map((photo, index) => {
+                            const position = item.fotos.indexOf(photo.id)
+                            const selected = position >= 0
+                            const name = photo.nome || `Foto ${index + 1}`
+                            return (
+                                <li key={photo.id} className={cn("flex w-24 flex-col gap-1", !selected && "opacity-60")} data-selected={selected || undefined}>
+                                    <div className={cn("relative h-24 w-24 overflow-hidden rounded-md border bg-muted", selected && "border-primary")}>
+                                        {/* eslint-disable-next-line @next/next/no-img-element -- foto privada, servida pela API com a sessão da dona */}
+                                        {browserShows(photo.mediaType) ? <img src={photoUrl(photo.id)} alt={name} className="h-full w-full object-cover" loading="lazy" /> : <span className="flex h-full items-center justify-center p-1 text-center text-xs text-muted-foreground">{name}</span>}
+                                        {position === 0 && <span className="absolute inset-x-0 bottom-0 bg-background/80 text-center text-xs">Capa</span>}
+                                    </div>
+                                    <Button type="button" size="sm" variant={selected ? "outline" : "secondary"} className="h-7 px-2 text-xs" disabled={disabled} aria-pressed={selected} aria-label={`${selected ? "Tirar" : "Usar"} ${name} ${selected ? "deste item" : "neste item"}`} onClick={() => togglePhoto(photo.id)}>
+                                        {selected ? "Tirar" : "Usar"}
+                                    </Button>
+                                    {selected && position > 0 && (
+                                        <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={disabled} aria-label={`Usar ${name} como capa`} onClick={() => makeCover(photo.id)}>
+                                            <Star className="mr-1 h-3 w-3" aria-hidden />
+                                            Capa
+                                        </Button>
+                                    )}
+                                </li>
+                            )
+                        })}
+                    </ul>
                 </div>
             )}
         </section>
