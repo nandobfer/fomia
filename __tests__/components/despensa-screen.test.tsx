@@ -35,7 +35,7 @@ describe("Minha despensa", () => {
         expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("comprei arroz")
         await waitFor(() => expect((screen.getByRole("button", { name: /Tentar novamente/ }) as HTMLButtonElement).disabled).toBe(false))
         fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
-        await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/ler")?.body).toEqual({ texto: "comprei arroz" }))
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/ler")?.body).toEqual({ texto: "comprei arroz", id: "s1", revisao: 3 }))
     })
 
     it("nenhum item identificado mantém o envio para ajuste", async () => {
@@ -94,6 +94,14 @@ describe("Minha despensa", () => {
         expect(await screen.findByText("Não foi possível atualizar o envio. O que você digitou continua aqui.")).toBeTruthy()
         expect(screen.queryByText("Não foi possível carregar o envio")).toBeNull()
         expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("comprei 2 kg de arroz")
+        // Com a atualização em erro, a leitura não começa (o envio mostrado pode não ser mais o aberto).
+        expect((screen.getByRole("button", { name: /Ler com IA/ }) as HTMLButtonElement).disabled).toBe(true)
+        expect(screen.getByText("Atualize o envio para ler com IA.")).toBeTruthy()
+        fakeApiState.failSubmission = false
+        await qc.refetchQueries({ queryKey: pantryKeys.submission })
+        await waitFor(() => expect((screen.getByRole("button", { name: /Ler com IA/ }) as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(screen.getByRole("button", { name: /Ler com IA/ }))
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/ler")?.body).toEqual({ texto: "comprei 2 kg de arroz", id: "s1", revisao: 3 }))
     })
 
     it("estado vazio convida ao primeiro envio", async () => {

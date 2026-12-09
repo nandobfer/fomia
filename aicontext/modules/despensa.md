@@ -84,8 +84,9 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
     para embalagens sem item na nota;
   - só salva com nome, quantidade maior que zero e unidade da lista; os itens incompletos ficam destacados;
   - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada.
-- **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Salvar (`{ id, revisao, itens }`) e
-  cancelar (`?id=&revisao=`) só valem sobre o envio e a revisão que a tela mostrou; outro envio ou outra revisão
+- **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Ler (`{ texto, id, revisao }`; sem envio
+  na tela, `id`/`revisao` nulos e só vale para um rascunho novo), salvar (`{ id, revisao, itens }`) e cancelar
+  (`?id=&revisao=`) só valem sobre o envio e a revisão que a tela mostrou; outro envio ou outra revisão
   responde 409 `SUBMISSION_CHANGED` e a tela relê o estado.
 - **Leitura por tentativa:** cada leitura grava um id de `tentativa`; só ela grava o resultado. Antes de chamar a IA,
   a leitura confere de novo a disponibilidade da corrente que vai executar (principal e reservas); indisponível, o
@@ -114,7 +115,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   uma leitura durante a qual a resposta de alguma mutação entrou no cache é aceita se confirma o que foi gravado (mesmo
   envio, revisão igual ou mais nova) e refeita antes de publicar se a ordem continua ambígua (ex.: o GET que ainda lê
   a conferência descartada não a restaura). Uma atualização em segundo plano que falha não desmonta o envio nem
-  perde o texto digitado: a tela mostra "Não foi possível atualizar o envio…" com "Tentar novamente"; a tela de erro
+  perde o texto digitado: a tela mostra "Não foi possível atualizar o envio…" com "Tentar novamente", e "Ler com IA" fica bloqueado ("Atualize o
+  envio para ler com IA.") até a atualização voltar; a tela de erro
   só aparece quando o primeiro carregamento falha. Nenhuma consulta é cancelada, então a leitura
   disparada pelo fim da IA sempre abre a conferência; descartado, o servidor responde 409 em vez de criar outro. Se o
   rascunho é substituído (outra aba) ou o servidor responde 409, o que ainda não subiu é abandonado; uma falha pontual
@@ -196,7 +198,7 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 | `GET`, `POST`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio); obter ou criar o rascunho da fila de fotos; cancelar (`?id=&revisao=`) |
 | `POST` | `/api/despensa/envio/fotos` | Adicionar uma foto |
 | `GET`, `DELETE` | `/api/despensa/envio/fotos/{fotoId}` | Ver, remover a foto do envio |
-| `POST` | `/api/despensa/envio/ler` | Pedir a leitura (`{ texto }`, 202) |
+| `POST` | `/api/despensa/envio/ler` | Pedir a leitura do envio mostrado (`{ texto, id, revisao }`, 202; mudou: 409) |
 | `POST` | `/api/despensa/envio/salvar` | Salvar a conferência (`{ id, revisao, itens }`) |
 | `GET` | `/api/despensa/agente/disponibilidade` | `{ disponivel }` para a tela |
 | `GET`, `PUT` | `/api/despensa/agente` | Configuração do agente |

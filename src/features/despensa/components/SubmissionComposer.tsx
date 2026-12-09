@@ -30,10 +30,15 @@ interface SubmissionComposerProps {
     submission: PantrySubmissionDto | null
     /** `null` enquanto a disponibilidade do agente carrega. */
     available: boolean | null
+    /**
+     * A última atualização do envio falhou: o que a tela mostra pode não ser mais o envio aberto. O formulário e o texto
+     * ficam, mas a leitura não começa até a atualização voltar.
+     */
+    stale?: boolean
 }
 
 /** Envio à IA: texto livre, fotos de nota fiscal e de embalagem (Galeria ou Câmera) e os estados da leitura. */
-export function SubmissionComposer({ submission, available }: SubmissionComposerProps) {
+export function SubmissionComposer({ submission, available, stale = false }: SubmissionComposerProps) {
     const id = useId()
     const [texto, setTexto] = useState(submission?.texto ?? "")
     const [pending, setPending] = useState<PendingUpload[]>([])
@@ -124,7 +129,8 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
             toast.error(PANTRY_MESSAGES.emptySubmission)
             return
         }
-        read.mutate(texto)
+        if (stale) return
+        read.mutate({ texto, id: submission?.id ?? null, revisao: submission?.revisao ?? null })
     }
 
     return (
@@ -152,7 +158,7 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                     <Alert variant="destructive">
                         <AlertTitle>{PANTRY_MESSAGES.readFailed}</AlertTitle>
                         <AlertDescription className="mt-2">
-                            <Button type="button" size="sm" variant="outline" disabled={locked} onClick={submit}>
+                            <Button type="button" size="sm" variant="outline" disabled={locked || stale} onClick={submit}>
                                 <RotateCw className="mr-2 h-3.5 w-3.5" aria-hidden />
                                 Tentar novamente
                             </Button>
@@ -192,13 +198,14 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                     onReject={(file, reason) => toast.error(rejectionMessage(file, reason))}
                 />
                 {uploading && <p className="text-right text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>}
+                {stale && <p className="text-right text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>}
                 <div className="flex flex-wrap justify-end gap-2">
                     {submission && (
                         <Button type="button" variant="outline" disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
                             Descartar envio
                         </Button>
                     )}
-                    <Button type="button" disabled={locked || uploading || !hasContent} onClick={submit}>
+                    <Button type="button" disabled={locked || uploading || stale || !hasContent} onClick={submit}>
                         <Sparkles className="mr-2 h-4 w-4" aria-hidden />
                         Ler com IA
                     </Button>

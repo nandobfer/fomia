@@ -96,7 +96,12 @@ export type SaveReviewInput = z.infer<typeof saveReviewSchema>
 /** Ajuste de quantidade de um item salvo: aceita zero (em falta), nunca negativo. */
 export const adjustQuantitySchema = z.object({ quantidade: z.number().finite().nonnegative("A quantidade não pode ser negativa") })
 
-export const readSubmissionSchema = z.object({ texto: z.string().max(PANTRY_TEXT_MAX_LENGTH).default("") })
+/** Pedido de leitura: o texto e o envio que a tela mostrava (`id`/`revisao` nulos = tela sem envio). */
+export const readSubmissionSchema = z.object({
+    texto: z.string().max(PANTRY_TEXT_MAX_LENGTH).default(""),
+    id: z.string().min(1).max(64).nullable().default(null),
+    revisao: z.number().int().nonnegative().nullable().default(null),
+})
 
 export const pantryPhotoKindSchema = z.enum(PANTRY_PHOTO_KINDS)
 

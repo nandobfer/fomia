@@ -162,21 +162,30 @@ async function notify(userId: string, id: string, status: string): Promise<void>
 }
 
 /**
- * Pede a leitura: grava o texto, marca `processando` com uma tentativa nova e devolve na hora (a rota responde 202).
- * A leitura roda depois da resposta. Sem agente configurado: 409 com a mensagem da tela.
+ * Pede a leitura do envio que a tela mostrava (`shown`; `null` = tela sem envio): grava o texto, marca `processando`
+ * com uma tentativa nova e devolve na hora (a rota responde 202). A leitura roda depois da resposta. Envio trocado ou
+ * mudado em outra aba: 409, sem tocar no envio aberto. Sem agente configurado: 409 com a mensagem da tela.
  */
-export async function startSubmissionReading(userId: string, texto: string, now = new Date()): Promise<PantrySubmissionDto> {
+export async function startSubmissionReading(userId: string, texto: string, shown: SubmissionRef | null, now = new Date()): Promise<PantrySubmissionDto> {
     await dbConnect()
     const { settings } = await loadPantryAgentSettings()
     const availability = await pantryAgentAvailability(settings)
     if (!availability.available) throw conflict(PANTRY_MESSAGES.agentUnavailable, "PANTRY_AGENT_UNAVAILABLE")
     await reconcileStalePantrySubmissions(now, userId)
-    const doc = await ensureOpen(userId)
+    let doc: IPantrySubmission | null
+    if (shown) {
+        doc = Types.ObjectId.isValid(shown.id) ? await PantrySubmission.findOne({ _id: oid(shown.id), userId: oid(userId) }).lean<IPantrySubmission>() : null
+        if (!doc || (doc.revisao ?? 0) !== shown.revisao) throw submissionChanged()
+    } else {
+        // Tela sem envio: só cria um novo. Um envio que já existe (com fotos, texto ou mudanças) não é o que a tela via.
+        doc = await ensureOpen(userId)
+        if ((doc.revisao ?? 0) !== 0) throw submissionChanged()
+    }
     assertEditable(doc)
     if (!texto.trim() && doc.fotos.length === 0) throw new DomainError(400, PANTRY_MESSAGES.emptySubmission, "SUBMISSION_EMPTY")
     const tentativa = randomUUID()
     const updated = await PantrySubmission.findOneAndUpdate(
-        { _id: doc._id, userId: oid(userId), status: { $in: EDITABLE } },
+        { _id: doc._id, userId: oid(userId), status: { $in: EDITABLE }, revisao: doc.revisao ?? 0 },
         { $set: { status: "processando", texto, semItens: false, erro: null, propostas: [], processandoDesde: now, tentativa }, ...bump },
         { new: true },
     ).lean<IPantrySubmission>()

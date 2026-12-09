@@ -198,12 +198,14 @@ export function useRemovePantryPhoto() {
 export function useReadPantrySubmission() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (texto: string) => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/ler", { texto })).data),
+        /** `id`/`revisao`: o envio que a tela mostrava (nulos sem envio); mudou em outra aba, o servidor responde 409. */
+        mutationFn: async (input: { texto: string; id: string | null; revisao: number | null }) => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/ler", input)).data),
         onMutate: () => markSent(queryClient),
         onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
         onError: (error) => {
             toast.error(apiErrorMessage(error, "Não foi possível enviar para leitura."))
             void queryClient.invalidateQueries({ queryKey: pantryKeys.availability })
+            refreshOnConflict(queryClient, error)
         },
     })
 }

@@ -44,7 +44,7 @@ export function MinhaDespensaScreen({ userId }: { userId: string }) {
                     <ReviewPanel key={submission.data.id} submission={submission.data} existing={existing.data} categories={categories.data ?? []} />
                 )
             ) : (
-                <SubmissionComposer submission={submission.data ?? null} available={availability.data ? availability.data.disponivel : null} />
+                <SubmissionComposer submission={submission.data ?? null} available={availability.data ? availability.data.disponivel : null} stale={submission.isRefetchError} />
             )}
             <PantryList />
         </div>

@@ -62,10 +62,16 @@ const review = (overrides: Partial<ReviewItem> = {}): ReviewItem => ({
 const seedItem = (overrides: Record<string, unknown> = {}) =>
     items.seed({ userId: new Types.ObjectId(userId), nome: "Arroz", nomeNormalizado: "arroz", quantidade: 5, unidade: "kg", categorias: [], categoriasNormalizadas: [], marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [], versao: 0, ...overrides })
 
+/** O envio que a tela mostraria agora (o aberto, com a revisão atual), ou `null` sem envio. */
+const shownRef = () => {
+    const doc = submissions.docs[0]
+    return doc ? { id: String(doc._id), revisao: (doc.revisao as number | undefined) ?? 0 } : null
+}
+
 /** Abre uma conferência com estas propostas (a revisão vem do envio). */
 async function openReview(propostas: ReviewItem[]) {
     readPantrySubmission.mockResolvedValueOnce({ kind: "itens", itens: propostas })
-    await service.startSubmissionReading(userId, "comprei")
+    await service.startSubmissionReading(userId, "comprei", shownRef())
     await runTasks()
     const open = (await service.getOpenSubmission(userId))!
     expect(open.status).toBe("conferencia")
@@ -107,11 +113,11 @@ describe("envio da Minha despensa", () => {
 
     it("sem agente configurado, a leitura é recusada com a mensagem da tela", async () => {
         availability.mockResolvedValue({ available: false, reason: "sem provedor" })
-        await expect(service.startSubmissionReading(userId, "arroz")).rejects.toMatchObject({ status: 409, code: "PANTRY_AGENT_UNAVAILABLE", message: "O cadastro por IA ainda não foi configurado. Fale com o administrador." })
+        await expect(service.startSubmissionReading(userId, "arroz", shownRef())).rejects.toMatchObject({ status: 409, code: "PANTRY_AGENT_UNAVAILABLE", message: "O cadastro por IA ainda não foi configurado. Fale com o administrador." })
     })
 
     it("corrente indisponível entre o 202 e o início da leitura: erro recuperável, sem chamar a IA", async () => {
-        const dto = await service.startSubmissionReading(userId, "arroz")
+        const dto = await service.startSubmissionReading(userId, "arroz", shownRef())
         // A reserva passou a ser sabidamente sem imagem depois do 202.
         availability.mockResolvedValue({ available: false, reason: "O modelo texto não lê imagens." })
         await runTasks()
@@ -120,13 +126,29 @@ describe("envio da Minha despensa", () => {
         expect(publishUserEvent).toHaveBeenCalledWith(userId, "despensa-envio-atualizado", { id: dto.id, status: "erro" })
     })
 
+    it("aba com o envio antigo (A descartado, B aberto em outra aba) não lê nem altera B", async () => {
+        const a = await service.addSubmissionPhoto(userId, photo("a.jpg"), "embalagem")
+        await service.cancelSubmission(userId, { id: a.id, revisao: a.revisao })
+        const b = await service.addSubmissionPhoto(userId, photo("b.jpg"), "nota")
+        const before = { ...submissions.docs[0]! }
+        // A primeira aba ainda mostra A.
+        await expect(service.startSubmissionReading(userId, "texto para A", { id: a.id, revisao: a.revisao })).rejects.toMatchObject({ status: 409, code: "SUBMISSION_CHANGED" })
+        // Tela sem envio também não assume o B que já existe.
+        await expect(service.startSubmissionReading(userId, "texto", null)).rejects.toMatchObject({ status: 409 })
+        // Revisão antiga de B também não.
+        await expect(service.startSubmissionReading(userId, "texto", { id: b.id, revisao: b.revisao - 1 })).rejects.toMatchObject({ status: 409 })
+        expect(submissions.docs[0]).toMatchObject({ status: before.status, texto: before.texto, revisao: before.revisao })
+        expect(tasks).toHaveLength(0)
+        expect(readPantrySubmission).not.toHaveBeenCalled()
+    })
+
     it("envio vazio não é lido", async () => {
-        await expect(service.startSubmissionReading(userId, "  ")).rejects.toMatchObject({ code: "SUBMISSION_EMPTY" })
+        await expect(service.startSubmissionReading(userId, "  ", shownRef())).rejects.toMatchObject({ code: "SUBMISSION_EMPTY" })
     })
 
     it("lê depois da resposta: processando → conferência, com aviso no canal da pessoa", async () => {
         readPantrySubmission.mockResolvedValue({ kind: "itens", itens: [review()] })
-        const dto = await service.startSubmissionReading(userId, "comprei arroz")
+        const dto = await service.startSubmissionReading(userId, "comprei arroz", shownRef())
         expect(dto.status).toBe("processando")
         expect(readPantrySubmission).not.toHaveBeenCalled()
         await runTasks()
@@ -139,18 +161,18 @@ describe("envio da Minha despensa", () => {
     it("nenhum item: volta ao rascunho com o aviso e mantém texto e fotos", async () => {
         await service.addSubmissionPhoto(userId, photo("a.jpg"), "embalagem")
         readPantrySubmission.mockResolvedValue({ kind: "vazio" })
-        await service.startSubmissionReading(userId, "isso é um gato")
+        await service.startSubmissionReading(userId, "isso é um gato", shownRef())
         await runTasks()
         expect(await service.getOpenSubmission(userId)).toMatchObject({ status: "rascunho", semItens: true, texto: "isso é um gato", fotos: [expect.anything()] })
     })
 
     it("falha de leitura vira erro e pode tentar de novo", async () => {
         readPantrySubmission.mockResolvedValue({ kind: "erro", motivo: "Resposta fora do formato" })
-        await service.startSubmissionReading(userId, "arroz")
+        await service.startSubmissionReading(userId, "arroz", shownRef())
         await runTasks()
         expect(await service.getOpenSubmission(userId)).toMatchObject({ status: "erro", erro: "Não foi possível ler o envio.", texto: "arroz" })
         readPantrySubmission.mockResolvedValue({ kind: "itens", itens: [review()] })
-        await service.startSubmissionReading(userId, "arroz")
+        await service.startSubmissionReading(userId, "arroz", shownRef())
         await runTasks()
         expect((await service.getOpenSubmission(userId))?.status).toBe("conferencia")
     })
@@ -170,13 +192,13 @@ describe("envio da Minha despensa", () => {
             if (input.texto === "texto velho") await oldAnswer
             return { kind: "itens", itens: [review({ nome: input.texto === "texto velho" ? "Antigo" : "Novo" })] }
         })
-        await service.startSubmissionReading(userId, "texto velho", new Date("2026-12-09T10:00:00Z"))
+        await service.startSubmissionReading(userId, "texto velho", shownRef(), new Date("2026-12-09T10:00:00Z"))
         // A leitura antiga passa da consulta inicial e fica esperando o provedor.
         const old = tasks.shift()!()
         await vi.waitFor(() => expect(readPantrySubmission).toHaveBeenCalledTimes(1))
         // Expira, a pessoa corrige o texto e tenta de novo; só então a resposta antiga chega.
         expect((await service.getOpenSubmission(userId, new Date("2026-12-09T10:20:00Z")))?.status).toBe("erro")
-        await service.startSubmissionReading(userId, "texto novo", new Date("2026-12-09T10:21:00Z"))
+        await service.startSubmissionReading(userId, "texto novo", shownRef(), new Date("2026-12-09T10:21:00Z"))
         const before = submissions.docs[0]!.revisao
         releaseOld()
         await old
