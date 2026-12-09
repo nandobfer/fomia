@@ -303,6 +303,21 @@ describe("envio da Minha despensa", () => {
         expect(items.docs.map((doc) => doc.nome)).toEqual(["Arroz integral"])
     })
 
+    it("soma que estoura o maior número finito não é gravada", async () => {
+        seedItem({ quantidade: Number.MAX_VALUE, unidade: "g" })
+        const open = await openReview([review({ quantidade: Number.MAX_VALUE, unidade: "g" })])
+        await expect(service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })).rejects.toMatchObject({ status: 400, code: "QUANTITY_OVERFLOW" })
+        expect(items.docs[0]!.quantidade).toBe(Number.MAX_VALUE)
+        expect((await service.getOpenSubmission(userId))?.status).toBe("conferencia")
+    })
+
+    it("rascunho para a fila de fotos: devolve o aberto ou cria um", async () => {
+        const created = await service.openSubmissionDraft(userId)
+        expect(created.status).toBe("rascunho")
+        expect((await service.openSubmissionDraft(userId)).id).toBe(created.id)
+        expect(submissions.docs).toHaveLength(1)
+    })
+
     it("salvar sem conferência aberta é recusado", async () => {
         await expect(service.saveSubmissionReview(userId, { id: new Types.ObjectId().toHexString(), revisao: 0, itens: [review()] })).rejects.toMatchObject({ status: 409 })
     })

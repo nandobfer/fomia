@@ -103,8 +103,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   - item alterado no meio (ex.: ajuste de quantidade confirmado): o plano é refeito sobre o estado atual (até 3 vezes;
     depois, 409 `PANTRY_CHANGED`);
   - audita `SALVAR_DESPENSA`.
-- **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou o que o primeiro
-  upload criou) e cada upload leva esse `envioId`; descartado, o servidor responde 409 em vez de criar outro. Se o
+- **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou, sem ele, o que
+  `POST /api/despensa/envio` devolve antes do primeiro upload) e todo upload leva esse `envioId`, nunca vazio; descartado, o servidor responde 409 em vez de criar outro. Se o
   rascunho é substituído (outra aba) ou o servidor responde 409, o que ainda não subiu é abandonado; uma falha pontual
   (ex.: 503 do Storage) perde só aquela foto, com aviso, e as seguintes continuam. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
   com o motivo na tela.
@@ -131,7 +131,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 4. g↔kg e ml↔L convertem para a unidade do item de destino. O ruído de ponto flutuante sai por 15 dígitos
    significativos (o limite de um double), nunca por casas decimais fixas: qualquer reposição positiva (0,0004 g num
    item em kg = 0,0000004 kg) continua positiva, e a soma (`addQuantity`) nunca grava menos do que o saldo anterior
-   nem descarta um incremento representável (1.234.567,890123 kg + 0,001 g sobe). A tela mostra até 3 casas e "< 0,001" abaixo disso. Unidades que não se convertem criam
+   nem descarta um incremento representável (1.234.567,890123 kg + 0,001 g sobe). O arredondamento nunca transforma um
+   valor finito em infinito, e uma soma que passa do maior número finito não é gravada (400 `QUANTITY_OVERFLOW`). A tela mostra até 3 casas e "< 0,001" abaixo disso. Unidades que não se convertem criam
    outro item com o mesmo nome.
 5. Os dados do destino ficam. Só os campos vazios (marca, código, cada campo nutricional) são preenchidos. Categorias,
    linhas extras e fotos novas são acrescentadas.
@@ -179,7 +180,7 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 | `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade (`{ quantidade ≥ 0 }`), remover |
 | `GET` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Foto do item |
 | `GET` | `/api/despensa/categorias` | Categorias já usadas |
-| `GET`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio), cancelar (`?id=&revisao=`) |
+| `GET`, `POST`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio); obter ou criar o rascunho da fila de fotos; cancelar (`?id=&revisao=`) |
 | `POST` | `/api/despensa/envio/fotos` | Adicionar uma foto |
 | `GET`, `DELETE` | `/api/despensa/envio/fotos/{fotoId}` | Ver, remover a foto do envio |
 | `POST` | `/api/despensa/envio/ler` | Pedir a leitura (`{ texto }`, 202) |

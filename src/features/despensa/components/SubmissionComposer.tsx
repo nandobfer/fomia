@@ -13,7 +13,7 @@ import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/compon
 import { Textarea } from "@/components/ui/textarea"
 import { withBasePath } from "@/lib/base-path"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_TEXT_MAX_LENGTH, type PantryPhotoKind } from "../constants"
-import { useAddPantryPhoto, useCancelPantrySubmission, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
+import { useAddPantryPhoto, useCancelPantrySubmission, useOpenPantryDraft, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
 import type { PantrySubmissionDto } from "../types"
 
 interface PendingUpload {
@@ -40,9 +40,9 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     const [confirmDiscard, setConfirmDiscard] = useState(false)
     const queue = useRef(Promise.resolve())
     /**
-     * Fila de fotos presa a UM rascunho: `envioId` é atribuído uma vez (o rascunho mostrado ao enfileirar ou o que o
-     * primeiro upload criou) e nunca troca; se esse rascunho é descartado ou substituído (outra aba), a `generation`
-     * sobe e o que ainda não subiu é abandonado, em vez de ir para outro envio.
+     * Fila de fotos presa a UM rascunho: `envioId` é atribuído uma vez (o rascunho mostrado ao enfileirar ou, sem ele, o
+     * que `POST /despensa/envio` devolve ANTES do primeiro upload) e toda foto sai com ele; se esse rascunho é descartado
+     * ou substituído (outra aba), a `generation` sobe e o que ainda não subiu é abandonado, em vez de ir para outro envio.
      */
     const batch = useRef<{ generation: number; envioId: string | null }>({ generation: 0, envioId: submission?.id ?? null })
     const invalidateQueue = () => {
@@ -54,6 +54,7 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
         if (bound && bound !== currentId) invalidateQueue()
     }, [currentId])
     const addPhoto = useAddPantryPhoto()
+    const openDraft = useOpenPantryDraft()
     const removePhoto = useRemovePantryPhoto()
     const read = useReadPantrySubmission()
     const cancel = useCancelPantrySubmission()
@@ -76,8 +77,14 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
             queue.current = queue.current.then(async () => {
                 try {
                     if (startedIn !== batch.current.generation) return
-                    const dto = await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId })
-                    if (startedIn === batch.current.generation && !batch.current.envioId) batch.current = { ...batch.current, envioId: dto.id }
+                    // Sem rascunho preso: obtém (ou cria) e prende antes de subir. Falhou: só esta foto se perde, e a
+                    // próxima tenta de novo; nenhuma foto sai sem `envioId`.
+                    if (!batch.current.envioId) {
+                        const draft = await openDraft.mutateAsync()
+                        if (startedIn !== batch.current.generation) return
+                        if (!batch.current.envioId) batch.current = { ...batch.current, envioId: draft.id }
+                    }
+                    await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId })
                 } catch (error) {
                     // A mensagem já saiu no toast do hook. Só o 409 (rascunho descartado, substituído ou fora de edição)
                     // invalida a fila; falha pontual (ex.: 503 do Storage) perde só esta foto e as seguintes continuam.

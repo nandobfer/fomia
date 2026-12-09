@@ -13,6 +13,7 @@ import { publishUserEvent } from "@/lib/pusher/channels"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_EXTENSIONS, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_SUBMISSION_EVENT, type PantryPhotoKind } from "../constants"
 import { planMerge, type MergeableItem } from "../merge"
 import { normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
+import { isStorableQuantity } from "../units"
 import { EMPTY_NUTRITION, reviewItemSchema, type ReviewItem, type SubmissionRef } from "../schemas"
 import type { PantrySaveResultDto, PantrySubmissionDto } from "../types"
 import { loadPantryAgentSettings, pantryAgentAvailability } from "./agent-settings"
@@ -73,6 +74,15 @@ async function ensureOpen(userId: string): Promise<IPantrySubmission> {
     ).lean<IPantrySubmission>()
     if (!doc) throw new Error("Envio não criado")
     return doc
+}
+
+/**
+ * Rascunho para a fila de fotos se prender antes do primeiro upload: devolve o envio aberto (ou cria um). A fila manda
+ * esse `envioId` em toda foto, então uma falha no meio nunca deixa as seguintes caírem noutro rascunho.
+ */
+export async function openSubmissionDraft(userId: string): Promise<PantrySubmissionDto> {
+    await dbConnect()
+    return toSubmissionDto(await ensureOpen(userId))
 }
 
 const EDITABLE = ["rascunho", "erro"] as const
@@ -334,6 +344,8 @@ export async function saveSubmissionReview(userId: string, input: SubmissionRef 
             const existentes = await loadAllPantryItems(userId)
             const versions = new Map(existentes.map((item) => [String(item._id), item.versao ?? 0]))
             const plan = planMerge(existentes.map(existingToMergeable), input.itens.map((item) => reviewToMergeable(item, photos)))
+            // Soma que estoura o maior número finito não é gravada (o schema só valida cada parcela).
+            if ([...plan.criacoes, ...plan.atualizacoes].some((row) => !isStorableQuantity(row.dados.quantidade))) throw new DomainError(400, "A soma passa do maior valor aceito para a quantidade.", "QUANTITY_OVERFLOW")
             const creations: (ReturnType<typeof persistable> & { _id: Types.ObjectId; userId: Types.ObjectId; versao: number })[] = []
             for (const criacao of plan.criacoes) {
                 const _id = new Types.ObjectId()

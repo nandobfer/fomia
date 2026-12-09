@@ -105,6 +105,16 @@ export function useAddPantryPhoto() {
     })
 }
 
+/** Obtém (ou cria) o rascunho a que a fila de fotos vai se prender. */
+export function useOpenPantryDraft() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async () => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio")).data),
+        onSuccess: (data) => setSubmission(queryClient, data),
+        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível preparar o envio.")),
+    })
+}
+
 export function useRemovePantryPhoto() {
     const queryClient = useQueryClient()
     return useMutation({

@@ -15,12 +15,19 @@ import { submissionDto } from "../helpers/despensa-api"
 const sent: (string | null)[] = []
 const gates: (() => void)[] = []
 const outcomes: ("ok" | "conflict" | "unavailable")[] = []
+/** Rascunho que `POST /despensa/envio` devolve (obtém ou cria). */
+const draftId = { current: "A" }
+const drafts: string[] = []
 
 vi.mock("framer-motion", () => framerMotionMock())
 vi.mock("@/lib/api", async (original) => ({
     ...(await original<typeof import("@/lib/api")>()),
     api: {
         post: async (url: string, body: FormData) => {
+            if (url === "/despensa/envio") {
+                drafts.push(draftId.current)
+                return { data: { success: true, data: submissionDto({ id: draftId.current }) } }
+            }
             if (url !== "/despensa/envio/fotos") throw new Error(url)
             sent.push((body.get("envioId") as string | null) ?? null)
             await new Promise<void>((resolve) => gates.push(resolve))
@@ -43,6 +50,8 @@ describe("fila de fotos do envio", () => {
         sent.length = 0
         gates.length = 0
         outcomes.length = 0
+        drafts.length = 0
+        draftId.current = "A"
     })
     afterEach(cleanup)
 
@@ -97,7 +106,7 @@ describe("fila de fotos do envio", () => {
         await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
     })
 
-    it("sem rascunho, o primeiro upload cria e o resto da fila vai para ele", async () => {
+    it("sem rascunho, a fila obtém e prende o rascunho antes do primeiro upload; toda foto sai com ele", async () => {
         render(
             <QueryClientProvider client={client()}>
                 <SubmissionComposer submission={null} available />
@@ -105,9 +114,48 @@ describe("fila de fotos do envio", () => {
         )
         outcomes.push("ok", "ok")
         enqueue()
-        await waitFor(() => expect(sent).toEqual([null]))
+        await waitFor(() => expect(sent).toEqual(["A"]))
+        expect(drafts).toEqual(["A"])
         gates.shift()!()
-        await waitFor(() => expect(sent).toEqual([null, "A"]))
+        await waitFor(() => expect(sent).toEqual(["A", "A"]))
+        gates.shift()!()
+        await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
+        expect(drafts).toEqual(["A"])
+    })
+
+    it("sem rascunho, o primeiro upload falha e outra aba troca A por B: a foto seguinte não vai para B", async () => {
+        const qc = client()
+        const view = render(
+            <QueryClientProvider client={qc}>
+                <SubmissionComposer submission={null} available />
+            </QueryClientProvider>,
+        )
+        outcomes.push("unavailable", "ok")
+        enqueue()
+        await waitFor(() => expect(sent).toEqual(["A"]))
+        // Enquanto o primeiro upload (preso a A) está pendente, outra aba descarta A e abre B.
+        draftId.current = "B"
+        view.rerender(
+            <QueryClientProvider client={qc}>
+                <SubmissionComposer submission={submissionDto({ id: "B" })} available />
+            </QueryClientProvider>,
+        )
+        gates.shift()!()
+        await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
+        expect(sent).toEqual(["A"])
+    })
+
+    it("sem rascunho, falha no primeiro upload não solta a fila: a seguinte vai com o mesmo rascunho, nunca sem id", async () => {
+        render(
+            <QueryClientProvider client={client()}>
+                <SubmissionComposer submission={null} available />
+            </QueryClientProvider>,
+        )
+        outcomes.push("unavailable", "ok")
+        enqueue()
+        await waitFor(() => expect(sent).toEqual(["A"]))
+        gates.shift()!()
+        await waitFor(() => expect(sent).toEqual(["A", "A"]))
         gates.shift()!()
         await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
     })

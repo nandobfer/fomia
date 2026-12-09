@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { adjustQuantitySchema, EMPTY_NUTRITION, reviewItemSchema } from "@/features/despensa/schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "@/features/despensa/normalize"
-import { addQuantity, convertQuantity, formatAmount } from "@/features/despensa/units"
+import { addQuantity, convertQuantity, formatAmount, isStorableQuantity, roundQuantity } from "@/features/despensa/units"
 import { pantryListFilter } from "@/features/despensa/server/items"
 
 /** Unidades, normalização, schemas e o filtro da lista. */
@@ -50,6 +50,13 @@ describe("unidades", () => {
         expect(addQuantity(saldo, 0.000001)).toBeGreaterThan(saldo)
         expect(addQuantity(0.1, 0.2)).toBe(0.3)
         expect(addQuantity(5, 0.5)).toBe(5.5)
+    })
+
+    it("o arredondamento nunca transforma um saldo finito em infinito", () => {
+        expect(roundQuantity(Number.MAX_VALUE)).toBe(Number.MAX_VALUE)
+        expect(addQuantity(Number.MAX_VALUE, 1)).toBe(Number.MAX_VALUE)
+        expect(Number.isFinite(addQuantity(Number.MAX_VALUE, 1))).toBe(true)
+        expect(isStorableQuantity(addQuantity(Number.MAX_VALUE, Number.MAX_VALUE))).toBe(false)
         expect(formatAmount(0.0004, "kg")).toBe("< 0,001 kg")
         expect(formatAmount(0, "kg")).toBe("0 kg")
     })

@@ -18,7 +18,15 @@ export const unitsCompatible = (a: PantryUnit, b: PantryUnit) => UNIT_FACTORS[a]
  * exato de um double: um valor positivo, por menor que seja (0,0004 g em kg = 0,0000004 kg), nunca vira zero, e um saldo
  * grande (1.234.567,890124 kg) não perde casas. A tela mostra 3 casas (`formatQuantity`).
  */
-export const roundQuantity = (value: number) => (value === 0 ? 0 : Number(value.toPrecision(15)))
+export function roundQuantity(value: number): number {
+    if (value === 0 || !Number.isFinite(value)) return value
+    const rounded = Number(value.toPrecision(15))
+    // Perto do maior double, a string arredondada passa do limite e vira Infinity: fica o valor original.
+    return Number.isFinite(rounded) ? rounded : value
+}
+
+/** Quantidade que pode ser gravada (número finito e não negativo). */
+export const isStorableQuantity = (value: number) => Number.isFinite(value) && value >= 0
 
 /** Soma de saldo + reposição positiva: nunca grava menos do que havia nem descarta um incremento representável. */
 export function addQuantity(saldo: number, incremento: number): number {
