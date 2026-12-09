@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient } from "@tanstack/react-query"
 import { framerMotionMock } from "../helpers/framer-motion"
 import { fakeApi, fakeApiState, pantryItem, resetFakeApi, submissionDto, withQuery } from "../helpers/despensa-api"
 
@@ -11,6 +12,7 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
 
 const { MinhaDespensaScreen } = await import("@/features/despensa/components/MinhaDespensaScreen")
+const { pantryKeys } = await import("@/features/despensa/hooks/usePantry")
 
 const renderScreen = () => render(withQuery(<MinhaDespensaScreen userId="u1" />))
 
@@ -79,6 +81,19 @@ describe("Minha despensa", () => {
         const dialog = await screen.findByRole("alertdialog")
         fireEvent.click(within(dialog).getByRole("button", { name: "Descartar" }))
         await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/envio?id=s1&revisao=3")).toBe(true))
+    })
+
+    it("atualização do envio que falha em segundo plano mantém o formulário e o texto digitado", async () => {
+        fakeApiState.submission = submissionDto({ texto: "" })
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+        render(withQuery(<MinhaDespensaScreen userId="u1" />, qc))
+        const texto = (await screen.findByLabelText("Texto")) as HTMLTextAreaElement
+        fireEvent.change(texto, { target: { value: "comprei 2 kg de arroz" } })
+        fakeApiState.failSubmission = true
+        await qc.refetchQueries({ queryKey: pantryKeys.submission })
+        expect(await screen.findByText("Não foi possível atualizar o envio. O que você digitou continua aqui.")).toBeTruthy()
+        expect(screen.queryByText("Não foi possível carregar o envio")).toBeNull()
+        expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("comprei 2 kg de arroz")
     })
 
     it("estado vazio convida ao primeiro envio", async () => {

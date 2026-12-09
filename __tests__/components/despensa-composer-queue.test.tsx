@@ -20,7 +20,7 @@ const outcomes: ("ok" | "conflict" | "unavailable")[] = []
 const draftId = { current: "A", lostResponse: false }
 const drafts: string[] = []
 /** GET do envio: segura a resposta até o teste liberar, devolvendo o valor da hora em que foi pedido. */
-const getState = { value: null as string | null, dto: null as PantrySubmissionDto | null, hold: false, release: [] as (() => void)[] }
+const getState = { value: null as string | null, dto: null as PantrySubmissionDto | null, hold: false, release: [] as (() => void)[], calls: 0 }
 /** DELETE de foto do envio: segura a resposta até o teste liberar. */
 const removal = { dto: null as PantrySubmissionDto | null, release: [] as (() => void)[] }
 
@@ -31,6 +31,7 @@ vi.mock("@/lib/api", async (original) => ({
     api: {
         get: async (url: string) => {
             if (url !== "/despensa/envio") throw new Error(url)
+            getState.calls += 1
             const value = getState.dto ?? (getState.value ? submissionDto({ id: getState.value }) : null)
             if (getState.hold) await new Promise<void>((resolve) => getState.release.push(resolve))
             return { data: { success: true, data: value } }
@@ -105,7 +106,7 @@ describe("fila de fotos do envio", () => {
         outcomes.length = 0
         drafts.length = 0
         Object.assign(draftId, { current: "A", lostResponse: false })
-        Object.assign(getState, { value: null, dto: null, hold: false, release: [] })
+        Object.assign(getState, { value: null, dto: null, hold: false, release: [], calls: 0 })
         Object.assign(removal, { dto: null, release: [] })
     })
     afterEach(cleanup)
@@ -293,10 +294,37 @@ describe("fila de fotos do envio", () => {
 
 describe("envio na memória da tela", () => {
     beforeEach(() => {
-        Object.assign(getState, { value: null, dto: null, hold: false, release: [] })
+        Object.assign(getState, { value: null, dto: null, hold: false, release: [], calls: 0 })
         Object.assign(removal, { dto: null, release: [] })
     })
     afterEach(cleanup)
+
+    it("GET em trânsito que confirma a revisão gravada pela mutação é aceito sem releitura", async () => {
+        const qc = client()
+        getState.dto = submissionDto({ id: "A", revisao: 4, status: "rascunho" })
+        render(
+            <QueryClientProvider client={qc}>
+                <RemovalHarness />
+            </QueryClientProvider>,
+        )
+        await screen.findByText("Status: rascunho")
+        // A mutação grava a revisão 5; o GET (voltar à aba) já lê a mesma revisão 5 e responde depois.
+        removal.dto = submissionDto({ id: "A", revisao: 5, status: "rascunho" })
+        fireEvent.click(screen.getByRole("button", { name: "Remover foto" }))
+        await waitFor(() => expect(removal.release).toHaveLength(1))
+        getState.dto = submissionDto({ id: "A", revisao: 5, status: "rascunho" })
+        getState.hold = true
+        void qc.invalidateQueries({ queryKey: pantryKeys.submission })
+        await waitFor(() => expect(getState.release).toHaveLength(1))
+        getState.hold = false
+        const callsBefore = getState.calls
+        removal.release.shift()!()
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
+        getState.release.shift()!()
+        await waitFor(() => expect(qc.isFetching()).toBe(0))
+        expect(getState.calls).toBe(callsBefore)
+        expect(qc.getQueryData(pantryKeys.submission)).toMatchObject({ id: "A", revisao: 5 })
+    })
 
     async function setup() {
         const qc = client()

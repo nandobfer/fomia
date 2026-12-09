@@ -111,8 +111,11 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   fila;
 - **Envio na memória da tela (`usePantry.ts`):** leituras (GET) e respostas de mutações seguem um contador de ordem.
   Uma resposta de mutação não sobrescreve uma leitura iniciada depois dela nem uma revisão mais nova do mesmo envio;
-  uma leitura durante a qual a resposta de alguma mutação entrou no cache é refeita antes de publicar (ex.: o GET
-  que ainda lê a conferência descartada não a restaura). Nenhuma consulta é cancelada, então a leitura
+  uma leitura durante a qual a resposta de alguma mutação entrou no cache é aceita se confirma o que foi gravado (mesmo
+  envio, revisão igual ou mais nova) e refeita antes de publicar se a ordem continua ambígua (ex.: o GET que ainda lê
+  a conferência descartada não a restaura). Uma atualização em segundo plano que falha não desmonta o envio nem
+  perde o texto digitado: a tela mostra "Não foi possível atualizar o envio…" com "Tentar novamente"; a tela de erro
+  só aparece quando o primeiro carregamento falha. Nenhuma consulta é cancelada, então a leitura
   disparada pelo fim da IA sempre abre a conferência; descartado, o servidor responde 409 em vez de criar outro. Se o
   rascunho é substituído (outra aba) ou o servidor responde 409, o que ainda não subiu é abandonado; uma falha pontual
   (ex.: 503 do Storage) perde só aquela foto, com aviso, e as seguintes continuam. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,

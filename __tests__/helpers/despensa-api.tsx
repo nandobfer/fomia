@@ -12,18 +12,23 @@ export interface FakeApiState {
     items: PantryItemDto[]
     categories: string[]
     calls: { method: string; url: string; body?: unknown }[]
+    /** O GET do envio falha (rede fora). */
+    failSubmission: boolean
     /** Segura o upload de fotos até o teste liberar. */
     uploadGate: Promise<void>
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], uploadGate: Promise.resolve() }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve() }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
 export const fakeApi = {
     get: vi.fn(async (url: string) => {
         fakeApiState.calls.push({ method: "get", url })
-        if (url.startsWith("/despensa/envio")) return ok(fakeApiState.submission)
+        if (url.startsWith("/despensa/envio")) {
+            if (fakeApiState.failSubmission) throw new Error("Rede fora")
+            return ok(fakeApiState.submission)
+        }
         if (url.startsWith("/despensa/agente/disponibilidade")) return ok({ disponivel: fakeApiState.available })
         if (url.startsWith("/despensa/itens")) return ok(fakeApiState.items)
         if (url.startsWith("/despensa/categorias")) return ok(fakeApiState.categories)
@@ -50,11 +55,10 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], uploadGate: Promise.resolve() })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve() })
 }
 
-export function withQuery(children: ReactNode) {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }
 

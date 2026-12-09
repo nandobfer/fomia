@@ -111,10 +111,20 @@ async function fetchOrderedSubmission(queryClient: QueryClient): Promise<PantryS
     for (let attempt = 1; ; attempt += 1) {
         const started = ++order.seq
         const data = await fetchSubmission()
-        if (order.lastWriteAt > started && attempt < MAX_SUBMISSION_REFETCHES) continue
+        if (order.lastWriteAt > started && attempt < MAX_SUBMISSION_REFETCHES && !confirmsCache(queryClient, data)) continue
         order.lastFetchApplied = Math.max(order.lastFetchApplied, started)
         return data
     }
+}
+
+/**
+ * A leitura confirma o que a mutação gravou: mesmo envio, em revisão igual ou mais nova. Não há ambiguidade, então
+ * publica sem reler (reler à toa pode falhar e desmontar o formulário). Envio diferente ou cache vazio (descarte):
+ * ambíguo, relê.
+ */
+function confirmsCache(queryClient: QueryClient, data: PantrySubmissionDto | null): boolean {
+    const current = queryClient.getQueryData<PantrySubmissionDto | null>(pantryKeys.submission)
+    return Boolean(current && data && current.id === data.id && data.revisao >= current.revisao)
 }
 
 /** Marca o envio de uma mutação do envio (`onMutate`): a posição dela na ordem das requisições. */
