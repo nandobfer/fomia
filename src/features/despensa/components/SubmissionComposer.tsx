@@ -47,6 +47,8 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
      * abandonado, em vez de ir para outro envio.
      */
     const batch = useRef<{ generation: number; envioId: string | null }>({ generation: 0, envioId: submission?.id ?? null })
+    /** Fotos ainda na fila (enviando ou esperando a vez). */
+    const inFlight = useRef(0)
     const invalidateQueue = () => {
         batch.current = { generation: batch.current.generation + 1, envioId: null }
     }
@@ -73,7 +75,10 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
 
     // Uma foto por requisição, em fila (mantém a ordem e respeita o limite de corpo do servidor).
     const upload = (files: File[], tipo: PantryPhotoKind) => {
-        if (!batch.current.envioId && currentId) batch.current = { ...batch.current, envioId: currentId }
+        // Lote novo (fila vazia): prende ao envio mostrado AGORA, nunca a um rascunho de um lote anterior (que pode ter
+        // sido descartado em outra aba). Com fotos ainda na fila, o lote continua preso ao rascunho dele.
+        if (inFlight.current === 0) batch.current = { generation: batch.current.generation + 1, envioId: currentId }
+        else if (!batch.current.envioId && currentId) batch.current = { ...batch.current, envioId: currentId }
         const startedIn = batch.current.generation
         if (!batch.current.envioId) {
             // Resolve o rascunho do lote uma única vez, antes das fotos.
@@ -91,6 +96,7 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
         for (const file of files) {
             const item: PendingUpload = { localId: crypto.randomUUID(), tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null }
             setPending((current) => [...current, item])
+            inFlight.current += 1
             queue.current = queue.current.then(async () => {
                 try {
                     if (startedIn !== batch.current.generation || !batch.current.envioId) return
@@ -100,6 +106,7 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                     // invalida a fila; falha pontual (ex.: 503 do Storage) perde só esta foto e as seguintes continuam.
                     if (startedIn === batch.current.generation && axios.isAxiosError(error) && error.response?.status === 409) invalidateQueue()
                 } finally {
+                    inFlight.current -= 1
                     setPending((current) => current.filter((row) => row.localId !== item.localId))
                     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
                 }

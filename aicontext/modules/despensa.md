@@ -106,8 +106,13 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 - **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou, sem ele, o que
   `POST /api/despensa/envio` devolve antes do primeiro upload, uma única vez por lote) e todo upload leva esse
   `envioId`, nunca vazio. Se a abertura do rascunho falha, o lote inteiro é encerrado com aviso (o POST não se repete,
-  porque poderia devolver o rascunho de outra aba). Toda mutação que grava o envio no cache cancela antes a consulta
-  em trânsito, e só outro rascunho na tela (nunca `null`) invalida a fila; descartado, o servidor responde 409 em vez de criar outro. Se o
+  porque poderia devolver o rascunho de outra aba). Cada lote novo (fila vazia) se prende ao envio mostrado naquele
+  momento, nunca ao rascunho de um lote anterior. Durante um lote, só outro rascunho na tela (nunca `null`) invalida a
+  fila;
+- **Envio na memória da tela (`usePantry.ts`):** leituras (GET) e respostas de mutações seguem um contador de ordem.
+  Uma resposta de mutação não sobrescreve uma leitura iniciada depois dela nem uma revisão mais nova do mesmo envio;
+  uma leitura iniciada antes de uma mutação já gravada é refeita. Nenhuma consulta é cancelada, então a leitura
+  disparada pelo fim da IA sempre abre a conferência; descartado, o servidor responde 409 em vez de criar outro. Se o
   rascunho é substituído (outra aba) ou o servidor responde 409, o que ainda não subiu é abandonado; uma falha pontual
   (ex.: 503 do Storage) perde só aquela foto, com aviso, e as seguintes continuam. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
   com o motivo na tela.

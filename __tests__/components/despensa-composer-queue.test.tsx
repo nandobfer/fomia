@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { framerMotionMock } from "../helpers/framer-motion"
 import { submissionDto } from "../helpers/despensa-api"
+import type { PantrySubmissionDto } from "@/features/despensa/types"
 
 /**
  * Fila de fotos do envio presa ao rascunho em que começou: se ele é substituído (outra aba descartou e criou outro) ou o
@@ -19,7 +20,9 @@ const outcomes: ("ok" | "conflict" | "unavailable")[] = []
 const draftId = { current: "A", lostResponse: false }
 const drafts: string[] = []
 /** GET do envio: segura a resposta até o teste liberar, devolvendo o valor da hora em que foi pedido. */
-const getState = { value: null as string | null, hold: false, release: [] as (() => void)[] }
+const getState = { value: null as string | null, dto: null as PantrySubmissionDto | null, hold: false, release: [] as (() => void)[] }
+/** DELETE de foto do envio: segura a resposta até o teste liberar. */
+const removal = { dto: null as PantrySubmissionDto | null, release: [] as (() => void)[] }
 
 vi.mock("framer-motion", () => framerMotionMock())
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
@@ -28,9 +31,14 @@ vi.mock("@/lib/api", async (original) => ({
     api: {
         get: async (url: string) => {
             if (url !== "/despensa/envio") throw new Error(url)
-            const value = getState.value
+            const value = getState.dto ?? (getState.value ? submissionDto({ id: getState.value }) : null)
             if (getState.hold) await new Promise<void>((resolve) => getState.release.push(resolve))
-            return { data: { success: true, data: value ? submissionDto({ id: value }) : null } }
+            return { data: { success: true, data: value } }
+        },
+        delete: async () => {
+            const value = removal.dto
+            await new Promise<void>((resolve) => removal.release.push(resolve))
+            return { data: { success: true, data: value } }
         },
         post: async (url: string, body: FormData) => {
             if (url === "/despensa/envio") {
@@ -50,7 +58,21 @@ vi.mock("@/lib/api", async (original) => ({
 }))
 
 const { SubmissionComposer } = await import("@/features/despensa/components/SubmissionComposer")
-const { pantryKeys, usePantrySubmission } = await import("@/features/despensa/hooks/usePantry")
+const { pantryKeys, usePantrySubmission, useRemovePantryPhoto } = await import("@/features/despensa/hooks/usePantry")
+
+/** Envio mostrado + a remoção de foto (a mutação atrasada do F26). */
+function RemovalHarness() {
+    const query = usePantrySubmission("u1")
+    const remove = useRemovePantryPhoto()
+    return (
+        <div>
+            <p>Status: {query.data?.status ?? "nenhum"}</p>
+            <button type="button" onClick={() => remove.mutate("f1")}>
+                Remover foto
+            </button>
+        </div>
+    )
+}
 
 /** A tela real: o envio mostrado vem da consulta do envio. */
 function Harness() {
@@ -69,7 +91,8 @@ describe("fila de fotos do envio", () => {
         outcomes.length = 0
         drafts.length = 0
         Object.assign(draftId, { current: "A", lostResponse: false })
-        Object.assign(getState, { value: null, hold: false, release: [] })
+        Object.assign(getState, { value: null, dto: null, hold: false, release: [] })
+        Object.assign(removal, { dto: null, release: [] })
     })
     afterEach(cleanup)
 
@@ -178,6 +201,37 @@ describe("fila de fotos do envio", () => {
         await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
     })
 
+    it("lote novo depois de o rascunho anterior sumir (fila vazia) não vai para o rascunho antigo", async () => {
+        const qc = client()
+        const view = render(
+            <QueryClientProvider client={qc}>
+                <SubmissionComposer submission={submissionDto({ id: "A" })} available />
+            </QueryClientProvider>,
+        )
+        outcomes.push("ok", "ok")
+        enqueue()
+        await waitFor(() => expect(sent).toEqual(["A"]))
+        gates.shift()!()
+        await waitFor(() => expect(sent).toEqual(["A", "A"]))
+        gates.shift()!()
+        await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
+        // Outra aba descartou A; a consulta confirma que não há envio aberto.
+        view.rerender(
+            <QueryClientProvider client={qc}>
+                <SubmissionComposer submission={null} available />
+            </QueryClientProvider>,
+        )
+        draftId.current = "B"
+        outcomes.push("ok", "ok")
+        enqueue()
+        await waitFor(() => expect(sent).toEqual(["A", "A", "B"]))
+        expect(drafts).toEqual(["B"])
+        gates.shift()!()
+        await waitFor(() => expect(sent).toEqual(["A", "A", "B", "B"]))
+        gates.shift()!()
+        await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
+    })
+
     it("a abertura do rascunho cria A mas a resposta se perde e outra aba troca A por B: nenhuma foto vai para B", async () => {
         render(
             <QueryClientProvider client={client()}>
@@ -207,6 +261,8 @@ describe("fila de fotos do envio", () => {
         void qc.invalidateQueries({ queryKey: pantryKeys.submission })
         await waitFor(() => expect(getState.release).toHaveLength(1))
         getState.hold = false
+        // No servidor, A passa a existir (a releitura feita depois da mutação o encontra).
+        getState.value = "A"
         outcomes.push("ok", "ok")
         enqueue()
         await waitFor(() => expect(sent).toEqual(["A"]))
@@ -218,5 +274,55 @@ describe("fila de fotos do envio", () => {
         await waitFor(() => expect(sent).toEqual(["A", "A"]))
         gates.shift()!()
         await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
+    })
+})
+
+describe("envio na memória da tela", () => {
+    beforeEach(() => {
+        Object.assign(getState, { value: null, dto: null, hold: false, release: [] })
+        Object.assign(removal, { dto: null, release: [] })
+    })
+    afterEach(cleanup)
+
+    async function setup() {
+        const qc = client()
+        getState.dto = submissionDto({ id: "A", revisao: 4, status: "rascunho" })
+        render(
+            <QueryClientProvider client={qc}>
+                <RemovalHarness />
+            </QueryClientProvider>,
+        )
+        await screen.findByText("Status: rascunho")
+        // A remoção é gravada (revisão 5), mas a resposta demora (exclusão no Storage).
+        removal.dto = submissionDto({ id: "A", revisao: 5, status: "rascunho" })
+        fireEvent.click(screen.getByRole("button", { name: "Remover foto" }))
+        await waitFor(() => expect(removal.release).toHaveLength(1))
+        // Em outra aba a leitura termina; o aviso do Pusher dispara um GET que fica em trânsito.
+        getState.dto = submissionDto({ id: "A", revisao: 7, status: "conferencia" })
+        getState.hold = true
+        void qc.invalidateQueries({ queryKey: pantryKeys.submission })
+        await waitFor(() => expect(getState.release).toHaveLength(1))
+        getState.hold = false
+        return qc
+    }
+
+    it("a resposta atrasada da remoção não cancela a leitura que abre a conferência", async () => {
+        const qc = await setup()
+        removal.release.shift()!()
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
+        getState.release.shift()!()
+        expect(await screen.findByText("Status: conferencia")).toBeTruthy()
+        expect(qc.getQueryData(pantryKeys.submission)).toMatchObject({ revisao: 7 })
+    })
+
+    it("a leitura mais nova chega antes: a resposta antiga da remoção não a sobrescreve", async () => {
+        const qc = await setup()
+        getState.release.shift()!()
+        await screen.findByText("Status: conferencia")
+        removal.release.shift()!()
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(screen.getByText("Status: conferencia")).toBeTruthy()
+        expect(qc.getQueryData(pantryKeys.submission)).toMatchObject({ revisao: 7 })
     })
 })

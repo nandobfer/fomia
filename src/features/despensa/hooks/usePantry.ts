@@ -2,7 +2,7 @@
 
 import { useEffect } from "react"
 import axios from "axios"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { userChannel } from "@/lib/pusher/channel-names"
@@ -72,17 +72,65 @@ export function usePantrySubmission(userId: string) {
     }, [queryClient, realtime, userId])
     return useQuery({
         queryKey: pantryKeys.submission,
-        queryFn: fetchSubmission,
+        queryFn: () => fetchOrderedSubmission(queryClient),
         refetchInterval: (query) => (query.state.data?.status === "processando" ? (realtime ? SUBMISSION_POLL_MS * 5 : SUBMISSION_POLL_MS) : false),
     })
 }
 
 /**
- * Grava o envio devolvido por uma mutação no cache. Antes cancela a consulta do envio em trânsito: a resposta dela é
- * anterior à mutação e não pode sobrescrever o estado novo (ex.: um GET antigo com `null` depois de o rascunho ser criado).
+ * Ordem entre leituras do envio (GET) e respostas de mutações, por um contador que sobe a cada GET iniciado e a cada
+ * mutação enviada. Uma resposta só entra no cache se nada que comprovadamente a sucede já entrou; quando a ordem é
+ * ambígua (as duas requisições se cruzaram no servidor), relê o envio em vez de adivinhar. Nenhuma consulta é cancelada:
+ * a leitura disparada pelo fim da IA nunca é perdida por causa de uma mutação atrasada.
  */
-async function setSubmission(queryClient: ReturnType<typeof useQueryClient>, data: PantrySubmissionDto | null) {
-    await queryClient.cancelQueries({ queryKey: pantryKeys.submission })
+interface SubmissionOrder {
+    seq: number
+    /** Envio da mutação cuja resposta entrou por último. */
+    lastWriteSent: number
+    /** Início do GET cuja resposta entrou por último. */
+    lastFetchApplied: number
+}
+const orders = new WeakMap<QueryClient, SubmissionOrder>()
+function orderOf(queryClient: QueryClient): SubmissionOrder {
+    let order = orders.get(queryClient)
+    if (!order) {
+        order = { seq: 0, lastWriteSent: 0, lastFetchApplied: 0 }
+        orders.set(queryClient, order)
+    }
+    return order
+}
+
+const MAX_SUBMISSION_REFETCHES = 3
+
+/** GET do envio. Se uma mutação enviada depois do início dele já gravou o resultado, a resposta pode ser anterior: relê. */
+async function fetchOrderedSubmission(queryClient: QueryClient): Promise<PantrySubmissionDto | null> {
+    const order = orderOf(queryClient)
+    for (let attempt = 1; ; attempt += 1) {
+        const started = ++order.seq
+        const data = await fetchSubmission()
+        if (started < order.lastWriteSent && attempt < MAX_SUBMISSION_REFETCHES) continue
+        order.lastFetchApplied = Math.max(order.lastFetchApplied, started)
+        return data
+    }
+}
+
+/** Marca o envio de uma mutação do envio (`onMutate`): a posição dela na ordem das requisições. */
+const markSent = (queryClient: QueryClient) => ({ seq: ++orderOf(queryClient).seq })
+
+/**
+ * Grava no cache o envio devolvido por uma mutação enviada em `sent`. Não grava sobre uma leitura iniciada depois do
+ * envio da mutação (a ordem no servidor é ambígua: relê) nem sobre uma revisão mais nova do mesmo envio.
+ */
+function setSubmission(queryClient: QueryClient, data: PantrySubmissionDto | null, sent: { seq: number } | undefined) {
+    const order = orderOf(queryClient)
+    const seq = sent?.seq ?? ++order.seq
+    if (seq < order.lastFetchApplied) {
+        void queryClient.invalidateQueries({ queryKey: pantryKeys.submission })
+        return
+    }
+    const current = queryClient.getQueryData<PantrySubmissionDto | null>(pantryKeys.submission)
+    if (current && data && current.id === data.id && current.revisao > data.revisao) return
+    order.lastWriteSent = Math.max(order.lastWriteSent, seq)
     queryClient.setQueryData(pantryKeys.submission, data)
 }
 
@@ -104,7 +152,8 @@ export function useAddPantryPhoto() {
             if (envioId) form.append("envioId", envioId)
             return unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/fotos", form)).data)
         },
-        onSuccess: (data) => setSubmission(queryClient, data),
+        onMutate: () => markSent(queryClient),
+        onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
         onError: (error) => {
             toast.error(apiErrorMessage(error, "Não foi possível enviar a foto."))
             refreshOnConflict(queryClient, error)
@@ -117,7 +166,8 @@ export function useOpenPantryDraft() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: async () => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio")).data),
-        onSuccess: (data) => setSubmission(queryClient, data),
+        onMutate: () => markSent(queryClient),
+        onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
         onError: (error) => toast.error(`${apiErrorMessage(error, "Não foi possível preparar o envio.")} As fotos selecionadas não foram enviadas; selecione de novo.`),
     })
 }
@@ -126,7 +176,8 @@ export function useRemovePantryPhoto() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: async (photoId: string) => unwrapApi((await api.delete<ApiResponse<PantrySubmissionDto>>(`/despensa/envio/fotos/${photoId}`)).data),
-        onSuccess: (data) => setSubmission(queryClient, data),
+        onMutate: () => markSent(queryClient),
+        onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
         onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível remover a foto.")),
     })
 }
@@ -135,7 +186,8 @@ export function useReadPantrySubmission() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: async (texto: string) => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/ler", { texto })).data),
-        onSuccess: (data) => setSubmission(queryClient, data),
+        onMutate: () => markSent(queryClient),
+        onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
         onError: (error) => {
             toast.error(apiErrorMessage(error, "Não foi possível enviar para leitura."))
             void queryClient.invalidateQueries({ queryKey: pantryKeys.availability })
@@ -150,7 +202,8 @@ export function useCancelPantrySubmission() {
             await api.delete<ApiResponse<null>>(`/despensa/envio?${new URLSearchParams({ id: ref.id, revisao: String(ref.revisao) })}`)
             return null
         },
-        onSuccess: () => setSubmission(queryClient, null),
+        onMutate: () => markSent(queryClient),
+        onSuccess: (_data, _input, sent) => setSubmission(queryClient, null, sent),
         onError: (error) => {
             toast.error(apiErrorMessage(error, "Não foi possível cancelar o envio."))
             refreshOnConflict(queryClient, error)
@@ -162,8 +215,9 @@ export function useSavePantryReview() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: async (input: SubmissionRef & { itens: ReviewItem[] }) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", input)).data),
-        onSuccess: (result) => {
-            void setSubmission(queryClient, null)
+        onMutate: () => markSent(queryClient),
+        onSuccess: (result, _input, sent) => {
+            setSubmission(queryClient, null, sent)
             toast.success(result.somados ? `Despensa atualizada: ${result.criados} novo(s), ${result.somados} somado(s)` : `Despensa atualizada: ${result.criados} item(ns) novo(s)`)
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
             void queryClient.invalidateQueries({ queryKey: pantryKeys.categories })
