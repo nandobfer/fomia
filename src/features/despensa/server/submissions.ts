@@ -85,6 +85,21 @@ export async function openSubmissionDraft(userId: string): Promise<PantrySubmiss
     return toSubmissionDto(await ensureOpen(userId))
 }
 
+const isDuplicateKey = (error: unknown) => typeof error === "object" && error !== null && (error as { code?: unknown }).code === 11000
+
+/** Insere um rascunho novo; se a pessoa já tem envio aberto, 409 `SUBMISSION_CHANGED` (nada é alterado). */
+async function insertFreshSubmission(userId: string): Promise<IPantrySubmission> {
+    const row = { userId: oid(userId), status: "rascunho" as const, texto: "", fotos: [], propostas: [], semItens: false, erro: null, processandoDesde: null, revisao: 0, tentativa: null }
+    try {
+        const created = await PantrySubmission.create(row)
+        const now = new Date()
+        return { ...row, _id: created._id, createdAt: now, updatedAt: now }
+    } catch (error) {
+        if (isDuplicateKey(error)) throw submissionChanged()
+        throw error
+    }
+}
+
 const EDITABLE = ["rascunho", "erro"] as const
 const assertEditable = (doc: IPantrySubmission) => {
     if (doc.status === "processando") throw conflict("Aguarde a leitura do envio terminar.", "SUBMISSION_PROCESSING")
@@ -177,9 +192,10 @@ export async function startSubmissionReading(userId: string, texto: string, show
         doc = Types.ObjectId.isValid(shown.id) ? await PantrySubmission.findOne({ _id: oid(shown.id), userId: oid(userId) }).lean<IPantrySubmission>() : null
         if (!doc || (doc.revisao ?? 0) !== shown.revisao) throw submissionChanged()
     } else {
-        // Tela sem envio: só cria um novo. Um envio que já existe (com fotos, texto ou mudanças) não é o que a tela via.
-        doc = await ensureOpen(userId)
-        if ((doc.revisao ?? 0) !== 0) throw submissionChanged()
+        // Tela sem envio: só vale para um envio NOVO, criado por inserção. Qualquer envio que já exista (mesmo um rascunho
+        // vazio aberto em outra aba) não é o que a tela via: o índice único por pessoa recusa a inserção e vira 409, sem
+        // tocar no registro existente (nem no `updatedAt` que a limpeza usa).
+        doc = await insertFreshSubmission(userId)
     }
     assertEditable(doc)
     if (!texto.trim() && doc.fotos.length === 0) throw new DomainError(400, PANTRY_MESSAGES.emptySubmission, "SUBMISSION_EMPTY")

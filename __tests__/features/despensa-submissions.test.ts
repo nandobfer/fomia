@@ -35,6 +35,13 @@ vi.mock("@/features/despensa/server/agent-settings", () => ({
 }))
 vi.mock("@/features/despensa/server/reader", () => ({ readPantrySubmission: (input: unknown) => readPantrySubmission(input) }))
 
+// O índice único parcial do banco: um envio aberto por pessoa (a inserção de um segundo dá E11000).
+const seedSubmission = submissions.create
+submissions.create = async (doc: Record<string, unknown>) => {
+    if (submissions.docs.some((row) => String(row.userId) === String(doc.userId))) throw Object.assign(new Error("E11000 duplicate key"), { code: 11000 })
+    return seedSubmission(doc)
+}
+
 const service = await import("@/features/despensa/server/submissions")
 const { cleanupPantrySubmissions } = await import("@/features/despensa/server/cleanup")
 
@@ -140,6 +147,37 @@ describe("envio da Minha despensa", () => {
         expect(submissions.docs[0]).toMatchObject({ status: before.status, texto: before.texto, revisao: before.revisao })
         expect(tasks).toHaveLength(0)
         expect(readPantrySubmission).not.toHaveBeenCalled()
+    })
+
+    it("tela sem envio não assume o rascunho vazio (revisão 0) aberto em outra aba", async () => {
+        const draft = await service.openSubmissionDraft(userId)
+        expect(draft.revisao).toBe(0)
+        await expect(service.startSubmissionReading(userId, "texto da aba A", null)).rejects.toMatchObject({ status: 409, code: "SUBMISSION_CHANGED" })
+        expect(submissions.docs).toHaveLength(1)
+        expect(submissions.docs[0]).toMatchObject({ status: "rascunho", texto: "", revisao: 0 })
+        expect(tasks).toHaveLength(0)
+        // O upload da outra aba continua valendo para o rascunho dela.
+        await expect(service.addSubmissionPhoto(userId, photo("b.jpg"), "embalagem", draft.id)).resolves.toMatchObject({ id: draft.id })
+    })
+
+    it("tela sem envio com um envio já com fotos: 409 sem tocar no registro (nem no updatedAt)", async () => {
+        await service.addSubmissionPhoto(userId, photo("b.jpg"), "nota")
+        const updatedAt = new Date("2026-12-01T10:00:00Z")
+        submissions.docs[0]!.updatedAt = updatedAt
+        const before = structuredClone({ ...submissions.docs[0]!, _id: String(submissions.docs[0]!._id), userId: String(submissions.docs[0]!.userId) })
+        const writes = vi.spyOn(submissions, "findOneAndUpdate")
+        await expect(service.startSubmissionReading(userId, "texto", null)).rejects.toMatchObject({ status: 409 })
+        expect(writes).not.toHaveBeenCalled()
+        writes.mockRestore()
+        expect(submissions.docs[0]!.updatedAt).toBe(updatedAt)
+        expect({ ...submissions.docs[0]!, _id: String(submissions.docs[0]!._id), userId: String(submissions.docs[0]!.userId) }).toEqual(before)
+    })
+
+    it("tela sem envio e nenhum envio aberto: cria um novo e lê", async () => {
+        readPantrySubmission.mockResolvedValue({ kind: "itens", itens: [review()] })
+        const dto = await service.startSubmissionReading(userId, "comprei arroz", null)
+        expect(dto).toMatchObject({ status: "processando", texto: "comprei arroz" })
+        expect(submissions.docs).toHaveLength(1)
     })
 
     it("envio vazio não é lido", async () => {

@@ -85,7 +85,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   - só salva com nome, quantidade maior que zero e unidade da lista; os itens incompletos ficam destacados;
   - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada.
 - **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Ler (`{ texto, id, revisao }`; sem envio
-  na tela, `id`/`revisao` nulos e só vale para um rascunho novo), salvar (`{ id, revisao, itens }`) e cancelar
+  na tela, `id`/`revisao` nulos e só vale para um envio novo, criado por inserção: se a pessoa já tem um envio aberto,
+  mesmo um rascunho vazio de outra aba, o índice único recusa e a resposta é 409, sem alterar o envio existente), salvar (`{ id, revisao, itens }`) e cancelar
   (`?id=&revisao=`) só valem sobre o envio e a revisão que a tela mostrou; outro envio ou outra revisão
   responde 409 `SUBMISSION_CHANGED` e a tela relê o estado.
 - **Leitura por tentativa:** cada leitura grava um id de `tentativa`; só ela grava o resultado. Antes de chamar a IA,
