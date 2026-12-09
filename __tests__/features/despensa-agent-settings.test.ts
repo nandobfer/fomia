@@ -60,6 +60,13 @@ describe("configuração do Agente de Despensa", () => {
         expect(dto.disponivel).toBe(true)
     })
 
+    it("configuração antiga com principal válido e reserva sem imagem fica indisponível (a leitura executa a corrente)", async () => {
+        saved.current = settings({ model: "visao", fallbacks: [{ model: "texto", variant: null }] })
+        expect(await service.pantryAgentAvailability()).toMatchObject({ available: false, reason: expect.stringContaining("texto") })
+        saved.current = settings({ model: "visao", fallbacks: [{ model: "desconhecido", variant: null }] })
+        expect((await service.pantryAgentAvailability()).available).toBe(true)
+    })
+
     it("configuração antiga com modelo sem imagem fica indisponível", async () => {
         saved.current = settings({ model: "texto" })
         expect(await service.pantryAgentAvailability()).toMatchObject({ available: false, reason: expect.stringContaining("não lê imagens") })

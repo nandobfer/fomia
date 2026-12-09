@@ -151,15 +151,28 @@ describe("envio da Minha despensa", () => {
         expect((await service.getOpenSubmission(userId, new Date("2026-12-09T10:16:00Z")))?.status).toBe("erro")
     })
 
-    it("a leitura expirada que termina depois da nova tentativa não grava nada", async () => {
-        readPantrySubmission.mockImplementation(async (input: { texto: string }) => ({ kind: "itens", itens: [review({ nome: input.texto === "texto velho" ? "Antigo" : "Novo" })] }))
+    it("a leitura expirada que já estava no provedor e termina depois da nova tentativa não grava nada", async () => {
+        let releaseOld: () => void = () => undefined
+        const oldAnswer = new Promise<void>((resolve) => {
+            releaseOld = resolve
+        })
+        readPantrySubmission.mockImplementation(async (input: { texto: string }) => {
+            if (input.texto === "texto velho") await oldAnswer
+            return { kind: "itens", itens: [review({ nome: input.texto === "texto velho" ? "Antigo" : "Novo" })] }
+        })
         await service.startSubmissionReading(userId, "texto velho", new Date("2026-12-09T10:00:00Z"))
-        const old = tasks.shift()!
-        // Expira, a pessoa corrige o texto e tenta de novo; a primeira leitura só termina agora.
+        // A leitura antiga passa da consulta inicial e fica esperando o provedor.
+        const old = tasks.shift()!()
+        await vi.waitFor(() => expect(readPantrySubmission).toHaveBeenCalledTimes(1))
+        // Expira, a pessoa corrige o texto e tenta de novo; só então a resposta antiga chega.
         expect((await service.getOpenSubmission(userId, new Date("2026-12-09T10:20:00Z")))?.status).toBe("erro")
         await service.startSubmissionReading(userId, "texto novo", new Date("2026-12-09T10:21:00Z"))
-        await old()
-        expect((await service.getOpenSubmission(userId, new Date("2026-12-09T10:22:00Z")))?.status).toBe("processando")
+        const before = submissions.docs[0]!.revisao
+        releaseOld()
+        await old
+        expect((await service.getOpenSubmission(userId, new Date("2026-12-09T10:22:00Z")))).toMatchObject({ status: "processando", texto: "texto novo", propostas: [] })
+        expect(submissions.docs[0]!.revisao).toBe(before)
+        expect(publishUserEvent).not.toHaveBeenCalled()
         await runTasks()
         const open = await service.getOpenSubmission(userId, new Date("2026-12-09T10:23:00Z"))
         expect(open).toMatchObject({ status: "conferencia", texto: "texto novo", propostas: [expect.objectContaining({ nome: "Novo" })] })
@@ -286,9 +299,43 @@ describe("envio da Minha despensa", () => {
 
     it("reposição pequena tira o item de Em falta", async () => {
         seedItem({ quantidade: 0 })
-        const open = await openReview([review({ quantidade: 0.4, unidade: "g" })])
+        const open = await openReview([review({ quantidade: 0.0004, unidade: "g" })])
         await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })
-        expect(items.docs[0]!.quantidade).toBeCloseTo(0.0004, 6)
-        expect(items.docs[0]!.quantidade).toBeGreaterThan(0)
+        expect(items.docs[0]!.quantidade).toBe(0.0000004)
+    })
+
+    it("salvamento concorrente que perde não apaga a foto gravada pelo vencedor", async () => {
+        const arroz = seedItem()
+        await service.addSubmissionPhoto(userId, photo("arroz.jpg"), "embalagem")
+        const embalagem = (submissions.docs[0]!.fotos as { id: string }[])[0]!
+        const open = await openReview([review({ fotos: [embalagem.id] })])
+        const input = { id: open.id, revisao: open.revisao, itens: open.propostas }
+        const find: Find = items.find
+        let winner: Promise<unknown> | null = null
+        // A primeira aba lê a despensa; a segunda salva inteira antes de a primeira copiar e gravar.
+        items.find = (...args: Parameters<Find>) => {
+            const query = find(...args)
+            if (winner) return query
+            return {
+                ...query,
+                lean: async () => {
+                    const rows = await query.lean()
+                    winner = service.saveSubmissionReview(userId, input)
+                    await winner
+                    return rows
+                },
+            }
+        }
+        await expect(service.saveSubmissionReview(userId, input)).rejects.toMatchObject({ status: 409 })
+        items.find = find
+        const saved = items.docs.find((doc) => String(doc._id) === String(arroz._id))!
+        expect(saved.quantidade).toBe(5.5)
+        const kept = (saved.fotos as { key: string }[]).map((foto) => foto.key)
+        expect(kept).toHaveLength(1)
+        const deleted = storage.deleteFile.mock.calls.map((call) => call[0])
+        expect(deleted).not.toContain(kept[0])
+        // A cópia do perdedor (outra chave) foi descartada.
+        expect(deleted.some((key) => key.includes(`/itens/${String(arroz._id)}/`))).toBe(true)
+        expect(trash.docs).toHaveLength(0)
     })
 })

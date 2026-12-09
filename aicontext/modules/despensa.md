@@ -92,15 +92,18 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 - **Salvar:**
   - só aceita um subconjunto das propostas daquela conferência (chaves únicas; item não proposto: 400
     `REVIEW_ITEM_UNKNOWN`), com os campos editados;
-  - copia antes as fotos de embalagem usadas para `despensa/<userId>/itens/<itemId>/…`;
+  - copia antes as fotos de embalagem usadas para `despensa/<userId>/itens/<itemId>/<fotoId>-<tentativa>.<ext>`: a
+    chave é exclusiva da tentativa de salvamento, então a limpeza de um salvamento concorrente que perdeu nunca apaga a
+    foto gravada pelo vencedor;
   - numa **transação** do MongoDB (o banco é um replica set, `src/lib/db/transaction.ts`): soma cada item existente só
     sobre a `versao` que leu, cria os novos, apaga o envio e registra as fotos dele para exclusão. Falha no meio não
     grava nada (as cópias são descartadas), então tentar de novo não soma em dobro;
   - item alterado no meio (ex.: ajuste de quantidade confirmado): o plano é refeito sobre o estado atual (até 3 vezes;
     depois, 409 `PANTRY_CHANGED`);
   - audita `SALVAR_DESPENSA`.
-- **Fotos durante o descarte:** cada upload leva o `envioId` do rascunho que a tela começou; descartado, o servidor
-  responde 409 em vez de criar outro. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
+- **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou o que o primeiro
+  upload criou) e cada upload leva esse `envioId`; descartado, o servidor responde 409 em vez de criar outro. Se o
+  rascunho é substituído (outra aba) ou recusado, o que ainda não subiu é abandonado. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
   com o motivo na tela.
 - **Exclusão de fotos (`pantry_storage_trash`):** cancelar, remover item, remover foto e salvar registram as chaves na
   mesma transação que tira a referência; elas saem do registro só quando o Storage confirma. Falha do Storage fica
@@ -122,8 +125,9 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
    - o código de barras é igual, mesmo com nomes diferentes. O código igual tem prioridade sobre o nome.
 2. Se os dois itens têm códigos de barras diferentes, nada soma: cria outro item.
 3. Se só um tem código de barras, soma, e o resultado fica com o código.
-4. g↔kg e ml↔L convertem para a unidade do item de destino (precisão de 6 casas: 0,4 g num item em kg vira
-   0,0004 kg, nunca zero; a tela mostra até 3 casas e "< 0,001" abaixo disso). Unidades que não se convertem criam
+4. g↔kg e ml↔L convertem para a unidade do item de destino. O ruído de ponto flutuante sai por 12 dígitos
+   significativos, nunca por casas decimais fixas: qualquer reposição positiva (0,0004 g num item em kg = 0,0000004 kg)
+   continua positiva. A tela mostra até 3 casas e "< 0,001" abaixo disso. Unidades que não se convertem criam
    outro item com o mesmo nome.
 5. Os dados do destino ficam. Só os campos vazios (marca, código, cada campo nutricional) são preenchidos. Categorias,
    linhas extras e fotos novas são acrescentadas.
@@ -145,7 +149,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   - não há teste com imagem;
   - o servidor confere também (`server/model-modalities.ts`): pelo catálogo da central (`listAiModels`, do subpath
     público `@nandobfer/integracoes/modules/*`), salvar recusa principal ou reserva que sabidamente não lê imagem
-    (400 `MODEL_WITHOUT_IMAGE_INPUT`) e uma configuração antiga assim fica indisponível. Modalidade desconhecida passa;
+    (400 `MODEL_WITHOUT_IMAGE_INPUT`) e a disponibilidade confere a corrente inteira que a leitura executa (principal e
+    reservas): uma configuração antiga com qualquer um deles sem imagem fica indisponível. Modalidade desconhecida passa;
     catálogo fora do ar não recusa nada.
 - **Chamada ao modelo:**
   - `runModelChain(modelChainOf(principal, reservas))` + `streamAi`;

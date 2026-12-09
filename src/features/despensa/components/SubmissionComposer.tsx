@@ -38,12 +38,19 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     const [pending, setPending] = useState<PendingUpload[]>([])
     const [confirmDiscard, setConfirmDiscard] = useState(false)
     const queue = useRef(Promise.resolve())
-    // Rascunho a que as fotos da fila pertencem e a "geração" da fila: descartar invalida o que ainda não subiu.
-    const envioRef = useRef<string | null>(submission?.id ?? null)
-    const generation = useRef(0)
+    /**
+     * Fila de fotos presa a UM rascunho: `envioId` é atribuído uma vez (o rascunho mostrado ao enfileirar ou o que o
+     * primeiro upload criou) e nunca troca; se esse rascunho é descartado ou substituído (outra aba), a `generation`
+     * sobe e o que ainda não subiu é abandonado, em vez de ir para outro envio.
+     */
+    const batch = useRef<{ generation: number; envioId: string | null }>({ generation: 0, envioId: submission?.id ?? null })
+    const invalidateQueue = () => {
+        batch.current = { generation: batch.current.generation + 1, envioId: null }
+    }
     const currentId = submission?.id ?? null
     useEffect(() => {
-        if (currentId) envioRef.current = currentId
+        const bound = batch.current.envioId
+        if (bound && bound !== currentId) invalidateQueue()
     }, [currentId])
     const addPhoto = useAddPantryPhoto()
     const removePhoto = useRemovePantryPhoto()
@@ -60,17 +67,19 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
 
     // Uma foto por requisição, em fila (mantém a ordem e respeita o limite de corpo do servidor).
     const upload = (files: File[], tipo: PantryPhotoKind) => {
+        if (!batch.current.envioId && currentId) batch.current = { ...batch.current, envioId: currentId }
         for (const file of files) {
             const item: PendingUpload = { localId: crypto.randomUUID(), tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null }
             setPending((current) => [...current, item])
-            const startedIn = generation.current
+            const startedIn = batch.current.generation
             queue.current = queue.current.then(async () => {
                 try {
-                    if (startedIn !== generation.current) return
-                    const dto = await addPhoto.mutateAsync({ file, tipo, envioId: envioRef.current })
-                    envioRef.current = dto.id
+                    if (startedIn !== batch.current.generation) return
+                    const dto = await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId })
+                    if (startedIn === batch.current.generation && !batch.current.envioId) batch.current = { ...batch.current, envioId: dto.id }
                 } catch {
-                    // A mensagem já saiu no toast do hook.
+                    // A mensagem já saiu no toast do hook; o rascunho da fila não vale mais (ex.: 409): o resto não sobe.
+                    if (startedIn === batch.current.generation) invalidateQueue()
                 } finally {
                     setPending((current) => current.filter((row) => row.localId !== item.localId))
                     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
@@ -180,14 +189,11 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                 pending={cancel.isPending}
                 onConfirm={() => {
                     if (!submission || uploading) return
-                    generation.current += 1
+                    invalidateQueue()
                     cancel.mutate(
                         { id: submission.id, revisao: submission.revisao },
                         {
-                            onSuccess: () => {
-                                envioRef.current = null
-                                setTexto("")
-                            },
+                            onSuccess: () => setTexto(""),
                             onSettled: () => setConfirmDiscard(false),
                         },
                     )

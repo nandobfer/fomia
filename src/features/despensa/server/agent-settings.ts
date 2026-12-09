@@ -26,13 +26,16 @@ function providerSettings(settings: AiAgentSettings): AiProviderSettings {
 const chainModels = (settings: AiAgentSettings) => [settings.model ?? "", ...settings.fallbacks.map((fallback) => fallback.model)]
 const label = `"${PANTRY_AGENT_LABEL}"`
 
-/** Pode ler envios agora? (ligado, provedor de texto conectado, modelo escolhido e que não seja sabidamente sem imagem). */
+/**
+ * Pode ler envios agora? Ligado, provedor de texto conectado, modelo escolhido e nenhum modelo da corrente que a leitura
+ * executa (principal e reservas) sabidamente sem imagem.
+ */
 export async function pantryAgentAvailability(settings?: AiAgentSettings): Promise<AiAgentAvailability> {
     const current = settings ?? (await loadPantryAgentSettings()).settings
     if (current.provider && !isPantryProviderId(current.provider)) return { available: false, reason: NON_TEXT_PROVIDER_MESSAGE }
     const availability = await agentAvailability(providerSettings(current), label)
     if (!availability.available || !current.provider || !current.model) return availability
-    const blocked = await modelsWithoutImageInput(current.provider as AiProviderId, [current.model])
+    const blocked = await modelsWithoutImageInput(current.provider as AiProviderId, chainModels(current))
     return blocked.length ? { available: false, reason: nonImageMessage(blocked) } : availability
 }
 

@@ -14,10 +14,11 @@ const UNIT_FACTORS: Record<PantryUnit, { familia: "massa" | "volume" | "contagem
 export const unitsCompatible = (a: PantryUnit, b: PantryUnit) => UNIT_FACTORS[a].familia === UNIT_FACTORS[b].familia
 
 /**
- * Tira o ruído de ponto flutuante (5.499999…) sem perder quantidade: 6 casas guardam até 1 mg em kg, então uma reposição
- * pequena (0,4 g em kg) nunca vira zero. A tela mostra 3 casas (`formatQuantity`).
+ * Tira o ruído de ponto flutuante (5.499999…) por dígitos significativos, não por casas decimais fixas: um valor
+ * positivo, por menor que seja (0,0004 g em kg = 0,0000004 kg), nunca vira zero. A tela mostra 3 casas
+ * (`formatQuantity`).
  */
-export const roundQuantity = (value: number) => Math.round(value * 1_000_000) / 1_000_000
+export const roundQuantity = (value: number) => (value === 0 ? 0 : Number(value.toPrecision(12)))
 
 /** Converte `quantidade` de `from` para `to`; `null` quando as unidades não se convertem. */
 export function convertQuantity(quantidade: number, from: PantryUnit, to: PantryUnit): number | null {

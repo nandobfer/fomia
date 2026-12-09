@@ -88,7 +88,8 @@ export function validatePhoto(file: { type: string; size: number }): void {
 
 const extensionOf = (mediaType: string) => PANTRY_PHOTO_EXTENSIONS[mediaType as keyof typeof PANTRY_PHOTO_EXTENSIONS] ?? "jpg"
 export const submissionPhotoKey = (userId: string, submissionId: string, photoId: string, mediaType: string) => `despensa/${userId}/envios/${submissionId}/${photoId}.${extensionOf(mediaType)}`
-export const itemPhotoKey = (userId: string, itemId: string, photoId: string, mediaType: string) => `despensa/${userId}/itens/${itemId}/${photoId}.${extensionOf(mediaType)}`
+/** Chave da foto no item; `token` é da tentativa de salvamento (dois salvamentos concorrentes nunca dividem a chave). */
+export const itemPhotoKey = (userId: string, itemId: string, photoId: string, mediaType: string, token: string) => `despensa/${userId}/itens/${itemId}/${photoId}-${token}.${extensionOf(mediaType)}`
 
 /**
  * Acrescenta uma foto. Com `envioId` (o rascunho que a tela começou), só vale para ESSE envio: descartado ou trocado,
@@ -254,15 +255,19 @@ function reviewToMergeable(item: ReviewItem, photos: ReadonlyMap<string, IPantry
     }
 }
 
-/** Lista final de fotos do item: as do envio são copiadas para a pasta do item (chave anotada em `copied`). */
-async function settlePhotos(userId: string, itemId: string, fotos: readonly MergePhoto[], copied: string[]): Promise<IPantryPhoto[]> {
+/**
+ * Lista final de fotos do item: as do envio são copiadas para a pasta do item com chaves exclusivas desta tentativa
+ * (anotadas em `copied`); só a tentativa confirmada grava as dela no item, e a limpeza de uma tentativa perdida nunca
+ * alcança a foto já gravada por outra.
+ */
+async function settlePhotos(userId: string, itemId: string, fotos: readonly MergePhoto[], copied: string[], token: string): Promise<IPantryPhoto[]> {
     const out: IPantryPhoto[] = []
     for (const foto of fotos) {
         if (foto.origem === "item") {
             out.push({ id: foto.id, key: foto.key, mediaType: foto.mediaType })
             continue
         }
-        const key = itemPhotoKey(userId, itemId, foto.id, foto.mediaType)
+        const key = itemPhotoKey(userId, itemId, foto.id, foto.mediaType, token)
         await copyFile(foto.key, key)
         copied.push(key)
         out.push({ id: foto.id, key, mediaType: foto.mediaType })
@@ -319,6 +324,7 @@ export async function saveSubmissionReview(userId: string, input: SubmissionRef 
 
     for (let attempt = 1; ; attempt += 1) {
         const copied: string[] = []
+        const token = randomUUID()
         try {
             const existentes = await loadAllPantryItems(userId)
             const versions = new Map(existentes.map((item) => [String(item._id), item.versao ?? 0]))
@@ -326,11 +332,11 @@ export async function saveSubmissionReview(userId: string, input: SubmissionRef 
             const creations: (ReturnType<typeof persistable> & { _id: Types.ObjectId; userId: Types.ObjectId; versao: number })[] = []
             for (const criacao of plan.criacoes) {
                 const _id = new Types.ObjectId()
-                creations.push({ _id, userId: oid(userId), versao: 0, ...persistable(criacao.dados, await settlePhotos(userId, String(_id), criacao.dados.fotos, copied)) })
+                creations.push({ _id, userId: oid(userId), versao: 0, ...persistable(criacao.dados, await settlePhotos(userId, String(_id), criacao.dados.fotos, copied, token)) })
             }
             const updates: { id: string; versao: number; dados: ReturnType<typeof persistable> }[] = []
             for (const atualizacao of plan.atualizacoes) {
-                updates.push({ id: atualizacao.id, versao: versions.get(atualizacao.id) ?? 0, dados: persistable(atualizacao.dados, await settlePhotos(userId, atualizacao.id, atualizacao.dados.fotos, copied)) })
+                updates.push({ id: atualizacao.id, versao: versions.get(atualizacao.id) ?? 0, dados: persistable(atualizacao.dados, await settlePhotos(userId, atualizacao.id, atualizacao.dados.fotos, copied, token)) })
             }
             await withTransaction(async (session) => {
                 for (const update of updates) {

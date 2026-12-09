@@ -36,6 +36,10 @@ describe("unidades", () => {
 
     it("incremento pequeno não some na conversão nem aparece como zero", () => {
         expect(convertQuantity(0.4, "g", "kg")).toBe(0.0004)
+        // Abaixo de qualquer precisão fixa de casas decimais: continua positivo.
+        expect(convertQuantity(0.0004, "g", "kg")).toBe(0.0000004)
+        expect(convertQuantity(1e-9, "ml", "l")).toBeGreaterThan(0)
+        expect(convertQuantity(2.5, "kg", "g")).toBe(2500)
         expect(formatAmount(0.0004, "kg")).toBe("< 0,001 kg")
         expect(formatAmount(0, "kg")).toBe("0 kg")
     })
