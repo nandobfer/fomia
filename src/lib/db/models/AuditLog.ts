@@ -23,6 +23,10 @@ export const ACOES_AUDITORIA = [
     "EXECUTAR",
     // Campo privado revelado pelo "Visualizar" da Central de Integrações (`@nandobfer/integracoes` ≥ 0.6.0).
     "REVELAR_SEGREDO",
+    // Minha despensa: conferência salva, quantidade ajustada e item removido.
+    "SALVAR_DESPENSA",
+    "AJUSTAR_QUANTIDADE_DESPENSA",
+    "REMOVER_ITEM_DESPENSA",
 ] as const
 
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number]

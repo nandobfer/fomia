@@ -1,0 +1,137 @@
+import { z } from "zod"
+import { PANTRY_PHOTO_KINDS, PANTRY_TEXT_MAX_LENGTH, PANTRY_UNITS } from "./constants"
+
+/**
+ * Formatos da Minha despensa (módulo PURO). O item da conferência é a fonte de todos os tipos; a resposta do agente é
+ * lida com um schema tolerante a `null`/ausentes e convertida para ele.
+ */
+
+const optionalNumber = z.number().finite().nonnegative().nullable()
+
+export const NUTRITION_FIELDS = [
+    { key: "valorEnergeticoKcal", label: "Valor energético", unidade: "kcal" },
+    { key: "carboidratosG", label: "Carboidratos", unidade: "g" },
+    { key: "acucaresTotaisG", label: "Açúcares totais", unidade: "g" },
+    { key: "acucaresAdicionadosG", label: "Açúcares adicionados", unidade: "g" },
+    { key: "proteinasG", label: "Proteínas", unidade: "g" },
+    { key: "gordurasTotaisG", label: "Gorduras totais", unidade: "g" },
+    { key: "gordurasSaturadasG", label: "Gorduras saturadas", unidade: "g" },
+    { key: "gordurasTransG", label: "Gorduras trans", unidade: "g" },
+    { key: "fibraAlimentarG", label: "Fibra alimentar", unidade: "g" },
+    { key: "sodioMg", label: "Sódio", unidade: "mg" },
+] as const
+export type NutritionKey = (typeof NUTRITION_FIELDS)[number]["key"]
+
+export const nutritionSchema = z.object({
+    porcaoValor: optionalNumber,
+    porcaoUnidade: z.string().trim().max(20).nullable(),
+    valorEnergeticoKcal: optionalNumber,
+    carboidratosG: optionalNumber,
+    acucaresTotaisG: optionalNumber,
+    acucaresAdicionadosG: optionalNumber,
+    proteinasG: optionalNumber,
+    gordurasTotaisG: optionalNumber,
+    gordurasSaturadasG: optionalNumber,
+    gordurasTransG: optionalNumber,
+    fibraAlimentarG: optionalNumber,
+    sodioMg: optionalNumber,
+})
+export type Nutrition = z.infer<typeof nutritionSchema>
+
+export const EMPTY_NUTRITION: Nutrition = {
+    porcaoValor: null,
+    porcaoUnidade: null,
+    valorEnergeticoKcal: null,
+    carboidratosG: null,
+    acucaresTotaisG: null,
+    acucaresAdicionadosG: null,
+    proteinasG: null,
+    gordurasTotaisG: null,
+    gordurasSaturadasG: null,
+    gordurasTransG: null,
+    fibraAlimentarG: null,
+    sodioMg: null,
+}
+
+export const nutritionExtraSchema = z.object({
+    nome: z.string().trim().min(1).max(80),
+    valor: z.number().finite().nonnegative(),
+    unidade: z.string().trim().max(20),
+})
+export type NutritionExtra = z.infer<typeof nutritionExtraSchema>
+
+export const pantryUnitSchema = z.enum(PANTRY_UNITS)
+const nullableText = (max: number) =>
+    z
+        .string()
+        .trim()
+        .max(max)
+        .nullable()
+        .transform((value) => (value ? value : null))
+
+/** Item da conferência (o que a pessoa salva). Quantidade maior que zero. */
+export const reviewItemSchema = z.object({
+    chave: z.string().min(1).max(64),
+    nome: z.string().trim().min(1, "Informe o nome").max(120),
+    quantidade: z.number().finite().positive("Informe uma quantidade maior que zero"),
+    unidade: pantryUnitSchema,
+    categorias: z.array(z.string().trim().min(1).max(40)).max(20),
+    marca: nullableText(80),
+    codigoBarras: nullableText(40),
+    nutricional: nutritionSchema,
+    nutricionalExtra: z.array(nutritionExtraSchema).max(40),
+    /** Ids das fotos de embalagem do envio (a primeira é a frente). */
+    fotos: z.array(z.string().min(1).max(64)).max(50),
+    foraDaNota: z.boolean(),
+})
+export type ReviewItem = z.infer<typeof reviewItemSchema>
+
+export const saveReviewSchema = z.object({ itens: z.array(reviewItemSchema).min(1).max(500) })
+export type SaveReviewInput = z.infer<typeof saveReviewSchema>
+
+/** Ajuste de quantidade de um item salvo: aceita zero (em falta), nunca negativo. */
+export const adjustQuantitySchema = z.object({ quantidade: z.number().finite().nonnegative("A quantidade não pode ser negativa") })
+
+export const readSubmissionSchema = z.object({ texto: z.string().max(PANTRY_TEXT_MAX_LENGTH).default("") })
+
+export const pantryPhotoKindSchema = z.enum(PANTRY_PHOTO_KINDS)
+
+export const listFiltersSchema = z.object({
+    busca: z.string().trim().max(120).default(""),
+    categorias: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+})
+export type PantryListFilters = z.infer<typeof listFiltersSchema>
+
+/* Resposta do agente: tolerante a campos ausentes/nulos; vira `ReviewItem` em `agentItemToReview`. */
+const looseNumber = z.number().finite().nonnegative().nullish()
+const looseText = z.string().nullish()
+
+export const agentItemSchema = z.object({
+    nome: z.string().trim().min(1).max(120),
+    quantidade: z.number().finite().positive(),
+    unidade: pantryUnitSchema,
+    categorias: z.array(z.string().trim().min(1).max(40)).nullish(),
+    marca: looseText,
+    codigoBarras: looseText,
+    nutricional: z
+        .object({
+            porcaoValor: looseNumber,
+            porcaoUnidade: looseText,
+            valorEnergeticoKcal: looseNumber,
+            carboidratosG: looseNumber,
+            acucaresTotaisG: looseNumber,
+            acucaresAdicionadosG: looseNumber,
+            proteinasG: looseNumber,
+            gordurasTotaisG: looseNumber,
+            gordurasSaturadasG: looseNumber,
+            gordurasTransG: looseNumber,
+            fibraAlimentarG: looseNumber,
+            sodioMg: looseNumber,
+        })
+        .nullish(),
+    nutricionalExtra: z.array(nutritionExtraSchema).nullish(),
+    fotos: z.array(z.string()).nullish(),
+    foraDaNota: z.boolean().nullish(),
+})
+export const agentAnswerSchema = z.object({ itens: z.array(agentItemSchema).max(500) })
+export type AgentItem = z.infer<typeof agentItemSchema>

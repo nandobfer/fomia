@@ -1,6 +1,6 @@
 import type { InternalJobRunner } from "@nandobfer/integracoes/server"
 import { cronsServer } from "@nandobfer/integracoes/crons/server"
-import { ENGRAMIND_PENDING_WRITES_JOB_ID } from "../registry/jobs"
+import { ENGRAMIND_PENDING_WRITES_JOB_ID, PANTRY_CLEANUP_JOB_ID } from "../registry/jobs"
 
 /**
  * Executores das rotinas internas do app (declaradas em `registry/jobs.ts`). Import dinâmico: o código de cada feature
@@ -10,6 +10,10 @@ const APP_JOB_RUNNERS: Record<string, InternalJobRunner> = {
     [ENGRAMIND_PENDING_WRITES_JOB_ID]: async () => {
         const result = await (await import("@/features/engramind/server/pending-writes")).flushPendingWrites()
         return `${result.delivered} entregue(s), ${result.failed} recusada(s), ${result.remaining} na fila`
+    },
+    [PANTRY_CLEANUP_JOB_ID]: async () => {
+        const result = await (await import("@/features/despensa/server/cleanup")).cleanupPantrySubmissions()
+        return `${result.descartados} envio(s) descartado(s), ${result.parados} leitura(s) parada(s) marcada(s) como erro`
     },
 }
 

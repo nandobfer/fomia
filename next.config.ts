@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
     experimental: {
         // `forbidden()` nas páginas sem a permissão do Perfix (`src/lib/auth/page.ts`, `src/app/forbidden.tsx`).
         authInterrupts: true,
+        // Fotos da Minha despensa (até 10 MB cada, uma por requisição) passam pelo proxy: o padrão de 10 MB não cabe
+        // uma foto no limite com o envelope do multipart.
+        proxyClientMaxBodySize: "11mb",
     },
     env: {
         APP_VERSION: pkg.version,
