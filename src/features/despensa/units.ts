@@ -38,7 +38,8 @@ export function addQuantity(saldo: number, incremento: number): number {
 /** Converte `quantidade` de `from` para `to`; `null` quando as unidades não se convertem. */
 export function convertQuantity(quantidade: number, from: PantryUnit, to: PantryUnit): number | null {
     if (!unitsCompatible(from, to)) return null
-    return roundQuantity((quantidade * UNIT_FACTORS[from].fator) / UNIT_FACTORS[to].fator)
+    // Razão entre os fatores primeiro (kg→kg = 1, g→kg = 0,001): o passo intermediário nunca estoura um valor que cabe.
+    return roundQuantity(quantidade * (UNIT_FACTORS[from].fator / UNIT_FACTORS[to].fator))
 }
 
 const quantityFormat = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 })

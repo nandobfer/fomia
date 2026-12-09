@@ -40,9 +40,11 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     const [confirmDiscard, setConfirmDiscard] = useState(false)
     const queue = useRef(Promise.resolve())
     /**
-     * Fila de fotos presa a UM rascunho: `envioId` é atribuído uma vez (o rascunho mostrado ao enfileirar ou, sem ele, o
-     * que `POST /despensa/envio` devolve ANTES do primeiro upload) e toda foto sai com ele; se esse rascunho é descartado
-     * ou substituído (outra aba), a `generation` sobe e o que ainda não subiu é abandonado, em vez de ir para outro envio.
+     * Fila de fotos presa a UM rascunho: `envioId` é resolvido uma vez por lote (o rascunho mostrado ao enfileirar ou,
+     * sem ele, o que `POST /despensa/envio` devolve ANTES do primeiro upload) e toda foto sai com ele. Se a abertura falha,
+     * o lote inteiro é encerrado com aviso (nunca repete o POST, que poderia devolver outro rascunho). Se o rascunho preso
+     * é substituído por outro (outra aba) ou o servidor responde 409, a `generation` sobe e o que ainda não subiu é
+     * abandonado, em vez de ir para outro envio.
      */
     const batch = useRef<{ generation: number; envioId: string | null }>({ generation: 0, envioId: submission?.id ?? null })
     const invalidateQueue = () => {
@@ -50,8 +52,10 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     }
     const currentId = submission?.id ?? null
     useEffect(() => {
+        // Só outro rascunho invalida a fila. `null` na tela (descarte em outra aba ou leitura atrasada) não: se o rascunho
+        // preso de fato sumiu, o próximo upload recebe 409 e a fila é invalidada ali.
         const bound = batch.current.envioId
-        if (bound && bound !== currentId) invalidateQueue()
+        if (bound && currentId && bound !== currentId) invalidateQueue()
     }, [currentId])
     const addPhoto = useAddPantryPhoto()
     const openDraft = useOpenPantryDraft()
@@ -70,20 +74,26 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
     // Uma foto por requisição, em fila (mantém a ordem e respeita o limite de corpo do servidor).
     const upload = (files: File[], tipo: PantryPhotoKind) => {
         if (!batch.current.envioId && currentId) batch.current = { ...batch.current, envioId: currentId }
+        const startedIn = batch.current.generation
+        if (!batch.current.envioId) {
+            // Resolve o rascunho do lote uma única vez, antes das fotos.
+            queue.current = queue.current.then(async () => {
+                if (startedIn !== batch.current.generation || batch.current.envioId) return
+                try {
+                    const draft = await openDraft.mutateAsync()
+                    if (startedIn === batch.current.generation && !batch.current.envioId) batch.current = { ...batch.current, envioId: draft.id }
+                } catch {
+                    // Sem id do rascunho (ex.: resposta perdida): o lote acaba aqui, com o aviso do hook.
+                    if (startedIn === batch.current.generation) invalidateQueue()
+                }
+            })
+        }
         for (const file of files) {
             const item: PendingUpload = { localId: crypto.randomUUID(), tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null }
             setPending((current) => [...current, item])
-            const startedIn = batch.current.generation
             queue.current = queue.current.then(async () => {
                 try {
-                    if (startedIn !== batch.current.generation) return
-                    // Sem rascunho preso: obtém (ou cria) e prende antes de subir. Falhou: só esta foto se perde, e a
-                    // próxima tenta de novo; nenhuma foto sai sem `envioId`.
-                    if (!batch.current.envioId) {
-                        const draft = await openDraft.mutateAsync()
-                        if (startedIn !== batch.current.generation) return
-                        if (!batch.current.envioId) batch.current = { ...batch.current, envioId: draft.id }
-                    }
+                    if (startedIn !== batch.current.generation || !batch.current.envioId) return
                     await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId })
                 } catch (error) {
                     // A mensagem já saiu no toast do hook. Só o 409 (rascunho descartado, substituído ou fora de edição)

@@ -77,7 +77,14 @@ export function usePantrySubmission(userId: string) {
     })
 }
 
-const setSubmission = (queryClient: ReturnType<typeof useQueryClient>, data: PantrySubmissionDto | null) => queryClient.setQueryData(pantryKeys.submission, data)
+/**
+ * Grava o envio devolvido por uma mutação no cache. Antes cancela a consulta do envio em trânsito: a resposta dela é
+ * anterior à mutação e não pode sobrescrever o estado novo (ex.: um GET antigo com `null` depois de o rascunho ser criado).
+ */
+async function setSubmission(queryClient: ReturnType<typeof useQueryClient>, data: PantrySubmissionDto | null) {
+    await queryClient.cancelQueries({ queryKey: pantryKeys.submission })
+    queryClient.setQueryData(pantryKeys.submission, data)
+}
 
 /** 409 (envio mudou em outra aba, despensa mudou): relê o envio e a lista para a tela mostrar o estado atual. */
 function refreshOnConflict(queryClient: ReturnType<typeof useQueryClient>, error: unknown) {
@@ -111,7 +118,7 @@ export function useOpenPantryDraft() {
     return useMutation({
         mutationFn: async () => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio")).data),
         onSuccess: (data) => setSubmission(queryClient, data),
-        onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível preparar o envio.")),
+        onError: (error) => toast.error(`${apiErrorMessage(error, "Não foi possível preparar o envio.")} As fotos selecionadas não foram enviadas; selecione de novo.`),
     })
 }
 
@@ -156,7 +163,7 @@ export function useSavePantryReview() {
     return useMutation({
         mutationFn: async (input: SubmissionRef & { itens: ReviewItem[] }) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", input)).data),
         onSuccess: (result) => {
-            setSubmission(queryClient, null)
+            void setSubmission(queryClient, null)
             toast.success(result.somados ? `Despensa atualizada: ${result.criados} novo(s), ${result.somados} somado(s)` : `Despensa atualizada: ${result.criados} item(ns) novo(s)`)
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
             void queryClient.invalidateQueries({ queryKey: pantryKeys.categories })

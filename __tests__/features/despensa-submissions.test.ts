@@ -311,6 +311,13 @@ describe("envio da Minha despensa", () => {
         expect((await service.getOpenSubmission(userId))?.status).toBe("conferencia")
     })
 
+    it("soma grande que cabe num número finito é gravada", async () => {
+        seedItem({ quantidade: 1, unidade: "kg" })
+        const open = await openReview([review({ quantidade: 1e306, unidade: "kg" })])
+        await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })
+        expect(items.docs[0]!.quantidade).toBe(1e306)
+    })
+
     it("rascunho para a fila de fotos: devolve o aberto ou cria um", async () => {
         const created = await service.openSubmissionDraft(userId)
         expect(created.status).toBe("rascunho")

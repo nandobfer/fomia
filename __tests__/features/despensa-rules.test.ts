@@ -57,6 +57,12 @@ describe("unidades", () => {
         expect(addQuantity(Number.MAX_VALUE, 1)).toBe(Number.MAX_VALUE)
         expect(Number.isFinite(addQuantity(Number.MAX_VALUE, 1))).toBe(true)
         expect(isStorableQuantity(addQuantity(Number.MAX_VALUE, Number.MAX_VALUE))).toBe(false)
+    })
+
+    it("conversão de quantidade grande que cabe não estoura no passo intermediário", () => {
+        expect(convertQuantity(1e306, "kg", "kg")).toBe(1e306)
+        expect(convertQuantity(1e306, "g", "kg")).toBe(1e303)
+        expect(isStorableQuantity(addQuantity(1, convertQuantity(1e306, "kg", "kg")!))).toBe(true)
         expect(formatAmount(0.0004, "kg")).toBe("< 0,001 kg")
         expect(formatAmount(0, "kg")).toBe("0 kg")
     })

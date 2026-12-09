@@ -104,7 +104,10 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
     depois, 409 `PANTRY_CHANGED`);
   - audita `SALVAR_DESPENSA`.
 - **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou, sem ele, o que
-  `POST /api/despensa/envio` devolve antes do primeiro upload) e todo upload leva esse `envioId`, nunca vazio; descartado, o servidor responde 409 em vez de criar outro. Se o
+  `POST /api/despensa/envio` devolve antes do primeiro upload, uma única vez por lote) e todo upload leva esse
+  `envioId`, nunca vazio. Se a abertura do rascunho falha, o lote inteiro é encerrado com aviso (o POST não se repete,
+  porque poderia devolver o rascunho de outra aba). Toda mutação que grava o envio no cache cancela antes a consulta
+  em trânsito, e só outro rascunho na tela (nunca `null`) invalida a fila; descartado, o servidor responde 409 em vez de criar outro. Se o
   rascunho é substituído (outra aba) ou o servidor responde 409, o que ainda não subiu é abandonado; uma falha pontual
   (ex.: 503 do Storage) perde só aquela foto, com aviso, e as seguintes continuam. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
   com o motivo na tela.
@@ -128,7 +131,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
    - o código de barras é igual, mesmo com nomes diferentes. O código igual tem prioridade sobre o nome.
 2. Se os dois itens têm códigos de barras diferentes, nada soma: cria outro item.
 3. Se só um tem código de barras, soma, e o resultado fica com o código.
-4. g↔kg e ml↔L convertem para a unidade do item de destino. O ruído de ponto flutuante sai por 15 dígitos
+4. g↔kg e ml↔L convertem para a unidade do item de destino, aplicando a razão entre os fatores (o passo intermediário
+   não estoura: 1 kg + 1e306 kg é gravado). O ruído de ponto flutuante sai por 15 dígitos
    significativos (o limite de um double), nunca por casas decimais fixas: qualquer reposição positiva (0,0004 g num
    item em kg = 0,0000004 kg) continua positiva, e a soma (`addQuantity`) nunca grava menos do que o saldo anterior
    nem descarta um incremento representável (1.234.567,890123 kg + 0,001 g sobe). O arredondamento nunca transforma um
