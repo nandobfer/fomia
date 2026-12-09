@@ -59,6 +59,11 @@ describe("regras de soma da despensa", () => {
         expect(plan.criacoes[0]!.dados).toMatchObject({ nome: "Ovos", quantidade: 12, unidade: "unidade" })
     })
 
+    it("saldo grande recebe a reposição sem perder casas", () => {
+        const plan = planMerge([existing("a", { quantidade: 1234567.890123 })], [item({ quantidade: 0.001, unidade: "g" })])
+        expect(plan.atualizacoes[0]!.dados.quantidade).toBeGreaterThan(1234567.890123)
+    })
+
     it("item em falta (zero) soma normalmente", () => {
         const plan = planMerge([existing("a", { quantidade: 0 })], [item({ quantidade: 2 })])
         expect(plan.atualizacoes[0]!.dados.quantidade).toBe(2)

@@ -87,7 +87,9 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 - **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Salvar (`{ id, revisao, itens }`) e
   cancelar (`?id=&revisao=`) só valem sobre o envio e a revisão que a tela mostrou; outro envio ou outra revisão
   responde 409 `SUBMISSION_CHANGED` e a tela relê o estado.
-- **Leitura por tentativa:** cada leitura grava um id de `tentativa`; só ela grava o resultado. Uma leitura expirada
+- **Leitura por tentativa:** cada leitura grava um id de `tentativa`; só ela grava o resultado. Antes de chamar a IA,
+  a leitura confere de novo a disponibilidade da corrente que vai executar (principal e reservas); indisponível, o
+  envio vai para `erro` com "Tentar novamente", sem chamar o modelo. Uma leitura expirada
   que termina depois de uma nova tentativa é descartada.
 - **Salvar:**
   - só aceita um subconjunto das propostas daquela conferência (chaves únicas; item não proposto: 400
@@ -103,7 +105,8 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   - audita `SALVAR_DESPENSA`.
 - **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou o que o primeiro
   upload criou) e cada upload leva esse `envioId`; descartado, o servidor responde 409 em vez de criar outro. Se o
-  rascunho é substituído (outra aba) ou recusado, o que ainda não subiu é abandonado. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
+  rascunho é substituído (outra aba) ou o servidor responde 409, o que ainda não subiu é abandonado; uma falha pontual
+  (ex.: 503 do Storage) perde só aquela foto, com aviso, e as seguintes continuam. "Descartar envio" e "Ler com IA" ficam bloqueados enquanto há fotos subindo,
   com o motivo na tela.
 - **Exclusão de fotos (`pantry_storage_trash`):** cancelar, remover item, remover foto e salvar registram as chaves na
   mesma transação que tira a referência; elas saem do registro só quando o Storage confirma. Falha do Storage fica
@@ -125,9 +128,10 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
    - o código de barras é igual, mesmo com nomes diferentes. O código igual tem prioridade sobre o nome.
 2. Se os dois itens têm códigos de barras diferentes, nada soma: cria outro item.
 3. Se só um tem código de barras, soma, e o resultado fica com o código.
-4. g↔kg e ml↔L convertem para a unidade do item de destino. O ruído de ponto flutuante sai por 12 dígitos
-   significativos, nunca por casas decimais fixas: qualquer reposição positiva (0,0004 g num item em kg = 0,0000004 kg)
-   continua positiva. A tela mostra até 3 casas e "< 0,001" abaixo disso. Unidades que não se convertem criam
+4. g↔kg e ml↔L convertem para a unidade do item de destino. O ruído de ponto flutuante sai por 15 dígitos
+   significativos (o limite de um double), nunca por casas decimais fixas: qualquer reposição positiva (0,0004 g num
+   item em kg = 0,0000004 kg) continua positiva, e a soma (`addQuantity`) nunca grava menos do que o saldo anterior
+   nem descarta um incremento representável (1.234.567,890123 kg + 0,001 g sobe). A tela mostra até 3 casas e "< 0,001" abaixo disso. Unidades que não se convertem criam
    outro item com o mesmo nome.
 5. Os dados do destino ficam. Só os campos vazios (marca, código, cada campo nutricional) são preenchidos. Categorias,
    linhas extras e fotos novas são acrescentadas.

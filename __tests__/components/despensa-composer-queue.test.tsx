@@ -14,7 +14,7 @@ import { submissionDto } from "../helpers/despensa-api"
 
 const sent: (string | null)[] = []
 const gates: (() => void)[] = []
-const outcomes: ("ok" | "conflict")[] = []
+const outcomes: ("ok" | "conflict" | "unavailable")[] = []
 
 vi.mock("framer-motion", () => framerMotionMock())
 vi.mock("@/lib/api", async (original) => ({
@@ -24,7 +24,9 @@ vi.mock("@/lib/api", async (original) => ({
             if (url !== "/despensa/envio/fotos") throw new Error(url)
             sent.push((body.get("envioId") as string | null) ?? null)
             await new Promise<void>((resolve) => gates.push(resolve))
-            if (outcomes.shift() === "conflict") throw Object.assign(new Error("409"), { isAxiosError: true, response: { status: 409, data: { success: false, error: "O envio mudou" } } })
+            const outcome = outcomes.shift()
+            if (outcome === "unavailable") throw Object.assign(new Error("503"), { isAxiosError: true, response: { status: 503, data: { success: false, error: "Storage fora" } } })
+            if (outcome === "conflict") throw Object.assign(new Error("409"), { isAxiosError: true, response: { status: 409, data: { success: false, error: "O envio mudou" } } })
             return { data: { success: true, data: submissionDto({ id: "A" }) } }
         },
     },
@@ -78,6 +80,21 @@ describe("fila de fotos do envio", () => {
         gates.shift()!()
         await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
         expect(sent).toEqual(["A"])
+    })
+
+    it("falha pontual (503) perde só aquela foto: as seguintes continuam no mesmo rascunho", async () => {
+        render(
+            <QueryClientProvider client={client()}>
+                <SubmissionComposer submission={submissionDto({ id: "A" })} available />
+            </QueryClientProvider>,
+        )
+        outcomes.push("unavailable", "ok")
+        enqueue()
+        await waitFor(() => expect(sent).toEqual(["A"]))
+        gates.shift()!()
+        await waitFor(() => expect(sent).toEqual(["A", "A"]))
+        gates.shift()!()
+        await waitFor(() => expect(screen.queryByLabelText("Enviando")).toBeNull())
     })
 
     it("sem rascunho, o primeiro upload cria e o resto da fila vai para ele", async () => {

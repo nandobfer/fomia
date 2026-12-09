@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
+import axios from "axios"
 import { Loader2, RotateCw, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -77,9 +78,10 @@ export function SubmissionComposer({ submission, available }: SubmissionComposer
                     if (startedIn !== batch.current.generation) return
                     const dto = await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId })
                     if (startedIn === batch.current.generation && !batch.current.envioId) batch.current = { ...batch.current, envioId: dto.id }
-                } catch {
-                    // A mensagem já saiu no toast do hook; o rascunho da fila não vale mais (ex.: 409): o resto não sobe.
-                    if (startedIn === batch.current.generation) invalidateQueue()
+                } catch (error) {
+                    // A mensagem já saiu no toast do hook. Só o 409 (rascunho descartado, substituído ou fora de edição)
+                    // invalida a fila; falha pontual (ex.: 503 do Storage) perde só esta foto e as seguintes continuam.
+                    if (startedIn === batch.current.generation && axios.isAxiosError(error) && error.response?.status === 409) invalidateQueue()
                 } finally {
                     setPending((current) => current.filter((row) => row.localId !== item.localId))
                     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)

@@ -186,14 +186,19 @@ export async function processSubmission(userId: string, submissionId: string, te
     const doc = await PantrySubmission.findOne(current).lean<IPantrySubmission>()
     if (!doc) return
     const [{ settings }, despensa] = await Promise.all([loadPantryAgentSettings(), loadAllPantryItems(userId)])
-    const result = await readPantrySubmission({
-        userId,
-        submissionId,
-        texto: doc.texto,
-        fotos: doc.fotos,
-        despensa: despensa.map((item) => ({ nome: item.nome, categorias: item.categorias ?? [], updatedAt: new Date(item.updatedAt ?? 0) })),
-        settings,
-    })
+    // A corrente que vai executar é conferida de novo aqui: entre o 202 e agora a configuração ou o catálogo podem ter
+    // mudado (ex.: uma reserva passou a ser sabidamente sem imagem). Indisponível: erro recuperável, sem chamar a IA.
+    const availability = await pantryAgentAvailability(settings)
+    const result: Awaited<ReturnType<typeof readPantrySubmission>> = availability.available
+        ? await readPantrySubmission({
+              userId,
+              submissionId,
+              texto: doc.texto,
+              fotos: doc.fotos,
+              despensa: despensa.map((item) => ({ nome: item.nome, categorias: item.categorias ?? [], updatedAt: new Date(item.updatedAt ?? 0) })),
+              settings,
+          })
+        : { kind: "erro", motivo: availability.reason ?? "Agente indisponível" }
     const base = { processandoDesde: null, tentativa: null }
     const set =
         result.kind === "itens"

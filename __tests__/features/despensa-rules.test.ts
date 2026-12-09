@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { adjustQuantitySchema, EMPTY_NUTRITION, reviewItemSchema } from "@/features/despensa/schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "@/features/despensa/normalize"
-import { convertQuantity, formatAmount } from "@/features/despensa/units"
+import { addQuantity, convertQuantity, formatAmount } from "@/features/despensa/units"
 import { pantryListFilter } from "@/features/despensa/server/items"
 
 /** Unidades, normalização, schemas e o filtro da lista. */
@@ -40,6 +40,16 @@ describe("unidades", () => {
         expect(convertQuantity(0.0004, "g", "kg")).toBe(0.0000004)
         expect(convertQuantity(1e-9, "ml", "l")).toBeGreaterThan(0)
         expect(convertQuantity(2.5, "kg", "g")).toBe(2500)
+    })
+
+    it("reposição positiva nunca reduz nem descarta o saldo grande", () => {
+        const saldo = 1234567.890123
+        const total = addQuantity(saldo, convertQuantity(1, "g", "kg")!)
+        expect(total).toBeGreaterThan(saldo)
+        expect(total).toBeCloseTo(1234567.891123, 6)
+        expect(addQuantity(saldo, 0.000001)).toBeGreaterThan(saldo)
+        expect(addQuantity(0.1, 0.2)).toBe(0.3)
+        expect(addQuantity(5, 0.5)).toBe(5.5)
         expect(formatAmount(0.0004, "kg")).toBe("< 0,001 kg")
         expect(formatAmount(0, "kg")).toBe("0 kg")
     })

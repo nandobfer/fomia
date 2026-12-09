@@ -14,11 +14,18 @@ const UNIT_FACTORS: Record<PantryUnit, { familia: "massa" | "volume" | "contagem
 export const unitsCompatible = (a: PantryUnit, b: PantryUnit) => UNIT_FACTORS[a].familia === UNIT_FACTORS[b].familia
 
 /**
- * Tira o ruído de ponto flutuante (5.499999…) por dígitos significativos, não por casas decimais fixas: um valor
- * positivo, por menor que seja (0,0004 g em kg = 0,0000004 kg), nunca vira zero. A tela mostra 3 casas
- * (`formatQuantity`).
+ * Tira só o ruído de ponto flutuante (0.30000000000000004, 5.499999999999999) com 15 dígitos significativos, o limite
+ * exato de um double: um valor positivo, por menor que seja (0,0004 g em kg = 0,0000004 kg), nunca vira zero, e um saldo
+ * grande (1.234.567,890124 kg) não perde casas. A tela mostra 3 casas (`formatQuantity`).
  */
-export const roundQuantity = (value: number) => (value === 0 ? 0 : Number(value.toPrecision(12)))
+export const roundQuantity = (value: number) => (value === 0 ? 0 : Number(value.toPrecision(15)))
+
+/** Soma de saldo + reposição positiva: nunca grava menos do que havia nem descarta um incremento representável. */
+export function addQuantity(saldo: number, incremento: number): number {
+    const exact = saldo + incremento
+    const rounded = roundQuantity(exact)
+    return incremento > 0 && rounded <= saldo ? exact : rounded
+}
 
 /** Converte `quantidade` de `from` para `to`; `null` quando as unidades não se convertem. */
 export function convertQuantity(quantidade: number, from: PantryUnit, to: PantryUnit): number | null {

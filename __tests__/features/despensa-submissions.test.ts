@@ -110,6 +110,16 @@ describe("envio da Minha despensa", () => {
         await expect(service.startSubmissionReading(userId, "arroz")).rejects.toMatchObject({ status: 409, code: "PANTRY_AGENT_UNAVAILABLE", message: "O cadastro por IA ainda não foi configurado. Fale com o administrador." })
     })
 
+    it("corrente indisponível entre o 202 e o início da leitura: erro recuperável, sem chamar a IA", async () => {
+        const dto = await service.startSubmissionReading(userId, "arroz")
+        // A reserva passou a ser sabidamente sem imagem depois do 202.
+        availability.mockResolvedValue({ available: false, reason: "O modelo texto não lê imagens." })
+        await runTasks()
+        expect(readPantrySubmission).not.toHaveBeenCalled()
+        expect(await service.getOpenSubmission(userId)).toMatchObject({ status: "erro", erro: "Não foi possível ler o envio.", texto: "arroz" })
+        expect(publishUserEvent).toHaveBeenCalledWith(userId, "despensa-envio-atualizado", { id: dto.id, status: "erro" })
+    })
+
     it("envio vazio não é lido", async () => {
         await expect(service.startSubmissionReading(userId, "  ")).rejects.toMatchObject({ code: "SUBMISSION_EMPTY" })
     })

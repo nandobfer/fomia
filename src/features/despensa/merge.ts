@@ -1,7 +1,7 @@
 import type { PantryUnit } from "./constants"
 import { normalizeBarcode, normalizeName, uniqueCategories } from "./normalize"
 import type { Nutrition, NutritionExtra } from "./schemas"
-import { convertQuantity, roundQuantity } from "./units"
+import { addQuantity, convertQuantity } from "./units"
 
 /**
  * Regras de soma da despensa (módulo PURO, ponto ÚNICO): a conferência usa para o aviso "Será somado a…" e o servidor
@@ -76,7 +76,7 @@ export function mergeInto<F>(target: MergeableItem<F>, source: MergeableItem<F>)
     const extraNames = new Set(target.nutricionalExtra.map((row) => normalizeName(row.nome)))
     return {
         ...target,
-        quantidade: roundQuantity(target.quantidade + converted),
+        quantidade: addQuantity(target.quantidade, converted),
         marca: target.marca ?? source.marca,
         codigoBarras: normalizeBarcode(target.codigoBarras) ? target.codigoBarras : source.codigoBarras,
         categorias: uniqueCategories([...target.categorias, ...source.categorias]),
