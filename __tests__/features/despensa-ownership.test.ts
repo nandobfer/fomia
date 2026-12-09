@@ -1,0 +1,102 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { Types } from "mongoose"
+import { NextRequest } from "next/server"
+import { memoryModel } from "../helpers/memory-model"
+import { EMPTY_NUTRITION } from "@/features/despensa/schemas"
+
+/**
+ * Privacidade da despensa: cada pessoa só vê, altera e remove os próprios itens e fotos (outra pessoa, inclusive o
+ * administrador, recebe 404) e as rotas exigem a permissão `pantry.use`.
+ */
+
+const items = memoryModel()
+const deleteFile = vi.fn(async () => undefined)
+const recordAudit = vi.fn(async () => undefined)
+const ana = new Types.ObjectId().toHexString()
+const bia = new Types.ObjectId().toHexString()
+let session: { userId: string; permissions: string[] } = { userId: ana, permissions: ["pantry.use"] }
+
+vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined) }))
+vi.mock("@/lib/db/models/PantryItem", () => ({ PantryItem: items }))
+vi.mock("@nandobfer/integracoes/storage-s3/server", () => ({ deleteFile, getFileObject: async () => ({ body: null, contentLength: 0 }) }))
+vi.mock("@/lib/audit/record", () => ({ recordAudit }))
+vi.mock("@/features/legal/server/current", () => ({ isTermsAcceptancePending: async () => false }))
+vi.mock("@/lib/auth/context", async (original) => {
+    const actual = await original<typeof import("@/lib/auth/context")>()
+    return {
+        ...actual,
+        requireAuth: async () => ({ userId: session.userId, user: { id: session.userId, nome: "x", email: "x@x", aceiteTermosVersao: 1 }, roles: [], effective: new Set(session.permissions) }),
+    }
+})
+
+const service = await import("@/features/despensa/server/items")
+const itemRoute = await import("@/app/api/despensa/itens/[id]/route")
+const listRoute = await import("@/app/api/despensa/itens/route")
+const photoRoute = await import("@/app/api/despensa/itens/[id]/fotos/[fotoId]/route")
+
+const seed = (userId: string, nome: string) =>
+    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, unidade: "kg", categorias: [], marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
+const params = <T>(value: T) => ({ params: Promise.resolve(value) })
+const request = (url: string, init?: RequestInit) => new NextRequest(new URL(url, "http://localhost"), init as ConstructorParameters<typeof NextRequest>[1])
+
+describe("privacidade da despensa", () => {
+    beforeEach(() => {
+        items.reset()
+        vi.clearAllMocks()
+        session = { userId: ana, permissions: ["pantry.use"] }
+    })
+
+    it("a lista só traz os itens da própria pessoa", async () => {
+        seed(ana, "Arroz")
+        seed(bia, "Feijão")
+        expect((await service.listPantryItems(ana, { busca: "", categorias: [] })).map((item) => item.nome)).toEqual(["Arroz"])
+        const response = await listRoute.GET(request("/api/despensa/itens"), params({}))
+        expect((await response.json()).data.map((item: { nome: string }) => item.nome)).toEqual(["Arroz"])
+    })
+
+    it("ajustar, remover e ver a foto de item de outra pessoa respondem 404, sem mudar nada", async () => {
+        const other = seed(bia, "Feijão")
+        const id = String(other._id)
+        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 9 }) }), params({ id }))
+        expect(patch.status).toBe(404)
+        const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
+        expect(del.status).toBe(404)
+        const foto = await photoRoute.GET(request(`/api/despensa/itens/${id}/fotos/f1`), params({ id, fotoId: "f1" }))
+        expect(foto.status).toBe(404)
+        expect(items.docs[0]).toMatchObject({ quantidade: 1 })
+        expect(deleteFile).not.toHaveBeenCalled()
+    })
+
+    it("o administrador também não alcança a despensa de outra pessoa", async () => {
+        const other = seed(bia, "Feijão")
+        session = { userId: ana, permissions: ["*"] }
+        const id = String(other._id)
+        const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
+        expect(del.status).toBe(404)
+        expect(items.docs).toHaveLength(1)
+    })
+
+    it("a dona ajusta (zero vale) e remove com as fotos, com auditoria", async () => {
+        const own = seed(ana, "Arroz")
+        const id = String(own._id)
+        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 0 }) }), params({ id }))
+        expect(patch.status).toBe(200)
+        expect(items.docs[0]).toMatchObject({ quantidade: 0 })
+        const negative = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: -1 }) }), params({ id }))
+        expect(negative.status).toBe(400)
+        const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
+        expect(del.status).toBe(200)
+        expect(deleteFile).toHaveBeenCalledWith(`despensa/${ana}/itens/x/f1.jpg`)
+        expect(recordAudit.mock.calls.map((call) => (call as unknown as [{ acao: string }])[0].acao)).toEqual(["AJUSTAR_QUANTIDADE_DESPENSA", "REMOVER_ITEM_DESPENSA"])
+    })
+
+    it("sem a permissão da despensa: 403", async () => {
+        session = { userId: ana, permissions: [] }
+        const response = await listRoute.GET(request("/api/despensa/itens"), params({}))
+        expect(response.status).toBe(403)
+    })
+
+    it("id inválido responde 404", async () => {
+        await expect(service.adjustPantryQuantity(ana, "nao-e-id", 1)).rejects.toMatchObject({ status: 404 })
+    })
+})

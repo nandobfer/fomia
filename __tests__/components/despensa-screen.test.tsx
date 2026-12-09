@@ -1,0 +1,76 @@
+/**
+ * @vitest-environment happy-dom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { framerMotionMock } from "../helpers/framer-motion"
+import { fakeApi, fakeApiState, pantryItem, resetFakeApi, submissionDto, withQuery } from "../helpers/despensa-api"
+
+vi.mock("framer-motion", () => framerMotionMock())
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
+vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
+
+const { MinhaDespensaScreen } = await import("@/features/despensa/components/MinhaDespensaScreen")
+
+const renderScreen = () => render(withQuery(<MinhaDespensaScreen userId="u1" />))
+
+describe("Minha despensa", () => {
+    beforeEach(resetFakeApi)
+    afterEach(cleanup)
+
+    it("sem o agente configurado, o envio fica desabilitado com a mensagem", async () => {
+        fakeApiState.available = false
+        renderScreen()
+        expect(await screen.findByText("O cadastro por IA ainda não foi configurado. Fale com o administrador.")).toBeTruthy()
+        expect((screen.getByRole("button", { name: /Ler com IA/ }) as HTMLButtonElement).disabled).toBe(true)
+        expect((screen.getAllByRole("button", { name: /Galeria/ })[0] as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it("falha de leitura: mensagem e Tentar novamente, sem perder o texto", async () => {
+        fakeApiState.submission = submissionDto({ status: "erro", texto: "comprei arroz", erro: "Não foi possível ler o envio." })
+        renderScreen()
+        expect(await screen.findByText("Não foi possível ler o envio.")).toBeTruthy()
+        expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("comprei arroz")
+        await waitFor(() => expect((screen.getByRole("button", { name: /Tentar novamente/ }) as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/ler")?.body).toEqual({ texto: "comprei arroz" }))
+    })
+
+    it("nenhum item identificado mantém o envio para ajuste", async () => {
+        fakeApiState.submission = submissionDto({ semItens: true, texto: "um gato" })
+        renderScreen()
+        expect(await screen.findByText("Nenhum item identificado. Tente outra foto ou descreva o item.")).toBeTruthy()
+        expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("um gato")
+    })
+
+    it("lendo: estado de carregamento", async () => {
+        fakeApiState.submission = submissionDto({ status: "processando", texto: "x" })
+        renderScreen()
+        expect(await screen.findByText(/Lendo o envio/)).toBeTruthy()
+    })
+
+    it("conferência aberta substitui o envio", async () => {
+        fakeApiState.submission = submissionDto({ status: "conferencia", propostas: [] })
+        renderScreen()
+        expect(await screen.findByText("Conferência")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: /Ler com IA/ })).toBeNull()
+    })
+
+    it("estado vazio convida ao primeiro envio", async () => {
+        renderScreen()
+        expect(await screen.findByText("Sua despensa está vazia")).toBeTruthy()
+    })
+
+    it("lista com Em falta, ajuste e remoção com confirmação", async () => {
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 0, unidade: "kg", marca: "Tio", categorias: ["Grãos"] })]
+        renderScreen()
+        expect(await screen.findByText("Em falta")).toBeTruthy()
+        expect(screen.getByText("0 kg · Tio")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Remover Arroz" }))
+        const dialog = await screen.findByRole("alertdialog")
+        expect(within(dialog).getByText("Remover Arroz da sua despensa?")).toBeTruthy()
+        expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeTruthy()
+        fireEvent.click(within(dialog).getByRole("button", { name: "Remover" }))
+        await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/itens/a")).toBe(true))
+    })
+})

@@ -13,7 +13,11 @@ describe("menu pelas permissões", () => {
         expect(hrefs(visibleNav(["users.view"])[0]!.items)).toEqual(["/inicio", "/administracao/usuarios"])
     })
 
+    it("a permissão da despensa mostra a Minha despensa", () => {
+        expect(hrefs(visibleNav(["pantry.use"])[0]!.items)).toEqual(["/inicio", "/minha-despensa"])
+    })
+
     it("o coringa mostra tudo", () => {
-        expect(hrefs(visibleNav(["*"])[0]!.items)).toEqual(["/inicio", "/integracoes", "/administracao/usuarios", "/administracao/perfis", "/administracao/auditoria"])
+        expect(hrefs(visibleNav(["*"])[0]!.items)).toEqual(["/inicio", "/minha-despensa", "/integracoes", "/administracao/usuarios", "/administracao/perfis", "/administracao/auditoria"])
     })
 })

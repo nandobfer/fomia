@@ -3,8 +3,8 @@
 ## Estado
 
 **Implementado** no bootstrap (vindo do template Next.js com a central de integrações): apresentação, health check,
-contas, permissões, termos, tema, landing, central de integrações, API interna, rotinas e Engramind. Sem módulos de
-negócio próprios.
+contas, permissões, termos, tema, landing, central de integrações, API interna, rotinas e Engramind. O módulo de negócio
+fica em `modules/despensa.md`.
 
 ## Arquivos
 
@@ -70,7 +70,10 @@ negócio próprios.
 
 - O health check nunca chama serviços externos.
 - Rota pública nova entra em `PUBLIC_ROUTE_PATTERNS` de forma explícita.
-- Nenhum agente de IA vem pronto; o agente de receitas é **Planejado** (`use-diretrizes-do-projeto.md`).
+- O único agente de IA do app é o **Agente de Despensa** (`modules/despensa.md`); o agente de receitas é **Planejado**
+  (`use-diretrizes-do-projeto.md`).
+- Concessão de permissão que só pode acontecer uma vez usa uma migração registrada em `app_migrations`
+  (`AppMigration`), para não desfazer a retirada feita depois pelo administrador.
 
 ## Testes
 

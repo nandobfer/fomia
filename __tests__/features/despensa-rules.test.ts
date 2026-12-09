@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest"
+import { adjustQuantitySchema, EMPTY_NUTRITION, reviewItemSchema } from "@/features/despensa/schemas"
+import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "@/features/despensa/normalize"
+import { convertQuantity, formatAmount } from "@/features/despensa/units"
+import { pantryListFilter } from "@/features/despensa/server/items"
+
+/** Unidades, normalização, schemas e o filtro da lista. */
+
+const review = (overrides: Record<string, unknown> = {}) => ({
+    chave: "k1",
+    nome: "Arroz",
+    quantidade: 1,
+    unidade: "kg",
+    categorias: [],
+    marca: null,
+    codigoBarras: null,
+    nutricional: { ...EMPTY_NUTRITION },
+    nutricionalExtra: [],
+    fotos: [],
+    foraDaNota: false,
+    ...overrides,
+})
+
+describe("unidades", () => {
+    it("converte dentro da família e recusa entre famílias", () => {
+        expect(convertQuantity(2.5, "kg", "g")).toBe(2500)
+        expect(convertQuantity(750, "ml", "l")).toBe(0.75)
+        expect(convertQuantity(1, "kg", "unidade")).toBeNull()
+        expect(convertQuantity(1, "kg", "l")).toBeNull()
+    })
+
+    it("mostra a quantidade em pt-BR com L maiúsculo", () => {
+        expect(formatAmount(5.5, "kg")).toBe("5,5 kg")
+        expect(formatAmount(2, "l")).toBe("2 L")
+    })
+})
+
+describe("normalização", () => {
+    it("nome sem acento, caixa nem espaços repetidos", () => {
+        expect(normalizeName("  Feijão   PRETO ")).toBe("feijao preto")
+    })
+
+    it("código de barras só com dígitos e letras", () => {
+        expect(normalizeBarcode("789 1234-5")).toBe("78912345")
+        expect(normalizeBarcode("  ")).toBeNull()
+    })
+
+    it("categorias sem repetidas", () => {
+        expect(uniqueCategories(["Grãos", "graos", " Laticínios "])).toEqual(["Grãos", "Laticínios"])
+    })
+
+    it("a busca com ( ou [ vira regex válida e literal", () => {
+        const pattern = escapeRegex("arroz (5kg) [promo")
+        expect(() => new RegExp(pattern)).not.toThrow()
+        expect(new RegExp(pattern).test("arroz (5kg) [promo")).toBe(true)
+        const filter = pantryListFilter("507f1f77bcf86cd799439011", { busca: "Feijão (", categorias: ["Grãos"] })
+        expect(filter).toMatchObject({ nomeNormalizado: { $regex: "feijao \\(" }, categorias: { $in: ["Grãos"] } })
+        expect(String(filter.userId)).toBe("507f1f77bcf86cd799439011")
+    })
+})
+
+describe("schemas", () => {
+    it("a conferência exige quantidade maior que zero e unidade da lista", () => {
+        expect(reviewItemSchema.safeParse(review()).success).toBe(true)
+        expect(reviewItemSchema.safeParse(review({ quantidade: 0 })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ quantidade: -1 })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ unidade: "pacote" })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ nome: "  " })).success).toBe(false)
+    })
+
+    it("o ajuste aceita zero e decimais, nunca negativo", () => {
+        expect(adjustQuantitySchema.safeParse({ quantidade: 0 }).success).toBe(true)
+        expect(adjustQuantitySchema.safeParse({ quantidade: 0.5 }).success).toBe(true)
+        expect(adjustQuantitySchema.safeParse({ quantidade: -0.1 }).success).toBe(false)
+    })
+})

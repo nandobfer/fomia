@@ -23,9 +23,10 @@ silenciosamente.
 
 ## 2. Estado atual
 
-Bootstrap: apresentação em `/`, `GET /api/health`, contas, permissões (Perfix), termos, tema, landing e central de
-integrações vindos do template. Nenhum módulo de negócio próprio existe ainda: despensa, leitura de fotos e notas
-fiscais e o agente de receitas estão **Planejados** (`aicontext/use-diretrizes-do-projeto.md`). Preserve nos documentos
+Apresentação em `/`, `GET /api/health`, contas, permissões (Perfix), termos, tema, landing e central de integrações
+vindos do template. **Implementado:** a Minha despensa (`/minha-despensa`), com o Agente de Despensa que lê texto, fotos
+de embalagem e nota fiscal (`aicontext/modules/despensa.md`). O agente de receitas está **Planejado**
+(`aicontext/use-diretrizes-do-projeto.md`). Preserve nos documentos
 a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura planejada como código existente.
 
 ## 3. Regras não negociáveis
@@ -124,7 +125,7 @@ a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura
 - Linguagem: TypeScript 5.9 (strict)
 - Banco: MongoDB 8.2 compartilhado + Mongoose 9
 - Autenticação: Auth.js (`next-auth` 5.0.0-beta.32), sessão JWT
-- Integrações e permissões: `@nandobfer/integracoes` v0.11.0, `@nandobfer/perfix`
+- Integrações e permissões: `@nandobfer/integracoes` v0.27.3, `@nandobfer/perfix`
 - IA: AI SDK 7 (provedores pelo hub da central)
 - UI: Tailwind 4, Shadcn/Radix, Framer Motion 12, sonner, lucide-react, date-fns
 - Dados no cliente: TanStack Query 5 + axios
