@@ -15,6 +15,9 @@ export { HEALTH_CHECK_JOB_ID }
 /** Entrega das gravações de memória que o Engramind não aceitou (fila `engramind_pending_writes`). */
 export const ENGRAMIND_PENDING_WRITES_JOB_ID = "engramind-entregar-pendencias"
 
+/** Descarte diário dos envios abandonados da Minha despensa (e das fotos deles). */
+export const PANTRY_CLEANUP_JOB_ID = "despensa-limpar-envios"
+
 const internal = (id: string, label: string, schedule: CronJobDeclaration["job"]["schedule"], enabled: boolean, capabilities?: CronJobDeclaration["capabilities"]): CronJobDeclaration => ({
     job: { id, label, kind: "internal", schedule, enabled },
     ...(capabilities ? { capabilities } : {}),
@@ -23,5 +26,6 @@ const internal = (id: string, label: string, schedule: CronJobDeclaration["job"]
 export const APP_CRON_JOBS: readonly CronJobDeclaration[] = [
     HEALTH_CHECK_JOB,
     internal(ENGRAMIND_PENDING_WRITES_JOB_ID, "Entregar as memórias pendentes no Engramind", { type: "interval", minutes: 1 }, true),
+    internal(PANTRY_CLEANUP_JOB_ID, "Descartar os envios abandonados da Minha despensa", { type: "daily", time: "03:30" }, true),
     ...AI_CRON_JOBS,
 ]

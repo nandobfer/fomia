@@ -8,9 +8,9 @@ pessoas, restrições alimentares e o quanto ela aceita comprar de ingredientes.
 
 ## Estado atual
 
-Projeto em **bootstrap** (criado em 08/12/2026): página de apresentação em `/`, health check em `/api/health`,
-contas, permissões, termos, tema, landing e a central de integrações vindos do template. Sem módulos de negócio
-próprios. Módulos novos ganham um arquivo em `modules/` quando forem implementados.
+Página de apresentação em `/`, health check em `/api/health`, contas, permissões, termos, tema, landing e a central
+de integrações vindos do template, e o primeiro módulo de negócio: a **Minha despensa** (`modules/despensa.md`). O
+agente de receitas ainda é **Planejado**. Módulos novos ganham um arquivo em `modules/` quando forem implementados.
 
 ## Estado da documentação
 
@@ -43,6 +43,7 @@ Documentação planejada não prova que o código existe.
 | Arquivo | Módulo | Quando consultar |
 | --- | --- | --- |
 | `modules/base.md` | Base | Health check, apresentação, contas, permissões, central de integrações, configuração e logs |
+| `modules/despensa.md` | Minha despensa | Itens da pessoa, envio à IA (texto e fotos), conferência, regras de soma e o Agente de Despensa |
 
 ## Convenções
 

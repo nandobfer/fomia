@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react"
 import { useRouter } from "next/navigation"
+import { Refrigerator } from "lucide-react"
 import { IntegrationsProvider, type IntegrationClientAdapter, type IntegrationsRealtimeClient } from "@nandobfer/integracoes/react"
 import { authClient } from "@nandobfer/integracoes/auth/react"
 import { cronsClient } from "@nandobfer/integracoes/crons/react"
@@ -27,6 +28,8 @@ import { landingContentSchema, landingPublishSchema } from "@/features/landing/s
 import { LandingFields } from "@/features/landing/components/editor/LandingFields"
 import { LandingPreview } from "@/features/landing/components/editor/LandingPreview"
 import { ApiTokensCard } from "@/features/integrations/components/internal-api/ApiTokensCard"
+import { PantryAgentTab } from "@/features/despensa/components/PantryAgentTab"
+import { PANTRY_AGENT_ID, PANTRY_AGENT_LABEL } from "@/features/despensa/constants"
 import { integrationsRegistry } from "./definitions"
 
 /**
@@ -49,7 +52,7 @@ function clientAdapters(onThemeSaved: () => void): readonly IntegrationClientAda
         landingClient({ publishSchema: landingPublishSchema, contentSchema: landingContentSchema, defaultContent: DEFAULT_LANDING_CONTENT, Fields: LandingFields, Preview: LandingPreview }),
         internalApiClient({ cards: ApiTokensCard }),
         cronsClient(),
-        ...aiClientAdapters(),
+        ...aiClientAdapters({ tabs: [{ id: PANTRY_AGENT_ID, label: PANTRY_AGENT_LABEL, icon: Refrigerator, component: PantryAgentTab }] }),
         engramindClient({ app: APP_SLUG, appName: APP_NAME, storagePrefix: APP_SLUG, primaryAgentTokenLabel: `Token do ${AGENT_NAME}` }),
         exaClient(),
     ]

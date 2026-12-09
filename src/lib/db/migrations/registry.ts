@@ -4,6 +4,7 @@
  */
 import { registerMigrations } from "./index"
 import { ensureAppIndexes } from "./ensure-app-indexes"
+import { grantPantryPermission } from "./grant-pantry-permission"
 import { seedRoles } from "./seed-roles"
 
 registerMigrations(
@@ -11,4 +12,8 @@ registerMigrations(
     { name: "ensure-app-indexes", run: () => ensureAppIndexes() },
     // Perfis iniciais: Administrador (coringa `*`) e Membro.
     { name: "seed-roles", run: () => seedRoles() },
+    // Permissão da despensa em todos os perfis existentes, uma única vez (`app_migrations`).
+    { name: "grant-pantry-permission", run: () => grantPantryPermission() },
+    // Envios da despensa parados em `processando` (o processo caiu no meio da leitura) viram `erro`.
+    { name: "reconcile-pantry-submissions", run: async () => void (await (await import("@/features/despensa/server/reconcile")).reconcileStalePantrySubmissions()) },
 )

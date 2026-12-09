@@ -15,18 +15,18 @@ Navegador -> Next.js (porta 4017) -> MongoDB compartilhado (banco fomia)
 ```
 
 A aplicação expõe `/` (apresentação), `/sign-in`, `/sign-up`, `/inicio`, `/integracoes/**`,
-`/administracao/{usuarios,perfis,auditoria}`, `/termos`, `/privacidade` e `GET /api/health`, todos vindos do
-template (`modules/base.md`). Ainda não há despensa, leitura de imagens nem agente de receitas.
+`/administracao/{usuarios,perfis,auditoria}`, `/termos`, `/privacidade` e `GET /api/health`, vindos do template
+(`modules/base.md`), e a **Minha despensa** em `/minha-despensa` com o Agente de Despensa, que lê texto, fotos de
+embalagem e nota fiscal (`modules/despensa.md`). Ainda não há agente de receitas.
 
 ## Produto planejado
 
-**Planejado** (descrito pelo dono no bootstrap; nada disso tem código ainda). Cada item vira um módulo em `modules/`
-quando for implementado.
+**Implementado:** a **Despensa** (`modules/despensa.md`). Todo item entra por um envio à IA (texto, foto de
+embalagem e foto de nota fiscal, juntos ou separados) seguido da conferência. Não há cadastro por formulário.
 
-- **Despensa**: itens da pessoa (nome, quantidade, unidade e o que mais for decidido na implementação). Cadastro por:
-  - formulário;
-  - foto da embalagem: a IA identifica o produto e propõe o item;
-  - foto da nota fiscal: a IA lê os itens comprados e propõe o cadastro em lote.
+**Planejado** (descrito pelo dono no bootstrap; ainda sem código). Cada item vira um módulo em `modules/` quando for
+implementado.
+
 - **Geração de receita**: a pessoa informa:
   - para quantas pessoas;
   - opções como "vegetariano", "sem glúten", "saudável" (lista final TBD);
@@ -51,7 +51,7 @@ Regras já decididas para quando forem implementados:
 | Framework | Next.js (App Router, standalone) + React | 16.4.5 / 19.2 |
 | Banco | MongoDB compartilhado + Mongoose | 8.2 / 9 |
 | Autenticação | Auth.js (`next-auth`), sessão JWT | 5.0.0-beta.32 |
-| Integrações | `@nandobfer/integracoes` + `@nandobfer/perfix` | v0.11.0 |
+| Integrações | `@nandobfer/integracoes` + `@nandobfer/perfix` | v0.27.3 |
 | IA | AI SDK (provedores pelo hub da central) | 7 |
 | Validação | Zod | 4 |
 | UI | Tailwind + Shadcn/Radix + Framer Motion | 4 / — / 12 |
@@ -84,6 +84,10 @@ genérica sem regra de negócio.
 Serviços externos não entram no `.env`: configure-os em `/integracoes`. Variável nova entra no `.env.example` e nesta
 tabela no mesmo commit.
 
+O `proxy` do Next aceita até 11 MB por requisição (`experimental.proxyClientMaxBodySize` em `next.config.ts`) por causa
+das fotos da despensa (até 10 MB cada, uma por requisição). Um proxy na frente do app (nginx) precisa de
+`client_max_body_size` igual ou maior.
+
 ## Decisões
 
 - App Next.js único, sem monorepo: o template já entrega front e API.
@@ -96,7 +100,8 @@ tabela no mesmo commit.
 ## Pendências
 
 - Lista final de opções de restrição/preferência das receitas: TBD.
-- Modelo de dados da despensa (unidades, validade, categorias): TBD.
-- Provedor e modelo de IA com visão para ler embalagens e notas fiscais: TBD (escolhido no hub da central).
+- `@nandobfer/integracoes`: informar `inputModalities` de todos os provedores (hoje só OpenCode Go e Command Code), para
+  o Agente de Despensa barrar no servidor também os modelos de Gemini, OpenAI, Anthropic, Gateway e customizados que
+  não leem imagem (sem a informação, eles passam com o aviso de modalidade desconhecida).
 - Domínio público e TLS: TBD.
 - Pipeline do GitHub Actions: TBD.

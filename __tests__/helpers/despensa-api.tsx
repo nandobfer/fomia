@@ -1,0 +1,95 @@
+import type { ReactNode } from "react"
+import { vi } from "vitest"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { EMPTY_NUTRITION, type ReviewItem } from "@/features/despensa/schemas"
+import type { PantryItemDto, PantrySubmissionDto } from "@/features/despensa/types"
+
+/** Respostas da API da despensa para os testes de tela (o axios do projeto é trocado por este roteador). */
+
+export interface FakeApiState {
+    submission: PantrySubmissionDto | null
+    available: boolean
+    items: PantryItemDto[]
+    categories: string[]
+    calls: { method: string; url: string; body?: unknown }[]
+    /** O GET do envio falha (rede fora). */
+    failSubmission: boolean
+    /** Segura o upload de fotos até o teste liberar. */
+    uploadGate: Promise<void>
+}
+
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve() }
+
+const ok = (data: unknown) => ({ data: { success: true, data } })
+
+export const fakeApi = {
+    get: vi.fn(async (url: string) => {
+        fakeApiState.calls.push({ method: "get", url })
+        if (url.startsWith("/despensa/envio")) {
+            if (fakeApiState.failSubmission) throw new Error("Rede fora")
+            return ok(fakeApiState.submission)
+        }
+        if (url.startsWith("/despensa/agente/disponibilidade")) return ok({ disponivel: fakeApiState.available })
+        if (url.startsWith("/despensa/itens")) return ok(fakeApiState.items)
+        if (url.startsWith("/despensa/categorias")) return ok(fakeApiState.categories)
+        throw new Error(`GET ${url} sem resposta no teste`)
+    }),
+    post: vi.fn(async (url: string, body?: unknown) => {
+        fakeApiState.calls.push({ method: "post", url, body })
+        if (url === "/despensa/envio/ler") return ok({ ...fakeApiState.submission, status: "processando" })
+        if (url === "/despensa/envio/salvar") return ok({ criados: 1, somados: 0 })
+        if (url === "/despensa/envio/fotos") {
+            await fakeApiState.uploadGate
+            return ok(fakeApiState.submission)
+        }
+        return ok(null)
+    }),
+    patch: vi.fn(async (url: string, body?: unknown) => {
+        fakeApiState.calls.push({ method: "patch", url, body })
+        return ok(null)
+    }),
+    delete: vi.fn(async (url: string) => {
+        fakeApiState.calls.push({ method: "delete", url })
+        return ok(null)
+    }),
+}
+
+export function resetFakeApi() {
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve() })
+}
+
+export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+}
+
+export const reviewItem = (overrides: Partial<ReviewItem> = {}): ReviewItem => ({
+    chave: crypto.randomUUID(),
+    nome: "Arroz",
+    quantidade: 500,
+    unidade: "g",
+    categorias: [],
+    marca: null,
+    codigoBarras: null,
+    nutricional: { ...EMPTY_NUTRITION },
+    nutricionalExtra: [],
+    fotos: [],
+    foraDaNota: false,
+    ...overrides,
+})
+
+export const pantryItem = (overrides: Partial<PantryItemDto> = {}): PantryItemDto => ({
+    id: crypto.randomUUID(),
+    nome: "Arroz",
+    quantidade: 5,
+    unidade: "kg",
+    categorias: [],
+    marca: null,
+    codigoBarras: null,
+    nutricional: { ...EMPTY_NUTRITION },
+    nutricionalExtra: [],
+    fotos: [],
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+})
+
+export const submissionDto = (overrides: Partial<PantrySubmissionDto> = {}): PantrySubmissionDto => ({ id: "s1", revisao: 3, status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, ...overrides })

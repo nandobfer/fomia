@@ -8,6 +8,12 @@ import { defineCatalog, defineScopes, WILDCARD, type LeafKeysOf, type Permission
  */
 const TREE = [
     {
+        id: "despensa",
+        label: "Despensa",
+        viewKey: "pantry.use",
+        children: [{ key: "pantry.use", label: "Usar a minha despensa" }],
+    },
+    {
         id: "usuarios",
         label: "Usuários",
         viewKey: "users.view",
@@ -55,4 +61,7 @@ export const permissionScopes = defineScopes({})
 /** Perfis criados na primeira subida (migração `seed-roles`). O administrador tem o coringa e não é editável. */
 export const ADMIN_ROLE_SLUG = "administrador"
 export const MEMBER_ROLE_SLUG = "membro"
+
+/** Permissão da despensa: entra por padrão em todos os perfis (seed do Membro e migração `grant-pantry-permission`). */
+export const PANTRY_PERMISSION = "pantry.use" satisfies PermissionKey
 export { WILDCARD }

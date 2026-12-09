@@ -1,0 +1,27 @@
+import mongoose, { Schema, type Model, type Types } from "mongoose"
+
+/**
+ * Fotos da despensa a apagar do Storage (`pantry_storage_trash`). A chave entra aqui junto com a remoção da referência
+ * (mesma transação) e só sai quando o Storage confirma a exclusão; a rotina diária tenta de novo as que falharam.
+ */
+export interface IPantryStorageTrash {
+    _id: Types.ObjectId
+    key: string
+    userId: string
+    tentativas: number
+    createdAt: Date
+    updatedAt: Date
+}
+
+const PantryStorageTrashSchema = new Schema<IPantryStorageTrash>(
+    {
+        key: { type: String, required: true },
+        userId: { type: String, required: true },
+        tentativas: { type: Number, default: 0 },
+    },
+    { collection: "pantry_storage_trash", timestamps: true },
+)
+
+PantryStorageTrashSchema.index({ key: 1 })
+
+export const PantryStorageTrash: Model<IPantryStorageTrash> = (mongoose.models.PantryStorageTrash as Model<IPantryStorageTrash>) ?? mongoose.model<IPantryStorageTrash>("PantryStorageTrash", PantryStorageTrashSchema)

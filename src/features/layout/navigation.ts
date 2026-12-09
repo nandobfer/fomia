@@ -1,4 +1,4 @@
-import { Home, Plug, ScrollText, Settings, ShieldCheck, Users } from "lucide-react"
+import { Home, Plug, Refrigerator, ScrollText, Settings, ShieldCheck, Users } from "lucide-react"
 import { isNavGroup, type NavEntryDef, type NavBadgeKey, type NavGroupDef, type NavItemDef, type NavSectionDef } from "./types"
 
 /**
@@ -11,6 +11,7 @@ export const APP_NAV: readonly NavSectionDef[] = [
         id: "inicio",
         items: [
             { href: "/inicio", label: "Início", title: "Início", icon: Home },
+            { href: "/minha-despensa", label: "Minha despensa", title: "Minha despensa", icon: Refrigerator, requires: "pantry.use" },
             { href: "/integracoes", label: "Integrações", title: "Integrações", icon: Plug, panel: "integrations", requires: "integrations.view" },
             {
                 kind: "group",

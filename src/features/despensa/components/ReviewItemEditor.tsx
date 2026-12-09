@@ -1,0 +1,200 @@
+"use client"
+
+import { useId } from "react"
+import { AlertTriangle, Info, Plus, Star, Trash2, X } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { ChipInput } from "@/components/ui/chip-input"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { withBasePath } from "@/lib/base-path"
+import { cn } from "@/lib/utils"
+import { PANTRY_MESSAGES, PANTRY_UNITS, PANTRY_UNIT_LABELS, willMergeMessage, type PantryUnit } from "../constants"
+import type { MergeTarget } from "../merge"
+import { NUTRITION_FIELDS, type ReviewItem } from "../schemas"
+import type { PantrySubmissionPhotoDto } from "../types"
+import { formatQuantity, unitLabel } from "../units"
+import { DecimalInput } from "./DecimalInput"
+
+/** Item da conferência em edição: a quantidade pode ficar vazia enquanto a pessoa digita. */
+export type ReviewDraft = Omit<ReviewItem, "quantidade"> & { quantidade: number | null }
+
+/** Problemas que impedem salvar (nome, quantidade maior que zero e unidade da lista). */
+export function reviewDraftIssues(item: ReviewDraft): string[] {
+    const issues: string[] = []
+    if (!item.nome.trim()) issues.push("Informe o nome")
+    if (item.quantidade === null || !(item.quantidade > 0)) issues.push("Informe uma quantidade maior que zero")
+    if (!(PANTRY_UNITS as readonly string[]).includes(item.unidade)) issues.push("Escolha a unidade")
+    return issues
+}
+
+interface ReviewItemEditorProps {
+    item: ReviewDraft
+    photos: readonly PantrySubmissionPhotoDto[]
+    mergeTarget: MergeTarget | null
+    categorySuggestions: readonly string[]
+    disabled?: boolean
+    onChange: (next: ReviewDraft) => void
+    onRemove: () => void
+}
+
+const photoUrl = (id: string) => withBasePath(`/api/despensa/envio/fotos/${id}`)
+const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
+
+/** Todos os campos de um item proposto pela IA, com os avisos de soma e de "Não está na nota". */
+export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestions, disabled, onChange, onRemove }: ReviewItemEditorProps) {
+    const id = useId()
+    const issues = reviewDraftIssues(item)
+    const set = <K extends keyof ReviewDraft>(key: K, value: ReviewDraft[K]) => onChange({ ...item, [key]: value })
+    // Todas as fotos de embalagem do envio: as do item primeiro (na ordem dele), depois as que podem ser associadas.
+    const embalagens = photos.filter((photo) => photo.tipo === "embalagem")
+    const orderedPhotos = [...item.fotos.flatMap((fotoId) => embalagens.filter((photo) => photo.id === fotoId)), ...embalagens.filter((photo) => !item.fotos.includes(photo.id))]
+    const togglePhoto = (photoId: string) => set("fotos", item.fotos.includes(photoId) ? item.fotos.filter((fotoId) => fotoId !== photoId) : [...item.fotos, photoId])
+    const makeCover = (photoId: string) => set("fotos", [photoId, ...item.fotos.filter((fotoId) => fotoId !== photoId)])
+    const title = item.nome.trim() || "Item sem nome"
+
+    return (
+        <section className={cn("rounded-lg border bg-card p-4 shadow-sm", issues.length > 0 && "border-destructive")} data-invalid={issues.length > 0 || undefined} aria-label={title}>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <p className="truncate font-medium">{title}</p>
+                    {item.foraDaNota && <Badge variant="warning">{PANTRY_MESSAGES.notOnReceipt}</Badge>}
+                </div>
+                <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onRemove} aria-label={`Remover ${title} da conferência`}>
+                    <Trash2 className="mr-1 h-4 w-4" aria-hidden />
+                    Remover
+                </Button>
+            </div>
+
+            {mergeTarget && (
+                <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {willMergeMessage(mergeTarget.nome, formatQuantity(mergeTarget.quantidade), unitLabel(mergeTarget.unidade))}
+                </p>
+            )}
+            {issues.length > 0 && (
+                <p className="mt-2 flex items-center gap-1.5 text-xs text-destructive" role="alert">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {issues.join(". ")}.
+                </p>
+            )}
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <Label htmlFor={`${id}-nome`}>Nome</Label>
+                    <Input id={`${id}-nome`} value={item.nome} maxLength={120} disabled={disabled} aria-invalid={!item.nome.trim()} onChange={(event) => set("nome", event.target.value)} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`${id}-qtd`}>Quantidade</Label>
+                    <DecimalInput id={`${id}-qtd`} value={item.quantidade} disabled={disabled} aria-invalid={item.quantidade === null || !(item.quantidade > 0)} onValueChange={(value) => set("quantidade", value)} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`${id}-un`}>Unidade</Label>
+                    <Select value={item.unidade} disabled={disabled} onValueChange={(value) => set("unidade", value as PantryUnit)}>
+                        <SelectTrigger id={`${id}-un`} className="w-full">
+                            <SelectValue placeholder="Unidade" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {PANTRY_UNITS.map((unit) => (
+                                <SelectItem key={unit} value={unit}>
+                                    {PANTRY_UNIT_LABELS[unit]}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`${id}-marca`}>Marca</Label>
+                    <Input id={`${id}-marca`} value={item.marca ?? ""} maxLength={80} disabled={disabled} onChange={(event) => set("marca", event.target.value || null)} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`${id}-ean`}>Código de barras</Label>
+                    <Input id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
+                </div>
+                <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <Label htmlFor={`${id}-cat`}>Categorias</Label>
+                    <ChipInput
+                        id={`${id}-cat`}
+                        value={item.categorias}
+                        disabled={disabled}
+                        max={20}
+                        placeholder="Digite e tecle Enter"
+                        suggestions={categorySuggestions.filter((value) => !item.categorias.includes(value)).map((value) => ({ value, label: value }))}
+                        onChange={(next) => set("categorias", next)}
+                    />
+                </div>
+            </div>
+
+            <details className="mt-4 rounded-md border px-3 py-2">
+                <summary className="cursor-pointer text-sm font-medium">Informações nutricionais</summary>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="flex flex-col gap-1.5">
+                        <Label htmlFor={`${id}-porcao`}>Porção</Label>
+                        <DecimalInput id={`${id}-porcao`} value={item.nutricional.porcaoValor} disabled={disabled} onValueChange={(value) => set("nutricional", { ...item.nutricional, porcaoValor: value })} />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                        <Label htmlFor={`${id}-porcao-un`}>Unidade da porção</Label>
+                        <Input id={`${id}-porcao-un`} value={item.nutricional.porcaoUnidade ?? ""} maxLength={20} placeholder="g, ml…" disabled={disabled} onChange={(event) => set("nutricional", { ...item.nutricional, porcaoUnidade: event.target.value || null })} />
+                    </div>
+                    {NUTRITION_FIELDS.map((field) => (
+                        <div key={field.key} className="flex flex-col gap-1.5">
+                            <Label htmlFor={`${id}-${field.key}`}>
+                                {field.label} ({field.unidade})
+                            </Label>
+                            <DecimalInput id={`${id}-${field.key}`} value={item.nutricional[field.key]} disabled={disabled} onValueChange={(value) => set("nutricional", { ...item.nutricional, [field.key]: value !== null && value >= 0 ? value : null })} />
+                        </div>
+                    ))}
+                </div>
+                <div className="mt-4 flex flex-col gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">Outros dados da embalagem (vitaminas, minerais…)</p>
+                    {item.nutricionalExtra.map((row, index) => (
+                        <div key={index} className="grid grid-cols-[1fr_6rem_5rem_auto] items-end gap-2">
+                            <Input aria-label="Nome" value={row.nome} maxLength={80} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, nome: event.target.value } : current)))} />
+                            <DecimalInput aria-label="Valor" value={row.valor} disabled={disabled} onValueChange={(value) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, valor: value ?? 0 } : current)))} />
+                            <Input aria-label="Unidade" value={row.unidade} maxLength={20} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, unidade: event.target.value } : current)))} />
+                            <Button type="button" size="icon" variant="ghost" disabled={disabled} aria-label={`Remover ${row.nome || "linha"}`} onClick={() => set("nutricionalExtra", item.nutricionalExtra.filter((_, i) => i !== index))}>
+                                <X className="h-4 w-4" aria-hidden />
+                            </Button>
+                        </div>
+                    ))}
+                    <Button type="button" size="sm" variant="outline" className="self-start" disabled={disabled} onClick={() => set("nutricionalExtra", [...item.nutricionalExtra, { nome: "", valor: 0, unidade: "" }])}>
+                        <Plus className="mr-1 h-4 w-4" aria-hidden />
+                        Adicionar linha
+                    </Button>
+                </div>
+            </details>
+
+            {embalagens.length > 0 && (
+                <div className="mt-4 flex flex-col gap-2">
+                    <p className="text-xs font-medium text-muted-foreground">Fotos da embalagem deste item (a primeira é a capa na lista)</p>
+                    <ul className="flex flex-wrap gap-3">
+                        {orderedPhotos.map((photo, index) => {
+                            const position = item.fotos.indexOf(photo.id)
+                            const selected = position >= 0
+                            const name = photo.nome || `Foto ${index + 1}`
+                            return (
+                                <li key={photo.id} className={cn("flex w-24 flex-col gap-1", !selected && "opacity-60")} data-selected={selected || undefined}>
+                                    <div className={cn("relative h-24 w-24 overflow-hidden rounded-md border bg-muted", selected && "border-primary")}>
+                                        {/* eslint-disable-next-line @next/next/no-img-element -- foto privada, servida pela API com a sessão da dona */}
+                                        {browserShows(photo.mediaType) ? <img src={photoUrl(photo.id)} alt={name} className="h-full w-full object-cover" loading="lazy" /> : <span className="flex h-full items-center justify-center p-1 text-center text-xs text-muted-foreground">{name}</span>}
+                                        {position === 0 && <span className="absolute inset-x-0 bottom-0 bg-background/80 text-center text-xs">Capa</span>}
+                                    </div>
+                                    <Button type="button" size="sm" variant={selected ? "outline" : "secondary"} className="h-7 px-2 text-xs" disabled={disabled} aria-pressed={selected} aria-label={`${selected ? "Tirar" : "Usar"} ${name} ${selected ? "deste item" : "neste item"}`} onClick={() => togglePhoto(photo.id)}>
+                                        {selected ? "Tirar" : "Usar"}
+                                    </Button>
+                                    {selected && position > 0 && (
+                                        <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={disabled} aria-label={`Usar ${name} como capa`} onClick={() => makeCover(photo.id)}>
+                                            <Star className="mr-1 h-3 w-3" aria-hidden />
+                                            Capa
+                                        </Button>
+                                    )}
+                                </li>
+                            )
+                        })}
+                    </ul>
+                </div>
+            )}
+        </section>
+    )
+}
