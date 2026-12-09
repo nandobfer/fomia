@@ -58,7 +58,21 @@ vi.mock("@/lib/api", async (original) => ({
 }))
 
 const { SubmissionComposer } = await import("@/features/despensa/components/SubmissionComposer")
-const { pantryKeys, usePantrySubmission, useRemovePantryPhoto } = await import("@/features/despensa/hooks/usePantry")
+const { pantryKeys, useCancelPantrySubmission, usePantrySubmission, useRemovePantryPhoto } = await import("@/features/despensa/hooks/usePantry")
+
+/** Envio mostrado + o descarte da conferência (F27). */
+function CancelHarness() {
+    const query = usePantrySubmission("u1")
+    const cancel = useCancelPantrySubmission()
+    return (
+        <div>
+            <p>Status: {query.data?.status ?? "nenhum"}</p>
+            <button type="button" onClick={() => cancel.mutate({ id: "A", revisao: 7 })}>
+                Descartar
+            </button>
+        </div>
+    )
+}
 
 /** Envio mostrado + a remoção de foto (a mutação atrasada do F26). */
 function RemovalHarness() {
@@ -313,6 +327,34 @@ describe("envio na memória da tela", () => {
         getState.release.shift()!()
         expect(await screen.findByText("Status: conferencia")).toBeTruthy()
         expect(qc.getQueryData(pantryKeys.submission)).toMatchObject({ revisao: 7 })
+    })
+
+    it("GET iniciado depois do DELETE que ainda lê a conferência e responde depois do descarte não a restaura", async () => {
+        const qc = client()
+        getState.dto = submissionDto({ id: "A", revisao: 7, status: "conferencia" })
+        render(
+            <QueryClientProvider client={qc}>
+                <CancelHarness />
+            </QueryClientProvider>,
+        )
+        await screen.findByText("Status: conferencia")
+        // O descarte é enviado e fica pendente.
+        fireEvent.click(screen.getByRole("button", { name: "Descartar" }))
+        await waitFor(() => expect(removal.release).toHaveLength(1))
+        // Voltar à aba dispara um GET que ainda lê a conferência A.
+        getState.hold = true
+        void qc.invalidateQueries({ queryKey: pantryKeys.submission })
+        await waitFor(() => expect(getState.release).toHaveLength(1))
+        getState.hold = false
+        // O DELETE termina primeiro: no servidor não há mais envio.
+        getState.dto = null
+        removal.release.shift()!()
+        await screen.findByText("Status: nenhum")
+        // A resposta antiga do GET chega depois.
+        getState.release.shift()!()
+        await waitFor(() => expect(qc.isFetching()).toBe(0))
+        expect(screen.getByText("Status: nenhum")).toBeTruthy()
+        expect(qc.getQueryData(pantryKeys.submission)).toBeNull()
     })
 
     it("a leitura mais nova chega antes: a resposta antiga da remoção não a sobrescreve", async () => {

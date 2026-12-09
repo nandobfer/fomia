@@ -79,14 +79,14 @@ export function usePantrySubmission(userId: string) {
 
 /**
  * Ordem entre leituras do envio (GET) e respostas de mutações, por um contador que sobe a cada GET iniciado e a cada
- * mutação enviada. Uma resposta só entra no cache se nada que comprovadamente a sucede já entrou; quando a ordem é
- * ambígua (as duas requisições se cruzaram no servidor), relê o envio em vez de adivinhar. Nenhuma consulta é cancelada:
+ * mutação enviada ou gravada no cache. Uma resposta só entra no cache se nada que comprovadamente a sucede já entrou;
+ * quando a ordem é ambígua (as duas requisições se cruzaram no servidor), relê o envio em vez de adivinhar. Nenhuma consulta é cancelada:
  * a leitura disparada pelo fim da IA nunca é perdida por causa de uma mutação atrasada.
  */
 interface SubmissionOrder {
     seq: number
-    /** Envio da mutação cuja resposta entrou por último. */
-    lastWriteSent: number
+    /** Momento (na ordem) em que a resposta de uma mutação entrou no cache por último. */
+    lastWriteAt: number
     /** Início do GET cuja resposta entrou por último. */
     lastFetchApplied: number
 }
@@ -94,7 +94,7 @@ const orders = new WeakMap<QueryClient, SubmissionOrder>()
 function orderOf(queryClient: QueryClient): SubmissionOrder {
     let order = orders.get(queryClient)
     if (!order) {
-        order = { seq: 0, lastWriteSent: 0, lastFetchApplied: 0 }
+        order = { seq: 0, lastWriteAt: 0, lastFetchApplied: 0 }
         orders.set(queryClient, order)
     }
     return order
@@ -102,13 +102,16 @@ function orderOf(queryClient: QueryClient): SubmissionOrder {
 
 const MAX_SUBMISSION_REFETCHES = 3
 
-/** GET do envio. Se uma mutação enviada depois do início dele já gravou o resultado, a resposta pode ser anterior: relê. */
+/**
+ * GET do envio. Se a resposta de alguma mutação entrou no cache enquanto ele estava em trânsito, o servidor pode tê-lo
+ * lido antes dela (ex.: o GET ainda lê a conferência que o DELETE acabou de descartar): relê antes de publicar.
+ */
 async function fetchOrderedSubmission(queryClient: QueryClient): Promise<PantrySubmissionDto | null> {
     const order = orderOf(queryClient)
     for (let attempt = 1; ; attempt += 1) {
         const started = ++order.seq
         const data = await fetchSubmission()
-        if (started < order.lastWriteSent && attempt < MAX_SUBMISSION_REFETCHES) continue
+        if (order.lastWriteAt > started && attempt < MAX_SUBMISSION_REFETCHES) continue
         order.lastFetchApplied = Math.max(order.lastFetchApplied, started)
         return data
     }
@@ -130,7 +133,7 @@ function setSubmission(queryClient: QueryClient, data: PantrySubmissionDto | nul
     }
     const current = queryClient.getQueryData<PantrySubmissionDto | null>(pantryKeys.submission)
     if (current && data && current.id === data.id && current.revisao > data.revisao) return
-    order.lastWriteSent = Math.max(order.lastWriteSent, seq)
+    order.lastWriteAt = ++order.seq
     queryClient.setQueryData(pantryKeys.submission, data)
 }
 
