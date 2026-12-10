@@ -457,14 +457,16 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   análises, e todas fecham ao fechar a câmera. Pausa na captura, na pinça (e até o fator de zoom sumir) e com a aba
   oculta. O worker guarda os tons do quadro anterior e cada observação traz o **movimento do conteúdo**
   (`frameMotion`, em meia resolução e **só nos pixels com detalhe** — contraste local ≥ 24 em um dos dois quadros —,
-  por menor que seja o detalhe, para o papel liso não diluir um traço ou poucas linhas de texto): a diferença média
-  dos tons (0–255) no lugar e, sempre (mesmo com essa diferença pequena, quando só as pontas de um traço fino
-  mudam), a busca do deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando o
-  detalhe e a vizinhança 3×3 dele. Entre alinhamentos equivalentes (custo até o melhor + 5% + 0,25), vale o menor
-  deslocamento, para que o tremor numa textura repetitiva (faixas) não vire um deslocamento grande. Se esse
-  deslocamento for de 2 px ou mais (4 px do quadro analisado), inclusive ao longo do próprio traço, o movimento vale
-  255 (andou); senão, vale a diferença no lugar. Sem nenhum pixel com detalhe, o movimento é inconclusivo e a foto
-  de perto não conta como parada. Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
+  por menor que seja o detalhe, para o papel liso não diluir um traço ou poucas linhas de texto). Sempre busca o
+  deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando o detalhe e a vizinhança
+  3×3 dele pela **quantidade de amostras mudadas** (diferença > 12 tons), não pela média: as poucas amostras das
+  pontas de um traço longo deslizando ao longo de si mesmo não se diluem. Entre alinhamentos equivalentes (até 5% de
+  amostras mudadas a mais que o melhor), vale o menor deslocamento, para que o tremor numa textura repetitiva (faixas)
+  não vire um deslocamento grande. Se esse deslocamento for de 2 px ou mais (4 px do quadro analisado), o movimento
+  vale 255 (andou); senão (parado ou tremor), vale a diferença média dos tons (0–255) nos pixels com detalhe **depois
+  de alinhar** por ele, para o tremor numa textura de alto contraste não contar como movimento. Sem nenhum pixel com
+  detalhe, o movimento é inconclusivo e a foto de perto não conta como parada. Três falhas seguidas desligam o
+  reconhecimento naquela abertura, em silêncio.
 - **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
   centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
   Cobertura ≥ 90% = **foto de perto** (vale a área visível inteira). Na nota: casca convexa reduzida a 4 cantos,
@@ -823,9 +825,10 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `camera-vision-framing.test.ts`: regras de enquadramento, IoU, suavização e o disparo automático (contagem,
     queda, só com análise nova, análise velha, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
   - `camera-vision-pipeline.test.ts`: da análise do worker (`analyzeFrame` com o quadro anterior, ruído do sensor
-    pseudoaleatório) à decisão, com uma nota de perto de texto esparso, um traço só (menos de 0,5% de detalhe) e um
-    traço fino e comprido (84×1 px), cada um deslizando (não dispara) e parado (dispara), e uma embalagem com faixas
-    regulares com tremor de 2 px (dispara) e com deslocamento real (não dispara);
+    pseudoaleatório) à decisão, com uma nota de perto de texto esparso, um traço só (menos de 0,5% de detalhe), um
+    traço fino e comprido (84×1 px) e um traço longo de baixo contraste (200×1 px, tom 140), cada um deslizando (não
+    dispara) e parado (dispara), e embalagens com faixas regulares de médio e de alto contraste com tremor de 2 px
+    (dispara) e com deslocamento real (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
     lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do

@@ -24,8 +24,10 @@ const ONE_LINE: Page = { width: 160, height: 90, tone: inked((_x, y, offset) => 
 const TINY_TRACE: Page = { width: 320, height: 180, tone: inked((x, y, offset) => x - offset >= 140 && x - offset < 168 && y >= 90 && y < 92) }
 /** Traço fino e mais comprido (84×1 px, tom 46) em 320×240: andando ao longo de si mesmo, só as pontas mudam. */
 const THIN_TRACE: Page = { width: 320, height: 240, tone: inked((x, y, offset) => x - offset >= 100 && x - offset < 184 && y === 121, 46) }
-/** Embalagem com faixas verticais regulares (4 px, tons 160 e 192): textura que alinha igual a cada período. */
-const STRIPES: Page = { width: 320, height: 180, tone: (x, _y, offset) => (Math.floor((x - offset + 1000) / 4) % 2 ? 192 : 160) }
+/** Traço longo de baixo contraste (200×1 px, tom 140) em 320×160: deslizando, só 4 amostras das pontas mudam. */
+const LONG_FAINT_TRACE: Page = { width: 320, height: 160, tone: inked((x, y, offset) => x - offset >= 60 && x - offset < 260 && y === 81, 140) }
+/** Embalagem com faixas verticais regulares (4 px, tons `low` e 192): textura que alinha igual a cada período. */
+const stripes = (low: number): Page => ({ width: 320, height: 180, tone: (x, _y, offset) => (Math.floor((x - offset + 1000) / 4) % 2 ? 192 : low) })
 
 /** Ruído do sensor (±2 tons) pseudoaleatório, diferente a cada quadro e sem padrão que se alinhe por deslocamento. */
 function sensorNoise(x: number, y: number, seed: number) {
@@ -92,12 +94,25 @@ describe("nota de perto, da análise ao disparo", () => {
     })
 })
 
-describe("embalagem com faixas regulares de perto, da análise ao disparo", () => {
+describe("traço longo de baixo contraste de perto, da análise ao disparo", () => {
+    it("deslizando 4 px por quadro ao longo de si mesmo: não dispara", () => {
+        expect(decide(LONG_FAINT_TRACE, Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
+    })
+
+    it("parado: dispara depois da janela", () => {
+        expect(decide(LONG_FAINT_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
+    })
+})
+
+describe.each([
+    ["médio contraste (160 e 192)", 160],
+    ["alto contraste (144 e 192)", 144],
+])("embalagem com faixas regulares de %s de perto, da análise ao disparo", (_label, low) => {
     it("tremor de 2 px (dentro da tolerância), indo e voltando: não vira deslocamento grande e dispara", () => {
-        expect(decide(STRIPES, Array.from({ length: 10 }, (_, i) => (i % 2) * 2))).toEqual([100 + AUTO_HOLD_MS])
+        expect(decide(stripes(low), Array.from({ length: 10 }, (_, i) => (i % 2) * 2))).toEqual([100 + AUTO_HOLD_MS])
     })
 
     it("deslocamento real de 4 px por quadro: não dispara", () => {
-        expect(decide(STRIPES, Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
+        expect(decide(stripes(low), Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
     })
 })

@@ -98,30 +98,44 @@ export const MOTION_SEARCH_RADIUS = 4
 /** Deslocamento mínimo (meia resolução) que conta como conteúdo andando: 1 px é o tremor da mão. */
 export const MOTION_MIN_SHIFT = 2
 /**
- * Alinhamentos com custo até o melhor + esta folga (tons) + `MOTION_EQUIVALENT_RATIO` do melhor são equivalentes, e
- * vale o menor deslocamento entre eles: textura repetitiva (faixas) alinha igual em vários deslocamentos e o tremor
- * não pode virar um deslocamento grande. Menor que a melhora de um traço fino andando ao longo de si mesmo (só as
- * pontas mudam).
+ * Diferença (tons, meia resolução) a partir da qual uma amostra conta como mudada na comparação de alinhamentos:
+ * acima do ruído do sensor, abaixo do contraste mínimo do detalhe (`MOTION_DETAIL_MIN`).
  */
-export const MOTION_EQUIVALENT_COST = 0.25
+export const MOTION_CHANGED_MIN = 12
+/**
+ * Alinhamentos com até esta fração de amostras mudadas a mais que o melhor são equivalentes, e vale o menor
+ * deslocamento entre eles (textura repetitiva alinha igual em vários deslocamentos; o tremor não pode virar um
+ * deslocamento grande). A folga é relativa ao melhor alinhamento: com o melhor exato (zero mudadas), qualquer amostra
+ * mudada a mais — as pontas de um traço fino deslizando ao longo de si mesmo — desempata.
+ */
 export const MOTION_EQUIVALENT_RATIO = 0.05
 /** Valor do movimento quando o conteúdo andou (deslocamento encontrado): o máximo da escala. */
 export const MOTION_SHIFTED = 255
 
-/** Diferença média nos pixels com detalhe entre `current` e `previous` deslocado de (dx, dy); `null` sem sobreposição. */
-function shiftCost(previous: Float32Array, current: Float32Array, width: number, height: number, detail: readonly number[], dx: number, dy: number): number | null {
+interface ShiftComparison {
+    /** Diferença média (tons). */
+    mean: number
+    /** Amostras com diferença acima de `MOTION_CHANGED_MIN`. */
+    changed: number
+}
+
+/** `current` comparado com `previous` deslocado de (dx, dy) nos pontos dados; `null` sem sobreposição. */
+function compareShift(previous: Float32Array, current: Float32Array, width: number, height: number, points: readonly number[], dx: number, dy: number): ShiftComparison | null {
     let sum = 0
     let count = 0
-    for (const i of detail) {
+    let changed = 0
+    for (const i of points) {
         const x = i % width
         const y = (i - x) / width
         const px = x - dx
         const py = y - dy
         if (px < 0 || py < 0 || px >= width || py >= height) continue
-        sum += Math.abs(current[i]! - previous[py * width + px]!)
+        const diff = Math.abs(current[i]! - previous[py * width + px]!)
+        sum += diff
+        if (diff > MOTION_CHANGED_MIN) changed++
         count++
     }
-    return count ? sum / count : null
+    return count ? { mean: sum / count, changed } : null
 }
 
 /**
@@ -130,11 +144,13 @@ function shiftCost(previous: Float32Array, current: Float32Array, width: number,
  * deslizando), é o que mostra que a imagem mudou com a área salva sendo a tela inteira.
  *
  * Sempre procura o deslocamento que melhor alinha os quadros (até `MOTION_SEARCH_RADIUS`, meia resolução), mesmo com
- * a diferença no lugar pequena (um traço fino andando ao longo de si mesmo muda só as pontas), comparando o detalhe
- * e a vizinhança dele. Entre alinhamentos equivalentes (`MOTION_EQUIVALENT_COST`/`_RATIO`), vale o menor
- * deslocamento. Se ele for `MOTION_MIN_SHIFT` ou mais, o
- * conteúdo andou e devolve `MOTION_SHIFTED`; senão, a diferença média no lugar (tons 0–255). `null` (inconclusivo:
- * não conta como parado) sem anterior, com outro tamanho ou sem nenhum pixel com detalhe.
+ * a diferença média pequena, comparando o detalhe e a vizinhança dele pela **quantidade de amostras mudadas** (não
+ * pela média): as poucas amostras das pontas de um traço longo deslizando ao longo de si mesmo não se diluem. Entre
+ * alinhamentos equivalentes (`MOTION_EQUIVALENT_RATIO`), vale o menor deslocamento. Se ele for `MOTION_MIN_SHIFT` ou
+ * mais, o conteúdo andou e devolve `MOTION_SHIFTED`; senão (parado ou tremor), a diferença média nos pixels com
+ * detalhe **depois de alinhar** por esse deslocamento (tons 0–255), para o tremor numa textura de alto contraste não
+ * contar como movimento. `null` (inconclusivo: não conta como parado) sem anterior, com outro tamanho ou sem nenhum
+ * pixel com detalhe.
  */
 export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLike<number>, width: number): number | null {
     if (!previous || previous.length !== current.length || !current.length || width < 2 || current.length % width) return null
@@ -150,7 +166,6 @@ export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLi
         }
     }
     if (!detail.length) return null
-    const still = shiftCost(a.data, b.data, b.width, b.height, detail, 0, 0)!
     // A busca compara o detalhe com a vizinhança (3×3): só as bordas de faixas regulares alinhariam com meio período.
     const around = new Uint8Array(b.width * b.height)
     for (const i of detail) {
@@ -160,16 +175,17 @@ export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLi
     }
     const region: number[] = []
     around.forEach((inside, i) => inside && region.push(i))
-    const costs: { cost: number; shift: number; length: number }[] = []
+    const shifts: { dx: number; dy: number; changed: number; shift: number; length: number }[] = []
     for (let dy = -MOTION_SEARCH_RADIUS; dy <= MOTION_SEARCH_RADIUS; dy++) {
         for (let dx = -MOTION_SEARCH_RADIUS; dx <= MOTION_SEARCH_RADIUS; dx++) {
-            const cost = shiftCost(a.data, b.data, b.width, b.height, region, dx, dy)
-            if (cost !== null) costs.push({ cost, shift: Math.max(Math.abs(dx), Math.abs(dy)), length: Math.abs(dx) + Math.abs(dy) })
+            const comparison = compareShift(a.data, b.data, b.width, b.height, region, dx, dy)
+            if (comparison) shifts.push({ dx, dy, changed: comparison.changed, shift: Math.max(Math.abs(dx), Math.abs(dy)), length: Math.abs(dx) + Math.abs(dy) })
         }
     }
-    const best = Math.min(...costs.map(({ cost }) => cost))
-    const [chosen] = costs.filter(({ cost }) => cost <= best * (1 + MOTION_EQUIVALENT_RATIO) + MOTION_EQUIVALENT_COST).sort((p, q) => p.shift - q.shift || p.length - q.length)
-    return chosen!.shift >= MOTION_MIN_SHIFT ? MOTION_SHIFTED : still
+    const best = Math.min(...shifts.map(({ changed }) => changed))
+    const [chosen] = shifts.filter(({ changed }) => changed <= best * (1 + MOTION_EQUIVALENT_RATIO)).sort((p, q) => p.shift - q.shift || p.length - q.length)
+    if (chosen!.shift >= MOTION_MIN_SHIFT) return MOTION_SHIFTED
+    return (compareShift(a.data, b.data, b.width, b.height, detail, chosen!.dx, chosen!.dy) ?? compareShift(a.data, b.data, b.width, b.height, detail, 0, 0)!).mean
 }
 
 export const isSharp = (sharpness: number) => sharpness >= SHARPNESS_MIN
