@@ -25,7 +25,10 @@ function boot(version = "b1.abc", basePath = "", build = "b1") {
         const entries = store.get(name)!
         return {
             add: vi.fn(async (request: { url: string }) => void entries.set(request.url, `offline:${request.url}`)),
-            put: vi.fn(async (request: { url: string }, response: unknown) => void entries.set(request.url, response)),
+            put: vi.fn(async (key: string | { url: string }, response: unknown) => {
+                await putGate()
+                entries.set(typeof key === "string" ? key : key.url, response)
+            }),
             match: vi.fn(async (key: string | { url: string }) => entries.get(typeof key === "string" ? key : key.url)),
         }
     }
@@ -40,7 +43,11 @@ function boot(version = "b1.abc", basePath = "", build = "b1") {
         clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => windows) },
         location: { origin: "https://app.test" },
     }
-    const fetch = vi.fn()
+    // Sem rede por padrão: cada teste diz o que a rede entrega.
+    const fetch = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => {
+        throw new TypeError("Failed to fetch")
+    })
+    let putGate: () => Promise<void> = async () => undefined
     class FakeRequest {
         constructor(
             public url: string,
@@ -50,14 +57,17 @@ function boot(version = "b1.abc", basePath = "", build = "b1") {
     const FakeResponse = { error: () => "erro-de-rede" }
     new Function("self", "caches", "fetch", "Request", "Response", serviceWorkerSource(version, basePath, build))(self, caches, fetch, FakeRequest, FakeResponse)
 
-    async function dispatch(type: string, request?: FakeEvent["request"]) {
-        let waited: Promise<unknown> | undefined
+    /** Dispara o evento; `settle` espera também o que foi preso por `waitUntil` (como o navegador). */
+    async function dispatch(type: string, request?: FakeEvent["request"], settle = true) {
+        const extended: Promise<unknown>[] = []
         let responded: Promise<unknown> | undefined
-        listeners[type]!({ request, waitUntil: (promise) => void (waited = promise), respondWith: (promise) => void (responded = promise) })
-        await waited
-        return { responded: responded ? await responded : undefined, intercepted: responded !== undefined }
+        listeners[type]!({ request, waitUntil: (promise) => void extended.push(promise), respondWith: (promise) => void (responded = promise) })
+        const result = responded ? await responded : undefined
+        if (settle) await Promise.all(extended)
+        return { responded: result, intercepted: responded !== undefined, extended }
     }
-    return { self, caches, store, fetch, dispatch, windows }
+    const holdPuts = (gate: () => Promise<void>) => void (putGate = gate)
+    return { self, caches, store, fetch, dispatch, windows, holdPuts }
 }
 
 describe("service worker do app instalável", () => {
@@ -125,6 +135,62 @@ describe("service worker do app instalável", () => {
         sw.fetch.mockReset().mockRejectedValue(new TypeError("Failed to fetch"))
         for (const request of [chunk, font, brand]) expect((await sw.dispatch("fetch", request)).responded).toBe(fresh)
         expect(sw.fetch).not.toHaveBeenCalled()
+    })
+
+    it("instalação pré-carrega a casca: primeira abertura com o HTML da rede e os assets indisponíveis abre do cache", async () => {
+        const sw = boot()
+        const html = (body: string) => ({ ok: true, text: async () => body })
+        const assets = ["/_next/static/css/app.css", "/_next/static/chunks/main.js", "/_next/static/media/inter.woff2", "/brand/logo.svg"]
+        sw.fetch.mockImplementation(async (...args: unknown[]) => {
+            const target = String(args[0])
+            if (target === "/") return html(`<link rel="stylesheet" href="${assets[0]}"><script src="${assets[1]}"></script><img src="/api/tema/assets/logo?v=1&amp;x=2"><a href="/minha-despensa">`)
+            if (target === "/sign-in") return html(`<link rel="preload" href="${assets[2]}" as="font"><img src="${assets[3]}"><script src="https://cdn.outro.com/x.js"></script>`)
+            return response()
+        })
+        await sw.dispatch("install")
+        // Páginas públicas lidas sem cookie; o HTML não vai para o cache; só os arquivos públicos da casca.
+        expect(sw.fetch).toHaveBeenCalledWith("/", { credentials: "omit", cache: "reload" })
+        const cached = [...sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)!.keys()].sort()
+        expect(cached).toEqual(["/offline.html?v=b1.abc", ...assets.map((path) => `https://app.test${path}`)].sort())
+        // Primeira navegação depois de instalar: HTML chega, a rede falha para os assets, e eles saem do cache.
+        sw.fetch.mockReset().mockRejectedValue(new TypeError("Failed to fetch"))
+        for (const path of assets) {
+            const result = await sw.dispatch("fetch", { mode: "no-cors", method: "GET", url: `https://app.test${path}` })
+            expect((result.responded as { ok: boolean }).ok).toBe(true)
+        }
+        expect(sw.fetch).not.toHaveBeenCalled()
+    })
+
+    it("instalação sem rede para a pré-carga não falha: guarda a página offline e assume", async () => {
+        const sw = boot()
+        await sw.dispatch("install")
+        expect([...sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)!.keys()]).toEqual(["/offline.html?v=b1.abc"])
+        expect(sw.self.skipWaiting).toHaveBeenCalled()
+    })
+
+    it("gravação do asset presa ao evento: o evento só termina depois do cache.put; falha de escrita não derruba a resposta", async () => {
+        const sw = boot()
+        let release: () => void = () => undefined
+        sw.holdPuts(() => new Promise<void>((resolve) => (release = resolve)))
+        const fresh = response()
+        sw.fetch.mockResolvedValue(fresh)
+        const request = { mode: "no-cors", method: "GET", url: "https://app.test/_next/static/chunks/a.js" }
+        const result = await sw.dispatch("fetch", request, false)
+        expect(result.responded).toBe(fresh)
+        expect(result.extended).toHaveLength(1)
+        let settled = false
+        void Promise.all(result.extended).then(() => (settled = true))
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(settled).toBe(false)
+        release()
+        await Promise.all(result.extended)
+        expect(sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)?.has(request.url)).toBe(true)
+
+        sw.holdPuts(async () => {
+            throw new Error("QuotaExceededError")
+        })
+        const other = await sw.dispatch("fetch", { ...request, url: "https://app.test/_next/static/chunks/b.js" })
+        expect(other.responded).toBe(fresh)
     })
 
     it("assets com subcaminho e respostas de erro: só o caminho do app, e erro não vai para o cache", async () => {

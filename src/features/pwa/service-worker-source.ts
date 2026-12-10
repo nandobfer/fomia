@@ -20,6 +20,8 @@ export const SW_ACTIVATED_MESSAGE = "fomia-sw-activated"
 export const OFFLINE_PATH = "/offline.html"
 export const SERVICE_WORKER_PATH = "/sw.js"
 export const PWA_CACHE_PREFIX = "fomia-offline-"
+/** Páginas públicas lidas na instalação só para descobrir os arquivos da casca (o HTML não vai para o cache). */
+export const SHELL_PAGES = ["/", "/sign-in"] as const
 
 /** Versão válida para o código e o nome do cache; qualquer outra coisa vira `fallback`. */
 export function safePwaVersion(value: string | null | undefined, fallback: string): string {
@@ -34,6 +36,7 @@ export function serviceWorkerSource(version: string, basePath: string = BASE_PAT
     const prefix = JSON.stringify(PWA_CACHE_PREFIX)
     const assets = JSON.stringify([withBasePath("/_next/static/", basePath), withBasePath("/brand/", basePath)])
     const icons = JSON.stringify(withBasePath("/api/tema/pwa-icon/", basePath))
+    const shellPages = JSON.stringify(SHELL_PAGES.map((page) => withBasePath(page, basePath)))
     return `/* FomIA — service worker ${version} */
 "use strict";
 var CACHE = ${cacheName};
@@ -43,6 +46,7 @@ var BUILD = ${JSON.stringify(build)};
 var ACTIVATED = ${JSON.stringify(SW_ACTIVATED_MESSAGE)};
 var ASSETS = ${assets};
 var ICONS = ${icons};
+var SHELL_PAGES = ${shellPages};
 
 /** Arquivo público da casca que pode ir para o cache: o caminho e, para os ícones, só a resposta imutável. */
 function shellAsset(url) {
@@ -58,10 +62,39 @@ function keep(kind, response) {
   return true;
 }
 
+/**
+ * Pré-carga da casca: baixa as páginas públicas (sem cookie), só para ler os arquivos /_next/static e /brand que
+ * elas referenciam (CSS, JS, fontes pré-carregadas, marca), e guarda esses arquivos no cache da versão. O HTML nunca é
+ * guardado. Sem rede, a instalação segue: a casca entra no cache conforme for usada.
+ */
+function precacheShell(cache) {
+  return Promise.all(SHELL_PAGES.map(function (page) {
+    return fetch(page, { credentials: "omit", cache: "reload" })
+      .then(function (response) { return response.ok ? response.text() : ""; })
+      .catch(function () { return ""; });
+  })).then(function (pages) {
+    var urls = {};
+    var pattern = /(?:src|href)="([^"]+)"/g;
+    var html = pages.join("");
+    var match;
+    while ((match = pattern.exec(html))) {
+      var url = new URL(match[1].replace(/&amp;/g, "&"), self.location.origin);
+      if (shellAsset(url) === "asset") urls[url.href] = true;
+    }
+    return Promise.all(Object.keys(urls).map(function (href) {
+      return fetch(href, { credentials: "omit" })
+        .then(function (response) { if (keep("asset", response)) return cache.put(href, response); })
+        .catch(function () {});
+    }));
+  });
+}
+
 self.addEventListener("install", function (event) {
   event.waitUntil(
     caches.open(CACHE)
-      .then(function (cache) { return cache.add(new Request(OFFLINE, { cache: "reload" })); })
+      .then(function (cache) {
+        return cache.add(new Request(OFFLINE, { cache: "reload" })).then(function () { return precacheShell(cache); });
+      })
       .then(function () { return self.skipWaiting(); })
   );
 });
@@ -88,7 +121,9 @@ self.addEventListener("fetch", function (event) {
       caches.open(CACHE).then(function (cache) {
         return cache.match(request).then(function (hit) {
           return hit || fetch(request).then(function (response) {
-            if (keep(kind, response)) cache.put(request, response.clone());
+            // A gravação prende o evento até terminar (o navegador não encerra o worker no meio); falha de escrita não
+            // derruba a resposta da rede.
+            if (keep(kind, response)) event.waitUntil(cache.put(request, response.clone()).catch(function () {}));
             return response;
           });
         });

@@ -29,13 +29,18 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
 
 - **Nunca guarda página, API, sessão nem dado.** A despensa é dado da pessoa e em tempo real (Pusher, TanStack Query):
   com a rede de volta, nada vem de cache velho.
-- `install`: guarda `${BASE}/offline.html?v=<versão>` (`cache: "reload"`) e chama `skipWaiting`.
+- `install`: guarda `${BASE}/offline.html?v=<versão>` (`cache: "reload"`), pré-carrega a casca e chama `skipWaiting`.
+  Pré-carga (`SHELL_PAGES`: `/` e `/sign-in`, públicas): baixa o HTML sem cookie (`credentials: "omit"`) só para ler os
+  `/_next/static/*` e `/brand/*` referenciados (CSS, JS, fontes pré-carregadas, marca) e guarda esses arquivos no cache
+  da versão; o HTML nunca é guardado. Assim a primeira abertura depois de instalar ou de atualizar já tem a casca no
+  cache. Sem rede na pré-carga, a instalação segue e a casca entra no cache conforme for usada.
 - `activate`: apaga os caches `fomia-offline-*` de outra versão (não mexe em caches alheios), chama `clients.claim` e
   avisa as abas abertas do build que assumiu (`postMessage` `fomia-sw-activated`).
 - `fetch`:
   - navegação GET: rede primeiro; se a rede falhar, a página offline guardada; a resposta da rede nunca é gravada;
   - arquivos públicos da casca (como no Opex): `${BASE}/_next/static/*` (JS, CSS e as fontes do `next/font`, com hash
-    no nome) e `${BASE}/brand/*` vêm do cache primeiro, e o que chega da rede com sucesso é guardado no cache da versão;
+    no nome) e `${BASE}/brand/*` vêm do cache primeiro, e o que chega da rede com sucesso é guardado no cache da versão
+    (a gravação fica presa ao evento por `waitUntil`; falha de escrita não derruba a resposta da rede);
     os ícones `${BASE}/api/tema/pwa-icon/*` também, mas só a resposta `immutable` (o substituto `no-store`, não). Com a
     rede instável depois de usar o app, a casca abre com o que já foi carregado;
   - todo o resto passa direto: `/api/*` (dados, arquivos do Tema), Auth.js, RSC, envios de foto, Pusher, outras origens
