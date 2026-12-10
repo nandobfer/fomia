@@ -17,6 +17,23 @@ import {
 export const FOCUS_RETRY_MAX_MS = 1000
 
 /**
+ * Aplica um modo de foco e confirma que ele valeu: o pedido vai em `advanced`, que o navegador pode ignorar resolvendo
+ * a promessa mesmo assim. Quando o track informa `getSettings().focusMode`, só conta se for o modo pedido; sem ele,
+ * vale a resposta.
+ */
+async function applyFocus(track: MediaStreamTrack, constraints: MediaTrackConstraints): Promise<boolean> {
+    if (!(await applyTrackConstraints(track, constraints))) return false
+    const wanted = (constraints.advanced?.[0] as { focusMode?: unknown } | undefined)?.focusMode
+    if (typeof wanted !== "string") return true
+    try {
+        const actual = (track.getSettings?.() as { focusMode?: unknown } | undefined)?.focusMode
+        return typeof actual !== "string" || actual === wanted
+    } catch {
+        return true
+    }
+}
+
+/**
  * Foco ao tocar. Quando o track aceita `manual` com distância, cada toque reinicia a busca de foco: `manual` e, depois de
  * `FOCUS_RESTART_MS`, o contínuo de novo (com o ponto do sensor, quando houver foco por ponto). Sem `manual`, aplica
  * direto o contínuo com o ponto; sem ponto, reaplica o contínuo. Com ponto, depois de `FOCUS_HOLD_MS` volta à região
@@ -65,7 +82,7 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
                 pending.current = null
                 const plain = async (attempt = 0): Promise<void> => {
                     if (!cycle || !live()) return
-                    if ((await applyTrackConstraints(track, cycle)) || !live() || !restart || track.readyState === "ended") return
+                    if ((await applyFocus(track, cycle)) || !live() || !restart || track.readyState === "ended") return
                     restartTimer.current = setTimeout(
                         () => {
                             restartTimer.current = null
@@ -80,7 +97,7 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
                 }
                 const restore = defaultFocusRegionConstraints(controls)
                 if (restore) holdTimer.current = setTimeout(() => void applyTrackConstraints(track, restore), FOCUS_HOLD_MS)
-                void applyTrackConstraints(track, atPoint).then((ok) => {
+                void applyFocus(track, atPoint).then((ok) => {
                     if (ok || !live()) return
                     if (holdTimer.current) clearTimeout(holdTimer.current)
                     holdTimer.current = null

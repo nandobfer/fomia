@@ -372,7 +372,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     não fica travado no manual); trocar de track ou fechar cancela tudo. Se a volta com o ponto for recusada, aplica o
     `continuous` sem ponto (e não agenda a volta ao centro); se essa também for recusada depois do `manual`, continua
     tentando (150 ms, 300 ms, 600 ms… até `FOCUS_RETRY_MAX_MS`, 1 s, entre tentativas) até ser aceita, o track
-    acabar ou outro toque recomeçar, para a lente não ficar parada na distância manual. As demais falhas do `applyConstraints` são ignoradas. O anel pertence ao track em que foi
+    acabar ou outro toque recomeçar, para a lente não ficar parada na distância manual. Como os modos vão em
+    `advanced`, que o navegador pode ignorar resolvendo a promessa, a volta só conta quando o track, se informar
+    `getSettings().focusMode`, já estiver no modo pedido; resolvida com o modo ainda `manual`, vale como recusa. As demais falhas do `applyConstraints` são ignoradas. O anel pertence ao track em que foi
     tocado: com outro track (câmera parada e reaberta), não reaparece sem toque novo.
     Tocar nunca tira foto.
     O ponto tocado vira ponto do quadro exibido (0–1) considerando o cover e o zoom digital (`viewPointToFrame`) e
@@ -393,7 +395,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     último confirmado): pedidos 3× com o sensor em 2× são 1,5× digitais, e o fator mostrado é o total. A recusa do
     primeiro pedido de um track (a abertura em 2× do escaneador) mantém o fator pedido, em zoom digital. Conta como
     recusa também a promessa resolvida com o sensor em outro zoom: o navegador pode ignorar o conjunto `advanced` que
-    não consegue cumprir, então, quando há `getSettings().zoom`, o efetivo é conferido (dentro de um `step`). Durante o
+    não consegue cumprir, então, quando há `getSettings().zoom`, o efetivo é conferido contra o valor
+    arredondado pelo `step`, com folga de um quarto de passo (o zoom anterior, um passo ao lado, não passa). Durante o
     gesto, o fator aparece discreto acima do disparo ("2,0×") e some cerca de 1 s depois; como o anel, pertence ao
     track do gesto e não reaparece com outro;
   - **duplo toque** (segundo toque em até 300 ms e a até 40 px): volta a 1× (o fator de abertura do
@@ -898,7 +901,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     por cima de um zoom do sensor já aplicado e a volta ao sensor no duplo toque), resposta de zoom de um track
     antigo, foco ao tocar (com e sem suporte, volta à região central; no Android, `manual` → contínuo no ponto
     girado 90° → centro, sem `manual`, toque novo e pinça durante o `manual`, volta com ponto
-    recusada, contínuo recusado de novo e as tentativas até ser aceito sem foco por ponto, e fechar no meio), resposta atrasada, segunda
+    recusada, contínuo recusado de novo e as tentativas até ser aceito sem foco por ponto, voltas resolvidas com o modo ainda
+    manual, e fechar no meio), resposta atrasada, segunda
     qualidade, aba oculta, reserva nativa e o item do menu; lente exigida (`exact`) e a queda para a câmera
     disponível, foto invalidada ao fechar, retorno de foco (picker e menu), prévia que não reproduz e a saída sem
     interceptar toques;
@@ -936,7 +940,7 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-scanner-camera.test.tsx`: câmera do escaneador como a da foto (abre em 2× no sensor, no máximo dele ou
     digital, pinça com o fator, duplo toque de volta a 2×, anel e foco ao tocar, overlay que só recebe toques nos
     botões, a dica de distância depois de 4 s sem leitura, a recusa da abertura em 2× (rejeitada ou resolvida com o sensor
-    em 1×) ficando em 2× digitais, o
+    em 1×, inclusive com `step` 1) ficando em 2× digitais, o
     código que o zoom tirou da prévia sem abrir produto e o anel e o fator que não voltam depois de fechar um painel).
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos
   simulados (`memoryModel({ unique })`, E11000).

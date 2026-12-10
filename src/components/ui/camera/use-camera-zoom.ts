@@ -45,13 +45,15 @@ function sensorZoomOf(track: MediaStreamTrack, fallback: number): number {
 
 /**
  * O sensor ficou no zoom pedido: a promessa resolvida não basta, porque o navegador pode ignorar o conjunto `advanced`
- * que não consegue cumprir e resolver mesmo assim. Com `getSettings().zoom`, confere o efetivo (dentro de um `step`);
- * sem ele, vale a resposta.
+ * que não consegue cumprir e resolver mesmo assim. Com `getSettings().zoom`, confere o efetivo contra o valor já
+ * arredondado pelo `step`, com folga menor que meio passo (o zoom anterior, um passo ao lado, não passa); sem ele,
+ * vale a resposta.
  */
 function sensorReached(track: MediaStreamTrack, wanted: number, range: ZoomRange): boolean {
     const effective = sensorZoomOf(track, Number.NaN)
     if (Number.isNaN(effective)) return true
-    return Math.abs(effective - clampZoom(wanted, range)) <= Math.max(range.step, 0.01)
+    const tolerance = range.step > 0 ? range.step / 4 : 0.01
+    return Math.abs(effective - clampZoom(wanted, range)) <= tolerance
 }
 
 /**

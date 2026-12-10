@@ -151,6 +151,16 @@ describe("Câmera do escaneador", () => {
         expect(zoomCalls()).toEqual([{ advanced: [{ zoom: 2 }] }])
     })
 
+    it("com step 1, o sensor que fica em 1× (um passo abaixo do pedido) não conta como 2×: a prévia vai para 2× digitais", async () => {
+        capabilities = { zoom: { min: 1, max: 8, step: 1 } }
+        supported = { zoom: true }
+        sensorStuck = true
+        renderScanner()
+        await waitRunning()
+        await waitFor(() => expect(video().style.transform).toBe("scale(2)"))
+        expect(zoomCalls()).toEqual([{ advanced: [{ zoom: 2 }] }])
+    })
+
     it("código que o zoom digital tirou da prévia não abre produto; o visível abre", async () => {
         const lookups = () => fakeApiState.calls.filter((call) => call.url.startsWith("/despensa/itens?codigo=")).map((call) => call.url)
         renderScanner()

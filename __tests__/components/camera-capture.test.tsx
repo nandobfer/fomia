@@ -623,6 +623,43 @@ describe("Câmera própria do PhotoPicker", () => {
             expect(calls()).toHaveLength(4)
         })
 
+        /** O track passa a informar o modo efetivo; cada `true` em `ignored` resolve a chamada daquela vez sem aplicar nada. */
+        const reportMode = (ignored: boolean[]) => {
+            settings = { ...settings, focusMode: "continuous" }
+            tracks[0]!.applyConstraints.mockImplementation(async (constraints: { advanced: { focusMode?: string }[] }) => {
+                if (ignored.shift()) return
+                const mode = constraints.advanced[0]?.focusMode
+                if (mode) settings = { ...settings, focusMode: mode }
+            })
+        }
+        const CONTINUOUS = { advanced: [{ focusMode: "continuous" }] }
+
+        it("volta com o ponto resolvida mas ignorada (modo ainda manual): cai no contínuo sem ponto e para quando ele vale", async () => {
+            await openFocused()
+            reportMode([false, true])
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS])
+            expect(settings.focusMode).toBe("continuous")
+            await act(() => vi.advanceTimersByTimeAsync(10000))
+            // Sem a volta ao centro (a região tocada não valeu) e sem novas tentativas.
+            expect(calls()).toHaveLength(3)
+        })
+
+        it("contínuo resolvido mas ignorado depois do manual: tenta de novo até o modo efetivo ser o contínuo", async () => {
+            await openFocused()
+            reportMode([false, true, true])
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS])
+            expect(settings.focusMode).toBe("manual")
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS, CONTINUOUS])
+            expect(settings.focusMode).toBe("continuous")
+            await act(() => vi.advanceTimersByTimeAsync(10000))
+            expect(calls()).toHaveLength(4)
+        })
+
         it("fechar no meio não deixa chamada pendente", async () => {
             await openFocused()
             tap(195, 211)
