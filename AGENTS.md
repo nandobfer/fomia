@@ -127,7 +127,7 @@ a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura
 - Autenticação: Auth.js (`next-auth` 5.0.0-beta.32), sessão JWT
 - Integrações e permissões: `@nandobfer/integracoes` v0.27.3, `@nandobfer/perfix`
 - IA: AI SDK 7 (provedores pelo hub da central)
-- UI: Tailwind 4, Shadcn/Radix, Framer Motion 12, sonner, lucide-react, date-fns
+- UI: Tailwind 4, Shadcn/Radix (entradas/saídas por `tw-animate-css`), Framer Motion 12, sonner, lucide-react, date-fns
 - Dados no cliente: TanStack Query 5 + axios
 - Formulários e validação: react-hook-form 7 + Zod 4
 - Tempo real: pusher + pusher-js (Soketi)

@@ -54,7 +54,7 @@ Regras já decididas para quando forem implementados:
 | Integrações | `@nandobfer/integracoes` + `@nandobfer/perfix` | v0.27.3 |
 | IA | AI SDK (provedores pelo hub da central) | 7 |
 | Validação | Zod | 4 |
-| UI | Tailwind + Shadcn/Radix + Framer Motion | 4 / — / 12 |
+| UI | Tailwind + Shadcn/Radix (+ `tw-animate-css`) + Framer Motion | 4 / — (1.4) / 12 |
 | Logs | Pino | 10 |
 | Testes | Vitest + Testing Library + happy-dom | 5 |
 | Gerenciador | pnpm | 11.8.0 (lockfile versionado) |

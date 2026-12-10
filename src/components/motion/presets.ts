@@ -29,4 +29,36 @@ export const tabSwap: Variants = {
 }
 
 /** Reversão animada de resposta otimista que falhou. */
-export const shakeOnError = { x: [0, -6, 6, -4, 4, 0], transition: { duration: DURATION.slow } }
+export const shakeOnError: { x: number[]; transition: Transition } = { x: [0, -6, 6, -4, 4, 0], transition: { duration: DURATION.slow } }
+
+/**
+ * Bloco que aparece/some empurrando o que vem depois (avisos, erros, linhas): altura e opacidade. O corte
+ * (`overflow: hidden`) só vale durante a animação: no fim, o anel de foco dos botões de dentro não fica cortado.
+ */
+export const collapse: Variants = {
+    hidden: { opacity: 0, height: 0, overflow: "hidden" },
+    visible: { opacity: 1, height: "auto", overflow: "hidden", transition: easeOut, transitionEnd: { overflow: "visible" } },
+    exit: { opacity: 0, height: 0, overflow: "hidden", transition: { duration: DURATION.fast } },
+}
+
+/** Texto/contador que trocou de valor: o novo entra de leve (sem saída, para não empilhar os dois). */
+export const textSwap: Variants = {
+    hidden: { opacity: 0, y: -4 },
+    visible: { opacity: 1, y: 0, transition: { duration: DURATION.fast, ease: "easeOut" } },
+}
+
+/** Selo, chip ou marcador que entra/sai no lugar (sem empurrar o layout). */
+export const popIn: Variants = {
+    hidden: { opacity: 0, scale: 0.9 },
+    visible: { opacity: 1, scale: 1, transition: { duration: DURATION.fast, ease: "easeOut" } },
+    exit: { opacity: 0, scale: 0.9, transition: { duration: DURATION.fast } },
+}
+
+/** Pulso de confirmação (ex.: o campo do − / +). */
+export const pulse: { scale: number[]; transition: Transition } = { scale: [1, 1.04, 1], transition: { duration: DURATION.base, ease: "easeOut" } }
+
+/**
+ * Retorno de toque em CSS (o `scale` do Tailwind 4 não disputa o `transform` do Framer). Só com `motion-safe`: com
+ * movimento reduzido, nada escala; as cores continuam com transição.
+ */
+export const PRESS_FEEDBACK_CLASS = "motion-safe:transition-[color,background-color,border-color,scale] motion-safe:active:scale-[0.97]"

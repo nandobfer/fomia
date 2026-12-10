@@ -46,6 +46,43 @@
 
 - Framer Motion (`src/components/motion`) para entrada/saída e trocas de estado, 150–300 ms, respeitando
   `prefers-reduced-motion`.
+- Vocabulário único (`presets.ts`): `fadeUp` (estados: carregando → erro → vazio → conteúdo), `tabSwap` (abas e
+  etapas), `listItem` + `listContainer` (itens de lista), `collapse` (bloco que aparece empurrando o resto: aviso, erro,
+  dica), `textSwap` (texto ou contador que troca de valor), `popIn` (selo, chip ou marcador no lugar), `pulse` e
+  `shakeOnError` (confirmação e falha) e `PRESS_FEEDBACK_CLASS` (retorno de toque em CSS, só `motion-safe`).
+- Helpers (use-os em vez de repetir `AnimatePresence`):
+  - `Collapse` / `CollapseItem` (`Collapse.tsx`): bloco condicional ou item de lista com altura; `as="span"` dentro de
+    conteúdo de frase (ex.: dentro de `<button>`). O corte (`overflow: hidden`) só vale durante a animação.
+  - `PresenceSwap` (`PresenceSwap.tsx`): troca por chave em `mode="popLayout"`: o novo monta na hora (já recebe toque e
+    foco) e o anterior sai por cima, fora do fluxo, `inert` e sem toques. `CollapseItem` e as linhas de lista que saem
+    também ficam `inert` (e o botão da linha desativado) durante a saída.
+    A mesma chave nunca desmonta (use uma chave estável para o que guarda estado, ex.: um formulário).
+  - `TextSwap`: texto/contador; só o novo valor entra (sem saída). Dentro de `role="status"`, a região continua e só
+    o valor final é anunciado; não use contador rolando (`AnimatedNumber`) em região viva.
+  - `AnimatedDetails`: `<details>` nativo; o conteúdo cresce ao abrir e encolhe ao fechar (o fechamento nativo é
+    adiado até o fim da animação por um ouvinte no `<summary>`; enquanto encolhe, o conteúdo fica `inert`, fora da ordem
+    de foco; novo toque cancela; com movimento reduzido, nada é interceptado).
+  - `useShake` / `usePulse` (`useShake.ts`): `ref` + disparo sob demanda (falha de ação, passo do − / +).
+- Movimento reduzido: o `MotionConfig reducedMotion="user"` tira deslocamento e escala dos presets; o que muda altura
+  ou atrasa a troca (`Collapse`, `PresenceSwap`, `TextSwap`) lê `useReducedMotion()` e troca na hora (`initial={false}`,
+  sem `animate`, `exit` nem `transition`); `useShake`/`usePulse` não fazem nada.
+- Componentes Radix (Dialog, AlertDialog, Sheet, `ResponsivePanel`, DropdownMenu, ContextMenu, Popover, Select,
+  Tooltip) animam por classes do `tw-animate-css` (`data-[state=open]:animate-in`, `fade-in-0`, `zoom-in-95`,
+  `slide-in-from-*`), importado no `globals.css`: o Radix espera a animação CSS para desmontar, então foco, Esc e
+  `aria-*` não mudam. A regra global `@media (prefers-reduced-motion: reduce)` do `globals.css` desliga `animate-in` e
+  `animate-out`. Sem `tw-animate-css` essas classes não fazem nada (painéis e menus abrem secos).
+- Saídas do Radix não podem prender toques: o `ResponsivePanel` fechando põe `pointer-events: none` por `style` no
+  overlay e no painel (vence o `pointer-events: auto` inline do Radix). Se a pessoa já levou o foco a um controle de
+  fora durante a saída, o retorno de foco não o toma de volta. O `Select` real anima só a abertura
+  (`SELECT_CONTENT_CLASS`, sem `animate-out`), porque o Radix Select mantém a trava de toques fora dele enquanto o
+  conteúdo estiver montado, inclusive na saída: ele desmonta na hora e uma cópia só visual (`aria-hidden`, `inert`, sem
+  ids nem toques, `SELECT_EXIT_GHOST_CLASS`, com a mesma rolagem da raiz e do viewport) anima a saída no mesmo lugar e se remove no `animationend` (sem cópia com
+  movimento reduzido).
+- Painel cujo conteúdo depende de um dado que zera ao fechar (ex.: `item` → `null`) guarda o último dado para continuar
+  igual durante a saída (`ReviewItemSheet`), com `key` pela identidade do dado: abrir outro item antes do fim da saída
+  monta um editor novo (nada de texto pendente herdado).
+- Testes: o dublê `framerMotionMock` (`__tests__/helpers/framer-motion.tsx`) aceita `reducedMotion` e `recordProps`
+  (`data-motion` + `motionPropsOf`) para conferir o preset que chega ao nó animado nos dois modos.
 
 ## Formulários
 

@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { listItem } from "@/components/motion/presets"
+import { fadeUp, listItem } from "@/components/motion/presets"
+import { useShake } from "@/components/motion/useShake"
 import { planMerge, type MergeTarget } from "../merge"
 import { reviewItemSchema, type ReviewItem } from "../schemas"
 import type { PantryItemDto, PantrySubmissionDto } from "../types"
@@ -84,6 +85,8 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
     const save = useSavePantryReview()
     const cancel = useCancelPantrySubmission()
     const busy = save.isPending || cancel.isPending
+    /** Salvar falhou (o aviso sai no toast do hook): a barra de ações treme. */
+    const [actionsRef, shakeActions] = useShake()
     const targets = useMemo(() => reviewMergeTargets(drafts, existing), [drafts, existing])
     const incompletos = drafts.filter(incomplete).length
     const ready = drafts.length > 0 && incompletos === 0
@@ -96,14 +99,16 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
     const submit = () => {
         const items = drafts.map(draftToReviewItem)
         if (items.some((item) => item === null)) return
-        save.mutate({ id: submission.id, revisao: submission.revisao, itens: items as ReviewItem[] })
+        save.mutate({ id: submission.id, revisao: submission.revisao, itens: items as ReviewItem[] }, { onError: shakeActions })
     }
 
     return (
         <div ref={panelRef} tabIndex={-1} className="flex flex-1 flex-col gap-4 outline-none" data-testid="review-panel">
             <ReviewHeader summary={reviewSummary(drafts.length, incompletos)} hasIssues={incompletos > 0} />
             {drafts.length === 0 ? (
-                <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Nenhum item na conferência. Cancele para fazer um novo envio.</p>
+                <motion.p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground" variants={fadeUp} initial="hidden" animate="visible">
+                    Nenhum item na conferência. Cancele para fazer um novo envio.
+                </motion.p>
             ) : (
                 <ul className="grid grid-cols-1 gap-2 lg:grid-cols-[repeat(2,minmax(0,1fr))]">
                     <AnimatePresence initial={false}>
@@ -122,7 +127,7 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
                     </AnimatePresence>
                 </ul>
             )}
-            <ReviewActionBar ready={ready} busy={busy} saving={save.isPending} pendingIssues={drafts.length > 0 && !ready} onCancel={() => setConfirmCancel(true)} onSave={submit} />
+            <ReviewActionBar ready={ready} busy={busy} saving={save.isPending} pendingIssues={drafts.length > 0 && !ready} onCancel={() => setConfirmCancel(true)} onSave={submit} shakeRef={actionsRef} />
             <ReviewItemSheet
                 item={editingDraft}
                 photos={submission.fotos}
