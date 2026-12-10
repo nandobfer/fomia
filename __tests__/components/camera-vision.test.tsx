@@ -1,9 +1,9 @@
 /**
  * @vitest-environment happy-dom
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import type { Observation } from "@/lib/camera-vision/framing"
+import { AUTO_HOLD_MS, MAX_RESULT_AGE_MS, type Observation } from "@/lib/camera-vision/framing"
 import type { VisionRegion } from "@/lib/camera-vision/region"
 import { framerMotionMock } from "../helpers/framer-motion"
 
@@ -74,6 +74,8 @@ interface FakeBitmap {
     width: number
     height: number
     parent?: FakeBitmap
+    /** `performance.now()` da cópia do vídeo: a mesma hora do quadro (`frame.at`), feita no mesmo passo. */
+    createdAt: number
     close: import("vitest").Mock<() => void>
 }
 const bitmaps: FakeBitmap[] = []
@@ -88,6 +90,7 @@ const createBitmap = vi.fn(async (source: unknown, ...args: unknown[]) => {
         width: fromVideo ? (args[2] as number) : (options?.resizeWidth ?? 320),
         height: fromVideo ? (args[3] as number) : (options?.resizeHeight ?? 180),
         parent: fromVideo ? undefined : (source as FakeBitmap),
+        createdAt: performance.now(),
         close: vi.fn(),
     }
     bitmaps.push(bitmap)
@@ -215,15 +218,70 @@ describe("Câmera da foto com reconhecimento", () => {
         expect(rounded(lastCrop())).toEqual(rounded(rectToFrame(expandRect(RECT), FRAME)))
         cleanup()
 
+        // O objeto reconhecido sai do próprio quadro analisado.
+        expect((drawImage.mock.calls.at(-1)![0] as FakeBitmap).kind).toBe("full")
+        cleanup()
+
         engine.observation = () => seen(null)
         const second = setup()
         openCamera()
         await waitRunning()
-        await sleep(200)
+        // Uma análise recente sem objeto não prende a foto a um quadro anterior ao toque: sai o vídeo de agora.
+        await waitFor(() => expect(resolvedSources.length).toBeGreaterThan(0))
         fireEvent.click(shutter())
         await waitFor(() => expect(second.onAdd).toHaveBeenCalledTimes(1))
+        expect(drawImage.mock.calls.at(-1)![0]).toBeInstanceOf(HTMLVideoElement)
         expect(rounded(lastCrop())).toEqual(FRAME)
     })
+
+    it("análise que completaria a janela, mas chega mais de 1 s depois do quadro: cancela a contagem, sem vibração nem JPEG", async () => {
+        // Relógio controlado: cada quadro é copiado numa hora conhecida (`frame.at`) e o resultado chega quando o teste quer.
+        let clock = 0
+        const realNow = vi.spyOn(performance, "now").mockImplementation(() => clock)
+        onTestFinished(() => realNow.mockRestore())
+        let release: () => void = () => undefined
+        const held = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        let holdNext = false
+        // Depois da resposta atrasada, as análises seguintes ficam pendentes: a decisão observada é só a dela.
+        let frozen = false
+        engine.analyze = vi.fn(async (bitmap: FakeBitmap) => {
+            bitmap.close()
+            const observation = engine.observation!()
+            if (frozen) await new Promise<never>(() => undefined)
+            if (holdNext) {
+                holdNext = false
+                await held
+            }
+            resolvedSources.push(bitmap.parent!)
+            return { observation, ms: 5 }
+        })
+        engine.load = async () => ({ delegate: "CPU", analyze: engine.analyze })
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        // Quadros em 0, 100, …, 600 ms: a contagem começa em 100 ms e ainda não completou.
+        for (let k = 0; k <= 6; k++) {
+            clock = k * 100
+            await waitFor(() => expect(resolvedSources).toHaveLength(k + 1))
+        }
+        expect(screen.getByTestId("camera-countdown")).toBeTruthy()
+        expect(onAdd).not.toHaveBeenCalled()
+        // O quadro de 700 ms completaria os 600 ms, mas a resposta só chega em 1800 ms.
+        holdNext = true
+        clock = 100 + AUTO_HOLD_MS
+        await waitFor(() => expect(engine.analyze).toHaveBeenCalledTimes(8))
+        clock = 100 + AUTO_HOLD_MS + MAX_RESULT_AGE_MS + 100
+        frozen = true
+        act(() => release())
+        await waitFor(() => expect(resolvedSources).toHaveLength(8))
+        await waitFor(() => expect(screen.queryByTestId("camera-countdown")).toBeNull())
+        await sleep(50)
+        expect(vibrate).not.toHaveBeenCalled()
+        expect(toBlob).not.toHaveBeenCalled()
+        expect(onAdd).not.toHaveBeenCalled()
+    }, 10_000)
 
     it("foto de perto (tabela nutricional): sai sozinha com a área visível", async () => {
         engine.observation = () => seen(region({ rect: { x: 0, y: 0, width: 1, height: 1 }, coverage: 0.95, touchesEdge: true, closeUp: true }))

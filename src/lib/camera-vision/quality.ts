@@ -76,8 +76,6 @@ export function exposureOf(gray: ArrayLike<number>, width: number, height: numbe
 
 /** Contraste local (diferença para o vizinho da direita e o de baixo) a partir do qual o pixel tem detalhe. */
 export const MOTION_DETAIL_MIN = 24
-/** Menos pixels com detalhe que esta fração: a medida usa o quadro inteiro. */
-export const MOTION_MIN_DETAIL_FRACTION = 0.005
 
 /** Metade da resolução (média 2×2): um tremor de 1 px da mão vira meio pixel e pesa menos que o texto deslizando. */
 function halve(gray: ArrayLike<number>, width: number, height: number): { data: Float32Array; width: number; height: number } {
@@ -95,11 +93,40 @@ function halve(gray: ArrayLike<number>, width: number, height: number): { data: 
 
 const hasDetail = (gray: Float32Array, width: number, i: number) => Math.abs(gray[i + 1]! - gray[i]!) + Math.abs(gray[i + width]! - gray[i]!) >= MOTION_DETAIL_MIN
 
+/** Deslocamentos procurados entre os dois quadros, em pixels da meia resolução (até 8 px do quadro analisado). */
+export const MOTION_SEARCH_RADIUS = 4
+/** Deslocamento mínimo (meia resolução) que conta como conteúdo andando: 1 px é o tremor da mão. */
+export const MOTION_MIN_SHIFT = 2
+/** Abaixo desta diferença média no lugar, os quadros são iguais (só ruído do sensor): nem procura deslocamento. */
+export const MOTION_NOISE_FLOOR = 4
+/** Valor do movimento quando o conteúdo andou (deslocamento encontrado): o máximo da escala. */
+export const MOTION_SHIFTED = 255
+
+/** Diferença média nos pixels com detalhe entre `current` e `previous` deslocado de (dx, dy); `null` sem sobreposição. */
+function shiftCost(previous: Float32Array, current: Float32Array, width: number, height: number, detail: readonly number[], dx: number, dy: number): number | null {
+    let sum = 0
+    let count = 0
+    for (const i of detail) {
+        const x = i % width
+        const y = (i - x) / width
+        const px = x - dx
+        const py = y - dy
+        if (px < 0 || py < 0 || px >= width || py >= height) continue
+        sum += Math.abs(current[i]! - previous[py * width + px]!)
+        count++
+    }
+    return count ? sum / count : null
+}
+
 /**
- * Movimento do conteúdo entre dois quadros analisados seguidos (tons 0–255), medido só onde há detalhe (texto,
- * bordas) em um dos dois quadros: o papel liso não dilui a medida. Na foto de perto (nota comprida deslizando, mesmo
- * com poucas linhas sobre papel claro), é o que mostra que a imagem mudou com a área salva sendo a tela inteira. Sem
- * detalhe suficiente, vale a diferença média do quadro inteiro. `null` sem anterior ou com outro tamanho.
+ * Movimento do conteúdo entre dois quadros analisados seguidos, só onde há detalhe (texto, bordas) em um dos dois:
+ * o papel liso não dilui a medida, por menor que seja o detalhe (um traço só). Na foto de perto (nota comprida
+ * deslizando), é o que mostra que a imagem mudou com a área salva sendo a tela inteira.
+ *
+ * Primeiro a diferença média no lugar (tons 0–255, meia resolução). Acima do ruído, procura o deslocamento que
+ * melhor alinha os quadros (até `MOTION_SEARCH_RADIUS`): se o conteúdo andou `MOTION_MIN_SHIFT` ou mais — inclusive
+ * ao longo do próprio traço, quando só as pontas mudam —, devolve `MOTION_SHIFTED`. `null` (inconclusivo: não conta
+ * como parado) sem anterior, com outro tamanho ou sem nenhum pixel com detalhe.
  */
 export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLike<number>, width: number): number | null {
     if (!previous || previous.length !== current.length || !current.length || width < 2 || current.length % width) return null
@@ -107,22 +134,29 @@ export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLi
     if (height < 2) return null
     const a = halve(previous, width, height)
     const b = halve(current, width, height)
-    let detailSum = 0
-    let detailCount = 0
-    let sum = 0
-    for (let y = 0; y < b.height; y++) {
-        for (let x = 0; x < b.width; x++) {
+    const detail: number[] = []
+    for (let y = 0; y < b.height - 1; y++) {
+        for (let x = 0; x < b.width - 1; x++) {
             const i = y * b.width + x
-            const diff = Math.abs(b.data[i]! - a.data[i]!)
-            sum += diff
-            if (x < b.width - 1 && y < b.height - 1 && (hasDetail(a.data, b.width, i) || hasDetail(b.data, b.width, i))) {
-                detailSum += diff
-                detailCount++
+            if (hasDetail(a.data, b.width, i) || hasDetail(b.data, b.width, i)) detail.push(i)
+        }
+    }
+    if (!detail.length) return null
+    const still = shiftCost(a.data, b.data, b.width, b.height, detail, 0, 0)!
+    if (still <= MOTION_NOISE_FLOOR) return still
+    let best = still
+    let bestShift = 0
+    for (let dy = -MOTION_SEARCH_RADIUS; dy <= MOTION_SEARCH_RADIUS; dy++) {
+        for (let dx = -MOTION_SEARCH_RADIUS; dx <= MOTION_SEARCH_RADIUS; dx++) {
+            if (!dx && !dy) continue
+            const cost = shiftCost(a.data, b.data, b.width, b.height, detail, dx, dy)
+            if (cost !== null && cost < best) {
+                best = cost
+                bestShift = Math.max(Math.abs(dx), Math.abs(dy))
             }
         }
     }
-    const total = b.width * b.height
-    return detailCount >= total * MOTION_MIN_DETAIL_FRACTION ? detailSum / detailCount : sum / total
+    return bestShift >= MOTION_MIN_SHIFT ? MOTION_SHIFTED : still
 }
 
 export const isSharp = (sharpness: number) => sharpness >= SHARPNESS_MIN

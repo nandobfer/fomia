@@ -105,7 +105,8 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
         setCapturing(true)
         setCaptureFailed(false)
         try {
-            const recent = analyzed ?? (frame && performance.now() - frame.at <= MANUAL_REGION_MAX_AGE_MS ? frame : null)
+            // Manual: o quadro analisado só vale se reconheceu um objeto; sem objeto, a foto é o vídeo de agora.
+            const recent = analyzed ?? (frame?.observation.region && performance.now() - frame.at <= MANUAL_REGION_MAX_AGE_MS ? frame : null)
             const view = previewRef.current?.getBoundingClientRect()
             const visible = recent?.visible ?? visibleFrameRect({ videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: view?.width ?? 0, viewHeight: view?.height ?? 0, digitalZoom: zoom.digitalZoom })
             const target = visible ? captureTarget(recent?.observation.region ?? null, visible, subject) : null

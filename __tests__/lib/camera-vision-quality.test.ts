@@ -57,9 +57,22 @@ describe("movimento do conteúdo (foto de perto)", () => {
         expect(frameMotion(a, still, W)!).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
     })
 
-    it("sem anterior ou com outro tamanho: desconhecido", () => {
+    it("um traço só (bem abaixo de 0,5% do quadro) deslocado: o movimento é dele, não da média do papel", () => {
+        const width = 320
+        const height = 180
+        const page = (offset: number) => {
+            const data = new Float32Array(width * height)
+            for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) data[y * width + x] = x >= 140 + offset && x < 168 + offset && y >= 90 && y < 92 ? 40 : 190
+            return data
+        }
+        expect(frameMotion(page(0), page(4), width)!).toBeGreaterThan(CLOSE_UP_MOTION_MAX)
+        expect(frameMotion(page(0), page(0), width)).toBe(0)
+    })
+
+    it("sem anterior, com outro tamanho ou sem nenhum detalhe: desconhecido", () => {
         expect(frameMotion(null, stripes, W)).toBeNull()
         expect(frameMotion(new Float32Array(4), stripes, W)).toBeNull()
+        expect(frameMotion(gray(() => 190), gray(() => 191), W)).toBeNull()
     })
 })
 
