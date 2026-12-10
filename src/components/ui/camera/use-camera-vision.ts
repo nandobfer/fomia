@@ -63,8 +63,10 @@ export function useCameraVision({ videoRef, previewRef, model, active, paused, w
         }
     }, [model])
 
-    const ready = model && engine?.model === model ? engine.engine : null
-    const status: VisionStatus = !model ? "desligado" : failed === model ? "indisponivel" : ready ? "pronto" : "carregando"
+    const loaded = model && engine?.model === model ? engine.engine : null
+    const status: VisionStatus = !model ? "desligado" : failed === model ? "indisponivel" : loaded ? "pronto" : "carregando"
+    // Indisponível (inclusive depois de falhas seguidas na análise): nenhum quadro novo.
+    const ready = status === "pronto" ? loaded : null
 
     useEffect(() => {
         const video = videoRef.current

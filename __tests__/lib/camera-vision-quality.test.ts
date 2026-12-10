@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest"
+import { exposureOf, exposureOk, isSharp, laplacianVariance, toGray } from "@/lib/camera-vision/quality"
+
+/** Qualidade do quadro reduzido: nitidez (variância do Laplaciano) e exposição, no recorte do objeto. */
+
+const W = 64
+const H = 64
+const gray = (value: (x: number, y: number) => number) => {
+    const data = new Float32Array(W * H)
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) data[y * W + x] = value(x, y)
+    return data
+}
+/** Listras de 4 px: bordas nítidas. */
+const stripes = gray((x) => (Math.floor(x / 4) % 2 ? 230 : 30))
+/** Fora de foco: o mesmo contraste, mas só com transições suaves (onda de 32 px). */
+const blurred = gray((x) => 130 + 100 * Math.sin((2 * Math.PI * x) / 32))
+
+describe("nitidez", () => {
+    it("bordas nítidas têm variância alta; liso e borrado, baixa", () => {
+        const sharp = laplacianVariance(stripes, W, H)
+        expect(isSharp(sharp)).toBe(true)
+        expect(laplacianVariance(gray(() => 128), W, H)).toBe(0)
+        const soft = laplacianVariance(blurred, W, H)
+        expect(soft).toBeLessThan(sharp / 10)
+        expect(isSharp(soft)).toBe(false)
+    })
+
+    it("mede só no recorte do objeto", () => {
+        const half = gray((x, y) => (y < H / 2 ? (Math.floor(x / 4) % 2 ? 230 : 30) : 128))
+        expect(laplacianVariance(half, W, H, { x: 0, y: 0.55, width: 1, height: 0.45 })).toBe(0)
+        expect(isSharp(laplacianVariance(half, W, H, { x: 0, y: 0, width: 1, height: 0.45 }))).toBe(true)
+    })
+})
+
+describe("exposição", () => {
+    it("aceita a exposição média; recusa escura e estourada", () => {
+        expect(exposureOk(exposureOf(stripes, W, H))).toBe(true)
+        expect(exposureOk(exposureOf(gray(() => 12), W, H))).toBe(false)
+        expect(exposureOk(exposureOf(gray(() => 252), W, H))).toBe(false)
+        // Brilho médio aceitável, mas 30% dos pixels estourados (reflexo forte).
+        expect(exposureOk(exposureOf(gray((x) => (x < W * 0.3 ? 255 : 120)), W, H))).toBe(false)
+    })
+
+    it("tons de cinza a partir do RGBA", () => {
+        expect(Array.from(toGray([255, 255, 255, 255, 0, 0, 0, 255], 2, 1)).map(Math.round)).toEqual([255, 0])
+    })
+})

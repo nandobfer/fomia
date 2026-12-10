@@ -1,0 +1,339 @@
+/**
+ * @vitest-environment happy-dom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { Observation } from "@/lib/camera-vision/framing"
+import type { VisionRegion } from "@/lib/camera-vision/region"
+import { framerMotionMock } from "../helpers/framer-motion"
+
+/**
+ * Câmera da foto com reconhecimento (segmentador mockado): destaque sobre o objeto, foto automática recortada (com
+ * vibração), sem repetir o disparo, manual recortando o objeto ou a área visível, nota endireitada, pausa na captura e
+ * na pinça, movimento reduzido e a câmera da FOM-7 quando o modelo não carrega.
+ */
+
+const motion = vi.hoisted(() => ({ reduced: false }))
+vi.mock("framer-motion", () => framerMotionMock({ reducedMotion: () => motion.reduced }))
+
+const engine = vi.hoisted(() => ({
+    load: null as null | ((model: string) => Promise<unknown>),
+    observation: null as null | (() => Observation),
+    analyze: null as null | ReturnType<typeof import("vitest").vi.fn>,
+}))
+vi.mock("@/lib/camera-vision/engine", () => ({ loadVisionEngine: (model: string) => engine.load!(model) }))
+
+const { PhotoPicker } = await import("@/components/ui/photo-picker")
+const { captureTarget, expandRect, rectToFrame } = await import("@/lib/camera-vision/crop")
+const { warpSize } = await import("@/lib/camera-vision/perspective")
+
+const MIME = ["image/jpeg"]
+const FRAME = { x: 0, y: 0, width: 1920, height: 1080 }
+const RECT = { x: 0.2, y: 0.25, width: 0.6, height: 0.55 }
+const region = (extra: Partial<VisionRegion> = {}): VisionRegion => ({ rect: RECT, coverage: 0.3, touchesEdge: false, closeUp: false, quad: null, ...extra })
+const seen = (value: VisionRegion | null): Observation => ({ region: value, sharpness: 500, exposure: { mean: 120, clipped: 0 } })
+
+let tracks: { stop: ReturnType<typeof vi.fn> }[] = []
+const getUserMedia = vi.fn(async () => {
+    const track = { stop: vi.fn(), getCapabilities: () => ({}), getSettings: () => ({}), applyConstraints: vi.fn(async () => undefined) }
+    tracks.push(track)
+    const stream = new MediaStream()
+    Object.defineProperty(stream, "getTracks", { value: () => [track] })
+    Object.defineProperty(stream, "getVideoTracks", { value: () => [track] })
+    return stream
+})
+/** `toBlob` responde `null` (falha) enquanto houver falhas pedidas; guarda o tamanho do canvas de cada chamada. */
+let failBlobs = 0
+let holdBlob: ((release: () => void) => void) | null = null
+const blobCanvases: { width: number; height: number }[] = []
+const toBlob = vi.fn(function (this: HTMLCanvasElement, callback: BlobCallback) {
+    blobCanvases.push({ width: this.width, height: this.height })
+    const deliver = () => callback(failBlobs-- > 0 ? null : new Blob([new Uint8Array(10)], { type: "image/jpeg" }))
+    if (holdBlob) {
+        const wait = holdBlob
+        holdBlob = null
+        wait(deliver)
+    } else deliver()
+})
+const drawImage = vi.fn()
+const putImageData = vi.fn()
+const context = {
+    drawImage,
+    putImageData,
+    getImageData: (_x: number, _y: number, width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4), width, height }),
+    createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4), width, height }),
+}
+const vibrate = vi.fn()
+
+function setup(options: { subject?: "produto" | "nota"; vision?: boolean } = {}) {
+    const onAdd = vi.fn()
+    render(<PhotoPicker label={options.subject === "nota" ? "Nota fiscal" : "Embalagens"} mimeTypes={MIME} maxBytes={1000} photos={[]} onAdd={onAdd} onRemove={vi.fn()} cameraSubject={options.subject} cameraVision={options.vision === false ? null : { model: "magic-touch" }} />)
+    return { onAdd }
+}
+const openCamera = () => fireEvent.click(screen.getByRole("button", { name: /Câmera/ }))
+const shutter = () => screen.getByRole("button", { name: "Tirar foto" }) as HTMLButtonElement
+const waitRunning = () => waitFor(() => expect(shutter().disabled).toBe(false))
+const sleep = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+const analyzed = () => engine.analyze!.mock.calls.length
+/** Recorte desenhado da última foto (`drawImage(video, sx, sy, w, h, ...)`). */
+const lastCrop = () => {
+    const call = drawImage.mock.calls.at(-1)!
+    return { x: call[1], y: call[2], width: call[3], height: call[4] }
+}
+const rounded = (rect: { x: number; y: number; width: number; height: number }) => ({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) })
+
+describe("Câmera da foto com reconhecimento", () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        tracks = []
+        failBlobs = 0
+        holdBlob = null
+        blobCanvases.length = 0
+        motion.reduced = false
+        engine.observation = () => seen(region())
+        engine.analyze = vi.fn(async (bitmap: { close: () => void }) => {
+            bitmap.close()
+            return { observation: engine.observation!(), ms: 5 }
+        })
+        engine.load = async () => ({ delegate: "CPU", analyze: engine.analyze })
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [], getSupportedConstraints: () => ({}) } })
+        Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: async () => ({ state: "prompt" }) } })
+        Object.defineProperty(navigator, "vibrate", { configurable: true, value: vibrate })
+        Object.defineProperty(window, "isSecureContext", { configurable: true, value: true })
+        Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => 4 })
+        Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: vi.fn(async () => undefined) })
+        Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, get: () => 1920 })
+        Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, get: () => 1080 })
+        Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { configurable: true, value: () => context })
+        Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", { configurable: true, value: toBlob })
+        Object.defineProperty(globalThis, "createImageBitmap", { configurable: true, value: vi.fn(async () => ({ close: vi.fn(), width: 320, height: 180 })) })
+    })
+    afterEach(cleanup)
+
+    it("destaca o objeto reconhecido: borda sobre o retângulo, resto escurecido, e anuncia", async () => {
+        setup()
+        openCamera()
+        await waitRunning()
+        const frame = await screen.findByTestId("camera-highlight-frame")
+        expect(frame.style.left).toBe("20%")
+        expect(frame.style.top).toBe("25%")
+        expect(frame.style.width).toBe("60%")
+        expect(frame.className).toContain("border-primary")
+        expect(frame.getAttribute("data-pulse")).toBe("true")
+        expect(screen.getByTestId("camera-highlight-dim-top")).toBeTruthy()
+        expect(screen.getByTestId("camera-highlight").getAttribute("aria-hidden")).toBe("true")
+        expect(screen.getByRole("status").textContent).toMatch(/Produto reconhecido|Foto em instantes/)
+    })
+
+    it("bem enquadrado, mostra o anel, vibra e tira a foto sozinha só com o produto e a margem; fecha a câmera", async () => {
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-countdown")
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(vibrate).toHaveBeenCalledWith(30)
+        // Sem medida da prévia (happy-dom), a área visível é o quadro inteiro.
+        expect(rounded(lastCrop())).toEqual(rounded(rectToFrame(expandRect(RECT), FRAME)))
+        expect((onAdd.mock.calls[0]![0] as File[])[0]!.name).toMatch(/^camera-\d+\.jpg$/)
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    })
+
+    it("depois de um disparo (que falhou), não dispara de novo até o objeto sair e voltar à mira", async () => {
+        failBlobs = 1
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(toBlob).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(await screen.findByText("Não foi possível tirar a foto. Tente de novo.")).toBeTruthy()
+        await sleep(1200)
+        expect(toBlob).toHaveBeenCalledTimes(1)
+        expect(screen.queryByTestId("camera-countdown")).toBeNull()
+        // Sai da mira por mais de 400 ms e volta: arma de novo.
+        engine.observation = () => seen(null)
+        await waitFor(() => expect(screen.queryByTestId("camera-highlight")).toBeNull())
+        await sleep(700)
+        engine.observation = () => seen(region())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(toBlob).toHaveBeenCalledTimes(2)
+    }, 15_000)
+
+    it("objeto mal enquadrado (encostado na borda) é destacado, mas não dispara", async () => {
+        engine.observation = () => seen(region({ touchesEdge: true }))
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-highlight-frame")
+        await sleep(1200)
+        expect(screen.queryByTestId("camera-countdown")).toBeNull()
+        expect(onAdd).not.toHaveBeenCalled()
+    })
+
+    it("o manual recorta o objeto reconhecido; sem objeto, salva a área visível", async () => {
+        engine.observation = () => seen(region({ touchesEdge: true }))
+        const first = setup()
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-highlight-frame")
+        fireEvent.click(shutter())
+        await waitFor(() => expect(first.onAdd).toHaveBeenCalledTimes(1))
+        expect(rounded(lastCrop())).toEqual(rounded(rectToFrame(expandRect(RECT), FRAME)))
+        cleanup()
+
+        engine.observation = () => seen(null)
+        const second = setup()
+        openCamera()
+        await waitRunning()
+        await sleep(200)
+        fireEvent.click(shutter())
+        await waitFor(() => expect(second.onAdd).toHaveBeenCalledTimes(1))
+        expect(rounded(lastCrop())).toEqual(FRAME)
+    })
+
+    it("foto de perto (tabela nutricional): sai sozinha com a área visível", async () => {
+        engine.observation = () => seen(region({ rect: { x: 0, y: 0, width: 1, height: 1 }, coverage: 0.95, touchesEdge: true, closeUp: true }))
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(rounded(lastCrop())).toEqual(FRAME)
+    })
+
+    it("nota com os 4 cantos: pede os cantos ao reconhecimento e salva a nota endireitada", async () => {
+        const quad = [
+            { x: 0.27, y: 0.15 },
+            { x: 0.75, y: 0.18 },
+            { x: 0.73, y: 0.85 },
+            { x: 0.25, y: 0.82 },
+        ] as const
+        engine.observation = () => seen(region({ rect: { x: 0.25, y: 0.15, width: 0.5, height: 0.7 }, quad }))
+        const { onAdd } = setup({ subject: "nota" })
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(engine.analyze!.mock.calls[0]![1]).toBe(true)
+        expect(putImageData).toHaveBeenCalledTimes(1)
+        const target = captureTarget(engine.observation().region, FRAME, "nota")
+        const local = target.quad!.map((point) => ({ x: point.x - Math.round(target.crop.x), y: point.y - Math.round(target.crop.y) })) as unknown as Parameters<typeof warpSize>[0]
+        expect(blobCanvases[0]).toEqual(warpSize(local))
+        expect(screen.queryByRole("dialog", { name: "Nota fiscal: Câmera" })).toBeNull()
+    })
+
+    it("produto não pede os cantos", async () => {
+        setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(analyzed()).toBeGreaterThan(0))
+        expect(engine.analyze!.mock.calls[0]![1]).toBe(false)
+    })
+
+    it("pausa a análise durante a captura", async () => {
+        engine.observation = () => seen(null)
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(analyzed()).toBeGreaterThan(0))
+        let release: (() => void) | null = null
+        holdBlob = (deliver) => {
+            release = deliver
+        }
+        fireEvent.click(shutter())
+        await waitFor(() => expect(release).not.toBeNull())
+        await sleep(100)
+        const during = analyzed()
+        await sleep(400)
+        expect(analyzed()).toBe(during)
+        act(() => release!())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1))
+    })
+
+    it("pausa a análise e esconde o destaque durante a pinça", async () => {
+        setup({ vision: true })
+        engine.observation = () => seen(region({ touchesEdge: true }))
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-highlight-frame")
+        const preview = screen.getByTestId("camera-capture-preview")
+        const touch = (type: "pointerDown" | "pointerMove", id: number, x: number) => fireEvent[type](preview, { pointerId: id, clientX: x, clientY: 400, pointerType: "touch", button: 0, isPrimary: id === 1 })
+        touch("pointerDown", 1, 100)
+        touch("pointerDown", 2, 200)
+        touch("pointerMove", 2, 260)
+        await waitFor(() => expect(screen.queryByTestId("camera-highlight")).toBeNull())
+        const during = analyzed()
+        await sleep(300)
+        expect(analyzed()).toBe(during)
+    })
+
+    it("com movimento reduzido, a borda não pulsa", async () => {
+        motion.reduced = true
+        engine.observation = () => seen(region({ touchesEdge: true }))
+        setup()
+        openCamera()
+        await waitRunning()
+        const frame = await screen.findByTestId("camera-highlight-frame")
+        expect(frame.getAttribute("data-pulse")).toBeNull()
+    })
+
+    it("enquanto o modelo carrega, avisa sem bloquear: o manual tira a foto da área visível", async () => {
+        engine.load = () => new Promise(() => undefined)
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        expect(screen.getByTestId("camera-vision-preparing").textContent).toBe("Preparando reconhecimento…")
+        fireEvent.click(shutter())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1))
+        expect(rounded(lastCrop())).toEqual(FRAME)
+    })
+
+    it("sem suporte ao modelo, funciona como a câmera da FOM-7: sem aviso, sem destaque e o manual em destaque", async () => {
+        engine.load = async () => {
+            throw new Error("sem suporte")
+        }
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await sleep(200)
+        expect(screen.queryByRole("alert")).toBeNull()
+        expect(screen.queryByTestId("camera-vision-preparing")).toBeNull()
+        expect(screen.queryByTestId("camera-highlight")).toBeNull()
+        expect(shutter().getAttribute("data-discreet")).toBeNull()
+        fireEvent.click(shutter())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1))
+        expect(rounded(lastCrop())).toEqual(FRAME)
+    })
+
+    it("falhas seguidas na análise desligam o reconhecimento em silêncio", async () => {
+        engine.analyze = vi.fn(async () => {
+            throw new Error("falhou")
+        })
+        engine.load = async () => ({ delegate: "CPU", analyze: engine.analyze })
+        setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(analyzed()).toBeGreaterThanOrEqual(3))
+        await sleep(300)
+        const stopped = analyzed()
+        await sleep(300)
+        expect(analyzed()).toBe(stopped)
+        expect(screen.queryByRole("alert")).toBeNull()
+    })
+
+    it("o manual fica discreto com o reconhecimento ativo", async () => {
+        setup()
+        engine.observation = () => seen(region({ touchesEdge: true }))
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-highlight-frame")
+        expect(shutter().getAttribute("data-discreet")).toBe("true")
+    })
+
+    it("sem reconhecimento configurado, nenhum modelo é carregado", async () => {
+        const load = vi.fn(engine.load!)
+        engine.load = load
+        setup({ vision: false })
+        openCamera()
+        await waitRunning()
+        await sleep(100)
+        expect(load).not.toHaveBeenCalled()
+        expect(screen.getByRole("dialog").textContent).toContain("Aponte a câmera e toque em Tirar foto.")
+    })
+})

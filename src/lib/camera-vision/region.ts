@@ -41,6 +41,8 @@ export const EDGE_MARGIN = 0.02
 export const QUAD_AREA_TOLERANCE = 0.1
 export const QUAD_MIN_ANGLE = 45
 export const QUAD_MAX_ANGLE = 135
+/** Lado mais curto do quadrilátero em relação ao mais longo: abaixo disto, dois cantos são o mesmo (triângulo). */
+export const QUAD_MIN_SIDE_RATIO = 0.1
 
 /**
  * Limiar da máscara pelo método de Otsu (64 faixas), entre `MASK_THRESHOLD` e `MASK_THRESHOLD_MAX`. O MagicTouch
@@ -194,7 +196,8 @@ export function orderCorners<T extends { x: number; y: number }>(corners: readon
 
 /**
  * Quadrilátero do objeto (a nota fiscal): contorno → casca convexa → 4 vértices. `null` quando os cantos não são
- * confiáveis (ângulo fora de 45°–135° ou área diferente da do objeto em mais de 10%): o recorte fica retangular.
+ * confiáveis (lado degenerado, ângulo fora de 45°–135° ou área diferente da do objeto em mais de 10%): o recorte fica
+ * retangular.
  */
 export function quadFromComponent(component: MaskComponent, width: number, height: number): Quad | null {
     const boundary: Point[] = []
@@ -212,6 +215,8 @@ export function quadFromComponent(component: MaskComponent, width: number, heigh
     const hull = convexHull(boundary)
     if (hull.length < 4) return null
     const corners = reduceToFour(hull)
+    const sides = corners.map((corner, i) => Math.hypot(corners[(i + 1) % 4]![0] - corner[0], corners[(i + 1) % 4]![1] - corner[1]))
+    if (Math.min(...sides) < Math.max(...sides) * QUAD_MIN_SIDE_RATIO) return null
     for (let i = 0; i < 4; i++) {
         const angle = angleAt(corners[(i + 3) % 4]!, corners[i]!, corners[(i + 1) % 4]!)
         if (angle < QUAD_MIN_ANGLE || angle > QUAD_MAX_ANGLE) return null
