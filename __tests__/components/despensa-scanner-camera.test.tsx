@@ -97,7 +97,7 @@ const layoutPhone = (aimTop = 326) =>
     })
 
 /** Imagem que o canvas da nitidez devolve: barras nítidas ou lisa (conta como borrada). */
-const canvasImage = vi.hoisted(() => ({ sharp: false }))
+const canvasImage = vi.hoisted(() => ({ sharp: false, samples: 0 }))
 const sampleImage = (width: number, height: number) => {
     const data = new Uint8ClampedArray(width * height * 4)
     for (let i = 0; i < width * height; i++) {
@@ -110,7 +110,13 @@ const sampleImage = (width: number, height: number) => {
 const fakeCanvas = () =>
     Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
         configurable: true,
-        value: () => ({ drawImage: vi.fn(), getImageData: (_x: number, _y: number, width: number, height: number) => sampleImage(width, height) }),
+        value: () => ({
+            drawImage: vi.fn(),
+            getImageData: (_x: number, _y: number, width: number, height: number) => {
+                canvasImage.samples++
+                return sampleImage(width, height)
+            },
+        }),
     })
 const focusModeCalls = (mode: string) => tracks[0]!.applyConstraints.mock.calls.filter(([constraints]) => (constraints as { advanced: { focusMode?: string }[] }).advanced[0]?.focusMode === mode).length
 
@@ -132,6 +138,7 @@ describe("Câmera do escaneador", () => {
         Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, get: () => 1920 })
         Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { configurable: true, value: () => null })
         canvasImage.sharp = false
+        canvasImage.samples = 0
         window.history.replaceState(null, "", "/minha-despensa/escanear")
     })
     afterEach(() => {
@@ -396,6 +403,28 @@ describe("Câmera do escaneador", () => {
         expect(tapped).toHaveLength(1)
         // Continuando borrada, o automático volta depois do intervalo, contado a partir do toque.
         await act(() => vi.advanceTimersByTimeAsync(1000))
+        expect(focusModeCalls("manual")).toBe(2)
+    })
+
+    it("o automático espera a janela inteira do toque (reinício + 3 s no ponto): amostra entre 3.000 e 3.150 ms depois do toque não dispara", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        supported = { pointsOfInterest: true }
+        fakeCanvas()
+        layoutPhone()
+        renderScanner()
+        await waitRunning()
+        // Alinha com as amostras (a cada 300 ms): logo depois da 6ª (~1.800 ms), toca 250 ms depois (~2.050 ms).
+        while (canvasImage.samples < 6) await act(() => vi.advanceTimersByTimeAsync(10))
+        await act(() => vi.advanceTimersByTimeAsync(250))
+        tap(100, 200)
+        expect(focusModeCalls("manual")).toBe(1)
+        // Até a amostra de ~5.100 ms (3.050 ms depois do toque, ainda na janela de 3.150 ms): nada de automático.
+        await act(() => vi.advanceTimersByTimeAsync(3060))
+        expect(canvasImage.samples).toBe(17)
+        expect(focusModeCalls("manual")).toBe(1)
+        // Na amostra seguinte, já fora da janela e ainda borrada, o automático volta.
+        await act(() => vi.advanceTimersByTimeAsync(300))
         expect(focusModeCalls("manual")).toBe(2)
     })
 

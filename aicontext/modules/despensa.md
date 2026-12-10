@@ -702,9 +702,10 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
   sem leitura, o leitor reinicia a busca de foco sozinho no **centro real da mira** (que fica acima do centro da
   prévia, junto com o texto; `useTapToFocus().refocus(ponto)`: o mesmo caminho do toque, prévia → quadro → eixos do
   sensor, e o mesmo `manual` → `continuous`, sem anel), no máximo um a cada 3 s e nunca durante a pinça. Cada
-  leitura zera a contagem. O **toque tem prioridade**: tocar zera a contagem e conta como o último refoco
-  (`manualFocus`), então o automático não cancela a busca do ponto escolhido e só volta depois do intervalo, se
-  continuar borrada.
+  leitura zera a contagem. O **toque tem prioridade**: tocar (`manualFocus`) zera a contagem e bloqueia o automático
+  até o fim da janela do toque (`TAP_FOCUS_WINDOW_MS` = `FOCUS_RESTART_MS` + `FOCUS_HOLD_MS`, 3,15 s: o reinício da
+  busca e o tempo no ponto tocado, que só começa depois dele), então o automático não cancela o ponto escolhido nem a
+  volta dele ao centro; depois disso, se continuar borrada, volta.
   Parede lisa também conta como borrada (a dica aparece, sem dano). Sem canvas utilizável, nada dispara.
 - **Mensagem embaixo da mira** (`scannerInstruction`), por prioridade: borrada → "Muito perto…"; nenhum código no
   quadro por `SCANNER_HINT_MS` (4 s) → "Não leu? Afaste o celular: esta câmera foca a partir de ~N cm." (N =
