@@ -307,6 +307,19 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(getUserMedia).toHaveBeenCalledTimes(1)
     })
 
+    it("fechar enquanto a lente exigida é avaliada não faz a segunda tentativa", async () => {
+        let rejectExact: (error: Error) => void = () => undefined
+        getUserMedia.mockImplementationOnce(() => new Promise<MediaStream>((_, reject) => (rejectExact = reject)))
+        setup()
+        openCamera()
+        await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        await act(async () => rejectExact(overconstrained()))
+        expect(getUserMedia).toHaveBeenCalledTimes(1)
+        expect(tracks).toEqual([])
+    })
+
     it("a foto ainda codificando ao fechar não é enviada nem fecha a nova abertura", async () => {
         const { onAdd } = setup()
         let finishOld: () => void = () => undefined

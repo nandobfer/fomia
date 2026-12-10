@@ -41,13 +41,16 @@ const LENS_UNAVAILABLE = new Set(["OverconstrainedError", "NotFoundError"])
  * Abre a câmera da foto na lente pedida. Primeiro exige a lente (`exact`): com `ideal`, o navegador pesa a lente junto
  * com a resolução e pode entregar a frontal quando ela chega mais perto de 4K. Sem essa lente (webcam do desktop,
  * aparelho de uma câmera só, navegador sem `facingMode`), relaxa para `ideal` e recebe a câmera que houver.
+ * `stillWanted` é consultado logo antes da segunda tentativa: se quem pediu já desistiu (fechou, trocou de lente), não
+ * chama o `getUserMedia` de novo (nem pedido de permissão, nem câmera acesa) e rejeita com `AbortError`.
  */
-export async function openCameraStream(facing: CameraFacing): Promise<MediaStream> {
+export async function openCameraStream(facing: CameraFacing, stillWanted: () => boolean = () => true): Promise<MediaStream> {
     try {
         return await navigator.mediaDevices.getUserMedia(photoConstraints(facing, "exact"))
     } catch (error) {
         const name = typeof error === "object" && error !== null && "name" in error ? String((error as { name: unknown }).name) : ""
         if (!LENS_UNAVAILABLE.has(name)) throw error
+        if (!stillWanted()) throw new DOMException("A abertura da câmera foi cancelada.", "AbortError")
         return navigator.mediaDevices.getUserMedia(photoConstraints(facing, "ideal"))
     }
 }

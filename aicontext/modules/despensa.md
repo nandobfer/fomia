@@ -326,7 +326,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })`. Com `ideal`, o navegador
   pesaria a lente junto com a resolução e poderia entregar a frontal. Só quando a lente não existe
   (`OverconstrainedError` ou `NotFoundError`: webcam, aparelho de uma câmera) a segunda tentativa relaxa para
-  `facingMode: { ideal }` e recebe a câmera que houver; permissão negada não tenta de novo. A lente vive dentro do
+  `facingMode: { ideal }` e recebe a câmera que houver; permissão negada não tenta de novo, nem a abertura que já
+  foi fechada ou trocada de lente enquanto a primeira tentativa era avaliada (`openCameraStream(facing, stillWanted)`). A lente vive dentro do
   conteúdo do diálogo, que ganha uma `key` nova a cada abertura: fechar com a frontal e reabrir volta à traseira.
   Nada é guardado entre aberturas.
 - **Tela:** tela cheia preta com a prévia (sem espelhar), "Fechar câmera", "Tirar foto" (habilitado só quando a

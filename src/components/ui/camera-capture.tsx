@@ -87,7 +87,7 @@ function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, facing: C
         }
         void (async () => {
             try {
-                const opened = await openCameraStream(facing)
+                const opened = await openCameraStream(facing, () => !stopped)
                 // Resposta atrasada (lente trocada, diálogo fechado, aba oculta): descarta sem exibir.
                 if (stopped) {
                     opened.getTracks().forEach((track) => track.stop())
