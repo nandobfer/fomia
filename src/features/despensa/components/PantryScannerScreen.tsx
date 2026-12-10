@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { CameraDiagnostics, useCameraDiagnostics } from "@/components/ui/camera/camera-diagnostics"
 import { CameraFocusRing } from "@/components/ui/camera/camera-focus-ring"
 import { CameraZoomBadge } from "@/components/ui/camera/camera-zoom-badge"
-import { useCameraGestures } from "@/components/ui/camera/use-camera-gestures"
+import { useCameraGestures, type GesturePoint } from "@/components/ui/camera/use-camera-gestures"
 import { useCameraZoom } from "@/components/ui/camera/use-camera-zoom"
 import { useTapToFocus } from "@/components/ui/camera/use-tap-focus"
 import { isDeviceOffline, networkErrorMessage, OFFLINE_ERROR_MESSAGE } from "@/lib/api"
@@ -33,6 +33,14 @@ interface ScannerOpening {
     track: MediaStreamTrack
     zoom: number
     minFocus: number | null
+}
+
+/** Centro da mira como ponto da prévia (o formato do toque); `null` sem as medidas. */
+function aimCenter(preview: HTMLElement | null, aim: HTMLElement | null): GesturePoint | null {
+    const view = preview?.getBoundingClientRect()
+    const box = aim?.getBoundingClientRect()
+    if (!view || !box || !(view.width > 0) || !(box.width > 0)) return null
+    return { x: box.left - view.left + box.width / 2, y: box.top - view.top + box.height / 2, width: view.width, height: view.height }
 }
 
 /**
@@ -144,8 +152,24 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
         digitalZoom.current = zoom.digitalZoom
     }, [zoom.digitalZoom])
     const focus = useTapToFocus({ videoRef, track: camera.track, digitalZoom: zoom.digitalZoom })
+    const sharpness = useScannerSharpness({
+        videoRef,
+        previewRef,
+        aimRef,
+        digitalZoom,
+        running: camera.running,
+        reads,
+        pinching: useCallback(() => pinchingNow.current, []),
+        // No centro real da mira (que fica acima do centro da prévia, junto com o texto), pelo mesmo caminho do toque.
+        onRefocus: () => focus.refocus(aimCenter(previewRef.current, aimRef.current)),
+    })
     const gestures = useCameraGestures({
-        onTap: (point) => camera.running && focus.onTap(point),
+        onTap: (point) => {
+            if (!camera.running) return
+            // O toque tem prioridade: o refoco automático não cancela a busca do ponto escolhido.
+            sharpness.manualFocus()
+            focus.onTap(point)
+        },
         onDoubleTap: () => camera.running && zoom.reset(),
         onPinchStart: () => {
             if (!camera.running) return
@@ -158,16 +182,6 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
             pinchingNow.current = false
             if (camera.running) zoom.end()
         },
-    })
-    const sharpness = useScannerSharpness({
-        videoRef,
-        previewRef,
-        aimRef,
-        digitalZoom,
-        running: camera.running,
-        reads,
-        pinching: useCallback(() => pinchingNow.current, []),
-        onRefocus: () => focus.refocus(),
     })
 
     // Dica de distância: câmera ligada e nenhum código no quadro por `SCANNER_HINT_MS`; cada leitura recomeça a espera.

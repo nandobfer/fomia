@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { viewPointToFrame } from "@/lib/camera-frame"
 import { SCANNER_BLUR_SCORE, SHARPNESS_SAMPLE_WIDTH, focusScore } from "@/lib/camera-sharpness"
 
@@ -45,12 +45,15 @@ function aimCrop(video: HTMLVideoElement, preview: HTMLElement | null, aim: HTML
  * Nitidez do recorte da mira, medida a cada `SHARPNESS_SAMPLE_MS` enquanto o leitor está ligado (`focusScore` sobre o
  * recorte reduzido a `SHARPNESS_SAMPLE_WIDTH` px). Abaixo de `SCANNER_BLUR_SCORE` por `SCANNER_BLUR_HINT_MS`, `blurry`
  * liga ("Muito perto"); por `SCANNER_REFOCUS_MS` sem leitura e fora da pinça, chama `onRefocus` (no máximo um a cada
- * `SCANNER_REFOCUS_GAP_MS`). Uma leitura zera a contagem. Sem canvas utilizável, a nota é `null` e nada dispara.
- * `score` guarda a última nota, para o painel de diagnóstico.
+ * `SCANNER_REFOCUS_GAP_MS`). Uma leitura zera a contagem. O foco por toque tem prioridade: `manualFocus` (chamado no
+ * toque) zera a contagem e conta como o último refoco, então o automático não cancela o ponto escolhido durante a
+ * busca dele. Sem canvas utilizável, a nota é `null` e nada dispara. `score` guarda a última nota, para o painel.
  */
 export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom, running, reads, pinching, onRefocus }: ScannerSharpnessOptions) {
     const [blurry, setBlurry] = useState(false)
     const score = useRef<number | null>(null)
+    /** Início do borrão atual e o último refoco (automático ou por toque). */
+    const marks = useRef<{ lowSince: number | null; lastRefocus: number }>({ lowSince: null, lastRefocus: Number.NEGATIVE_INFINITY })
     const latest = useRef({ reads, pinching, onRefocus })
     useEffect(() => {
         latest.current = { reads, pinching, onRefocus }
@@ -60,8 +63,8 @@ export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom,
         if (!running) return
         let canvas: HTMLCanvasElement | null = null
         let context: CanvasRenderingContext2D | null = null
-        let lowSince: number | null = null
-        let lastRefocus = Number.NEGATIVE_INFINITY
+        const mark = { lowSince: null as number | null, lastRefocus: Number.NEGATIVE_INFINITY }
+        marks.current = mark
         let seenReads = latest.current.reads
         let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -90,17 +93,17 @@ export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom,
             const now = Date.now()
             if (latest.current.reads !== seenReads) {
                 seenReads = latest.current.reads
-                lowSince = null
+                mark.lowSince = null
             }
             if (value === null || value >= SCANNER_BLUR_SCORE) {
-                lowSince = null
+                mark.lowSince = null
                 setBlurry(false)
             } else {
-                lowSince ??= now
-                const low = now - lowSince
+                mark.lowSince ??= now
+                const low = now - mark.lowSince
                 setBlurry(low >= SCANNER_BLUR_HINT_MS)
-                if (low >= SCANNER_REFOCUS_MS && now - lastRefocus >= SCANNER_REFOCUS_GAP_MS && !latest.current.pinching()) {
-                    lastRefocus = now
+                if (low >= SCANNER_REFOCUS_MS && now - mark.lastRefocus >= SCANNER_REFOCUS_GAP_MS && !latest.current.pinching()) {
+                    mark.lastRefocus = now
                     latest.current.onRefocus()
                 }
             }
@@ -114,5 +117,10 @@ export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom,
         }
     }, [running, videoRef, previewRef, aimRef, digitalZoom])
 
-    return { blurry: running && blurry, score }
+    const manualFocus = useCallback(() => {
+        marks.current.lowSince = null
+        marks.current.lastRefocus = Date.now()
+    }, [])
+
+    return { blurry: running && blurry, score, manualFocus }
 }

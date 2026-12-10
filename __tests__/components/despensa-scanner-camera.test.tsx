@@ -88,11 +88,11 @@ const rect = (left: number, top: number, width: number, height: number) => ({ x:
  * Medidas de um celular em retrato antes da abertura: prévia 390×844 e mira 342 px (px-6). Com o quadro 1080×1920, a
  * mira cobre ~72% da largura do quadro.
  */
-const layoutPhone = () =>
+const layoutPhone = (aimTop = 326) =>
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
         const id = this.getAttribute("data-testid")
         if (id === "scanner-preview") return rect(0, 0, 390, 844)
-        if (id === "scanner-frame") return rect(24, 326, 342, 192)
+        if (id === "scanner-frame") return rect(24, aimTop, 342, 192)
         return rect(0, 0, 0, 0)
     })
 
@@ -295,19 +295,22 @@ describe("Câmera do escaneador", () => {
         expect(instruction()).toBe(SCANNER_INSTRUCTION)
     })
 
-    it("lente que foca a partir de 20 cm: abre no zoom em que o código enche a mira a ~26 cm (2,3×, não 2×) e o duplo toque volta a ele", async () => {
+    it("lente que foca a partir de 20 cm: abre no zoom em que o código enche a mira inteira a ~26 cm (3,8×, não 2×) e o duplo toque volta a ele", async () => {
         capabilities = { zoom: { min: 1, max: 10, step: 0.1 }, focusDistance: { min: 0.2, max: 10 } }
         supported = { zoom: true }
         layoutPhone()
         renderScanner()
         await waitRunning()
-        await waitFor(() => expect(zoomCalls()).toEqual([{ advanced: [{ zoom: 2.3 }] }]))
+        // O passo de 0,1 do sensor deixa a soma em ponto flutuante (1 + 28 × 0,1): confere com folga.
+        const zooms = () => zoomCalls().map((call) => call.advanced[0]!.zoom!)
+        await waitFor(() => expect(zooms()).toHaveLength(1))
+        expect(zooms()[0]).toBeCloseTo(3.8, 6)
         pinch(2)
-        await waitFor(() => expect(zoomCalls().at(-1)).toEqual({ advanced: [{ zoom: 4.6 }] }))
+        await waitFor(() => expect(zooms().at(-1)).toBeCloseTo(7.6, 6))
         tap(50, 50)
         tap(52, 52)
         await nextFrame()
-        await waitFor(() => expect(zoomCalls().at(-1)).toEqual({ advanced: [{ zoom: 2.3 }] }))
+        await waitFor(() => expect(zooms().at(-1)).toBeCloseTo(3.8, 6))
     })
 
     it("dica de distância com a distância mínima de foco conhecida diz os centímetros", async () => {
@@ -346,6 +349,53 @@ describe("Câmera do escaneador", () => {
         // Passou dos 4 s sem leitura: fica a dica de distância (nítida não é leitura).
         expect(instruction()).toBe(scannerDistanceHint(20))
         await act(() => vi.advanceTimersByTimeAsync(4000))
+        expect(focusModeCalls("manual")).toBe(2)
+    })
+
+    it("o refoco automático mira o centro real da mira (acima do centro da prévia), pelo mesmo caminho do toque", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        supported = { pointsOfInterest: true }
+        fakeCanvas()
+        // Mira de 192 px a partir de y=200: centro em y=296 de 844 (o centro da prévia é 422).
+        layoutPhone(200)
+        renderScanner()
+        await waitRunning()
+        await act(() => vi.advanceTimersByTimeAsync(2700))
+        expect(focusModeCalls("manual")).toBe(1)
+        const points = tracks[0]!.applyConstraints.mock.calls
+            .map(([constraints]) => (constraints as { advanced: { focusMode?: string; pointsOfInterest?: { x: number; y: number }[] }[] }).advanced[0]!)
+            .filter((set) => set.focusMode === "continuous" && set.pointsOfInterest)
+        expect(points).toHaveLength(1)
+        // Sem zoom do sensor, a prévia está em 2× digitais: o ponto da tela cai na metade central do quadro.
+        expect(points[0]!.pointsOfInterest![0]!.x).toBeCloseTo(0.5, 3)
+        expect(points[0]!.pointsOfInterest![0]!.y).toBeCloseTo(0.25 + 0.5 * (296 / 844), 3)
+        expect(points[0]!.pointsOfInterest![0]!.y).toBeLessThan(0.49)
+    })
+
+    it("toque logo antes do refoco automático tem prioridade: o automático não cancela o ponto escolhido", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        supported = { pointsOfInterest: true }
+        fakeCanvas()
+        layoutPhone()
+        renderScanner()
+        await waitRunning()
+        await act(() => vi.advanceTimersByTimeAsync(1900))
+        expect(focusModeCalls("manual")).toBe(0)
+        tap(100, 200)
+        expect(focusModeCalls("manual")).toBe(1)
+        // A busca do ponto tocado (manual → contínuo com o ponto → centro em 3 s) corre sem o automático no meio.
+        await act(() => vi.advanceTimersByTimeAsync(2500))
+        expect(focusModeCalls("manual")).toBe(1)
+        const tapped = tracks[0]!.applyConstraints.mock.calls.filter(([constraints]) => {
+            // O ponto tocado (x=100 de 390) fica à esquerda do centro do quadro; o centro da mira fica em x=0,5.
+            const point = (constraints as { advanced: { pointsOfInterest?: { x: number }[] }[] }).advanced[0]?.pointsOfInterest?.[0]
+            return point !== undefined && point.x < 0.45
+        })
+        expect(tapped).toHaveLength(1)
+        // Continuando borrada, o automático volta depois do intervalo, contado a partir do toque.
+        await act(() => vi.advanceTimersByTimeAsync(1000))
         expect(focusModeCalls("manual")).toBe(2)
     })
 

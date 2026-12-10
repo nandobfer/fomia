@@ -3,7 +3,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
-import { CameraDiagnostics, cameraDiagnosticsLines, useCameraDiagnostics } from "@/components/ui/camera/camera-diagnostics"
+import { CameraDiagnostics, cameraDiagnosticsLines, classifyCameras, useCameraDiagnostics } from "@/components/ui/camera/camera-diagnostics"
 
 /** Painel `?diagnostico=camera`: o que o navegador entregou (foco, zoom, câmeras) e os números do app. */
 
@@ -23,7 +23,7 @@ describe("Painel de diagnóstico da câmera", () => {
 
     it("linhas: câmera, resolução, foco efetivo e faixa, foco mínimo usado, zoom do sensor, números do app e traseiras", () => {
         const track = fakeTrack({ width: 1920, height: 1080, focusMode: "manual", focusDistance: 0.3, zoom: 2.3 }, { focusMode: ["continuous", "manual"], focusDistance: { min: 0.15, max: 10, step: 0.01 }, zoom: { min: 1, max: 10, step: 0.1 } })
-        const lines = cameraDiagnosticsLines(track, ["camera2 0, facing back"], { "zoom de abertura": "1.7×" })
+        const lines = cameraDiagnosticsLines(track, { back: ["camera2 0, facing back"], unknown: [] }, { "zoom de abertura": "1.7×" })
         expect(lines).toEqual([
             "câmera: camera2 0, facing back",
             "resolução: 1920×1080",
@@ -38,9 +38,23 @@ describe("Painel de diagnóstico da câmera", () => {
     })
 
     it("sem track: câmera desligada; foco mínimo implausível não é usado", () => {
-        expect(cameraDiagnosticsLines(null, [], {})).toEqual(["Câmera desligada"])
-        const lines = cameraDiagnosticsLines(fakeTrack({}, { focusDistance: { min: 0, max: 10 } }), [], {})
+        expect(cameraDiagnosticsLines(null, { back: [], unknown: [] }, {})).toEqual(["Câmera desligada", "traseiras (0): —"])
+        const lines = cameraDiagnosticsLines(fakeTrack({}, { focusDistance: { min: 0, max: 10 } }), { back: [], unknown: [] }, {})
         expect(lines).toContain("foco mínimo usado: —")
+    })
+
+    it("câmeras: frontal identificada não conta como traseira; sem orientação no rótulo vai à parte", () => {
+        const front = classifyCameras([{ kind: "videoinput", label: "camera2 1, facing front", deviceId: "f" }])
+        expect(front).toEqual({ back: [], unknown: [] })
+        expect(cameraDiagnosticsLines(null, front, {})).toContain("traseiras (0): —")
+        const mixed = classifyCameras([
+            { kind: "videoinput", label: "camera2 1, facing front", deviceId: "f" },
+            { kind: "videoinput", label: "camera2 0, facing back", deviceId: "b" },
+            { kind: "videoinput", label: "", deviceId: "abcdef123456" },
+            { kind: "audioinput", label: "Microfone", deviceId: "m" },
+        ])
+        expect(mixed).toEqual({ back: ["camera2 0, facing back"], unknown: ["abcdef12"] })
+        expect(cameraDiagnosticsLines(null, mixed, {})).toEqual(["Câmera desligada", "traseiras (1): camera2 0, facing back", "orientação desconhecida (1): abcdef12"])
     })
 
     it("só aparece com ?diagnostico=camera e não recebe toques", async () => {

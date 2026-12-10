@@ -10,6 +10,8 @@ import {
     focusRestartConstraints,
     minFocusDistanceOf,
     photoConstraints,
+    SCANNER_FOCUS_MARGIN,
+    scannerFillDistance,
     scannerOpeningZoom,
     sensorPointOf,
     sensorRotation,
@@ -195,9 +197,23 @@ describe("zoom de abertura do leitor pela distância mínima de foco", () => {
     // Mira cobrindo 72% da largura do quadro (parte visível 82% × mira 88% da prévia).
     const frameFraction = 0.72
 
-    it("foco mínimo de 15 cm abre em ~1,7× e de 25 cm em ~2,8×: quanto mais longe a lente foca, mais zoom", () => {
-        expect(scannerOpeningZoom({ minFocus: 0.15, frameFraction, sensorMax: 10 })).toBe(1.7)
-        expect(scannerOpeningZoom({ minFocus: 0.25, frameFraction, sensorMax: 10 })).toBe(2.8)
+    it("foco mínimo de 12 cm abre em 2,3× e de 15 cm em 2,9×: quanto mais longe a lente foca, mais zoom", () => {
+        expect(scannerOpeningZoom({ minFocus: 0.12, frameFraction, sensorMax: 10 })).toBe(2.3)
+        expect(scannerOpeningZoom({ minFocus: 0.15, frameFraction, sensorMax: 10 })).toBe(2.9)
+    })
+
+    it("o código enche a mira inteira na distância de leitura (1,3× o foco mínimo), nunca mais perto", () => {
+        for (const minFocus of [0.1, 0.12, 0.15, 0.2]) {
+            const zoom = scannerOpeningZoom({ minFocus, frameFraction, sensorMax: 10 })
+            expect(zoom).toBeLessThan(4)
+            expect(scannerFillDistance({ zoom, frameFraction })).toBeGreaterThanOrEqual(minFocus * SCANNER_FOCUS_MARGIN)
+        }
+    })
+
+    it("com o teto abaixo do necessário, a mira cheia fica mais perto que a distância de leitura (o limite que a dica cobre)", () => {
+        const capped = scannerOpeningZoom({ minFocus: 0.4, frameFraction, sensorMax: 2 })
+        expect(capped).toBe(2)
+        expect(scannerFillDistance({ zoom: capped, frameFraction })).toBeLessThan(0.4)
     })
 
     it("fica limitado ao máximo do sensor, a 4× e, sem zoom do sensor, a 2× digitais", () => {
@@ -214,8 +230,8 @@ describe("zoom de abertura do leitor pela distância mínima de foco", () => {
     })
 
     it("mira maior (mais quadro coberto) pede zoom proporcionalmente maior", () => {
-        const small = scannerOpeningZoom({ minFocus: 0.25, frameFraction: 0.45, sensorMax: 10 })
-        const large = scannerOpeningZoom({ minFocus: 0.25, frameFraction: 0.9, sensorMax: 10 })
+        const small = scannerOpeningZoom({ minFocus: 0.15, frameFraction: 0.45, sensorMax: 10 })
+        const large = scannerOpeningZoom({ minFocus: 0.15, frameFraction: 0.9, sensorMax: 10 })
         expect(large / small).toBeCloseTo(2, 0)
         expect(large).toBeGreaterThan(small)
     })

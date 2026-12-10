@@ -678,24 +678,33 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
   `getUserMedia` entrega uma lente só (o app nativo troca sozinho para a ultra-angular perto; a Web não). Com a mira
   grande, a pessoa aproximava até o código enchê-la e caía abaixo dessa distância. Por isso o **zoom de abertura é
   calculado pela lente** (`scannerOpeningZoom`, em `src/lib/camera.ts`): o zoom em que um EAN-13
-  (`BARCODE_WIDTH_M` = 37 mm) enche `SCANNER_FILL` (60%) da mira com o celular a `minFocus × SCANNER_FOCUS_MARGIN`
-  (1,3). Entram a distância mínima de foco (`minFocusDistanceOf`: `focusDistance.min` do track, que o Chromium já
+  (`BARCODE_WIDTH_M` = 37 mm) enche **a mira inteira** (`SCANNER_FILL` = 1, o enquadramento que a tela pede) com o
+  celular a `minFocus × SCANNER_FOCUS_MARGIN` (1,3). Com uma fração menor, quem enchesse a mira chegaria mais perto
+  que a distância de leitura (com 60%, a ~0,78× o foco mínimo, fora da faixa de foco). `scannerFillDistance` dá a
+  distância em que o código enche a mira com um zoom. Entram a distância mínima de foco (`minFocusDistanceOf`: `focusDistance.min` do track, que o Chromium já
   entrega em metros como `1 / LENS_INFO_MINIMUM_FOCUS_DISTANCE`; só vale entre 0,03 e 0,6 m, porque lente de foco fixo
   dá 0 e lente não calibrada dá valor sem sentido), a fração do quadro que a mira cobre na tela (parte visível do
   quadro × largura da mira na prévia, medidas no DOM quando o track chega, pelo `onTrack` do `useBarcodeScanner`, no
   mesmo lote do track) e `FRAME_WIDTH_PER_METER` (0,75: largura do quadro a 1× por metro, campo de visão típico da
   lente principal; **valor de partida, a calibrar no aparelho**). Fica entre 1× e o teto (máximo do sensor e
-  `SCANNER_MAX_OPENING_ZOOM` = 4×; sem zoom do sensor, 2×), arredondado a 0,1. Sem a distância mínima ou sem as
-  medidas, abre nos 2× de reserva (`SCANNER_DEFAULT_OPENING_ZOOM`). Exemplo (prévia 390×844, quadro 1080×1920): foco
-  mínimo de 15 cm → 1,7×; de 20 cm → 2,3×; de 25 cm → 2,8×. Assim **a mira só fica cheia onde a lente foca**. O
+  `SCANNER_MAX_OPENING_ZOOM` = 4×; sem zoom do sensor, 2×), arredondado para cima a 0,1 (a mira enche um pouco mais
+  longe, nunca mais perto). Sem a distância mínima ou sem as medidas, abre nos 2× de reserva
+  (`SCANNER_DEFAULT_OPENING_ZOOM`). Exemplo (prévia 390×844, quadro 1080×1920): foco mínimo de 12 cm → 2,3×; de
+  15 cm → 2,9×; de 20 cm → 3,8×; de 25 cm → teto de 4×. Assim **a mira só fica cheia onde a lente foca**; quando o
+  teto impede o zoom necessário, a mira cheia fica mais perto que a distância de leitura, e aí valem o "Muito perto"
+  e a dica de distância. O
   detector continua lendo o quadro inteiro em resolução nativa, mas só vale o código que a pessoa vê (ver "Leitura").
 - **Nitidez e refoco automático** (`useScannerSharpness`, `focusScore` em `src/lib/camera-sharpness.ts`): a Web não
   informa o estado do foco, então a cada 300 ms o recorte da mira (mesma geometria da prévia: cover e zoom digital)
   é reduzido a 160 px num canvas e medido: variância do Laplaciano dividida pela variância dos tons (não muda com
   brilho nem contraste; imagem sem contraste, desvio < 6, vale 0). Abaixo de `SCANNER_BLUR_SCORE` (0,08, **a calibrar
   no aparelho**) por 1,5 s, a instrução vira "Muito perto: afaste o celular até a imagem ficar nítida."; por 2 s
-  sem leitura, o leitor reinicia a busca de foco sozinho no centro (`useTapToFocus().refocus`: o mesmo `manual` →
-  `continuous` do toque, sem anel), no máximo um a cada 3 s e nunca durante a pinça. Cada leitura zera a contagem.
+  sem leitura, o leitor reinicia a busca de foco sozinho no **centro real da mira** (que fica acima do centro da
+  prévia, junto com o texto; `useTapToFocus().refocus(ponto)`: o mesmo caminho do toque, prévia → quadro → eixos do
+  sensor, e o mesmo `manual` → `continuous`, sem anel), no máximo um a cada 3 s e nunca durante a pinça. Cada
+  leitura zera a contagem. O **toque tem prioridade**: tocar zera a contagem e conta como o último refoco
+  (`manualFocus`), então o automático não cancela a busca do ponto escolhido e só volta depois do intervalo, se
+  continuar borrada.
   Parede lisa também conta como borrada (a dica aparece, sem dano). Sem canvas utilizável, nada dispara.
 - **Mensagem embaixo da mira** (`scannerInstruction`), por prioridade: borrada → "Muito perto…"; nenhum código no
   quadro por `SCANNER_HINT_MS` (4 s) → "Não leu? Afaste o celular: esta câmera foca a partir de ~N cm." (N =
@@ -708,7 +717,9 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
   `src/components/ui/camera/camera-diagnostics.tsx`; também na câmera da foto): caixa em texto mono abaixo da barra
   do topo (`pointer-events-none`, área segura), atualizada a cada 500 ms, com o rótulo da câmera, a resolução
   efetiva, `focusMode` efetivo e os modos, `focusDistance` (atual e faixa), o foco mínimo usado, o zoom do sensor
-  (efetivo e faixa), `pointsOfInterest`, as câmeras traseiras do `enumerateDevices` e, no leitor, o zoom de abertura,
+  (efetivo e faixa), `pointsOfInterest`, as câmeras do `enumerateDevices` por rótulo (`classifyCameras`: traseiras
+  identificadas; frontais identificadas ficam de fora; sem orientação no rótulo, numa linha à parte) e, no leitor, o
+  zoom de abertura,
   o zoom atual, a nota de nitidez e o tempo do último `detect`. Serve para calibrar `FRAME_WIDTH_PER_METER` e
   `SCANNER_BLUR_SCORE` com números reais; não mostra dado pessoal nem grava nada.
 - Região "Escaneador de código de barras" e um `aria-live` que anuncia "Código <x> lido", "Câmera pausada" e "Câmera

@@ -40,9 +40,17 @@ const range = (value: unknown) => {
     return raw && typeof raw === "object" ? `${fixed(raw.min)}–${fixed(raw.max)}${raw.step !== undefined ? ` passo ${fixed(raw.step)}` : ""}` : "—"
 }
 
+/** Câmeras do `enumerateDevices` por orientação: traseiras identificadas e as de orientação desconhecida (frontais ficam de fora). */
+export interface CameraList {
+    back: string[]
+    unknown: string[]
+}
+
+const cameraLines = ({ back, unknown }: CameraList) => [`traseiras (${back.length}): ${back.join(" | ") || "—"}`, ...(unknown.length > 0 ? [`orientação desconhecida (${unknown.length}): ${unknown.join(" | ")}`] : [])]
+
 /** Linhas do painel a partir do track (puro, para teste). */
-export function cameraDiagnosticsLines(track: MediaStreamTrack | null, backCameras: string[], extra: Record<string, string>): string[] {
-    if (!track) return ["Câmera desligada", ...Object.entries(extra).map(([key, value]) => `${key}: ${value}`)]
+export function cameraDiagnosticsLines(track: MediaStreamTrack | null, cameras: CameraList, extra: Record<string, string>): string[] {
+    if (!track) return ["Câmera desligada", ...Object.entries(extra).map(([key, value]) => `${key}: ${value}`), ...cameraLines(cameras)]
     const settings = read(track.getSettings?.bind(track))
     const capabilities = read(track.getCapabilities?.bind(track))
     const controls = cameraControls(track)
@@ -56,19 +64,32 @@ export function cameraDiagnosticsLines(track: MediaStreamTrack | null, backCamer
         `zoom do sensor: ${fixed(settings.zoom)} · faixa ${range(capabilities.zoom)}`,
         `pontos de foco: ${controls.pointsOfInterest ? "sim" : "não"}`,
         ...Object.entries(extra).map(([key, value]) => `${key}: ${value}`),
-        `traseiras (${backCameras.length}): ${backCameras.join(" | ") || "—"}`,
+        ...cameraLines(cameras),
     ]
 }
 
-/** Rótulos das câmeras que parecem traseiras (`facing back`, `environment`, `back`/`traseira`); sem rótulo, todas. */
-async function listBackCameras(): Promise<string[]> {
+const BACK = /back|environment|traseira|rear/i
+const FRONT = /front|user|frontal|selfie/i
+
+/**
+ * Separa as câmeras pelo rótulo: traseiras identificadas (`facing back`, `environment`…), frontais identificadas (fora da
+ * lista) e as de orientação desconhecida (sem rótulo ou rótulo sem orientação), listadas à parte.
+ */
+export function classifyCameras(devices: Pick<MediaDeviceInfo, "kind" | "label" | "deviceId">[]): CameraList {
+    const list: CameraList = { back: [], unknown: [] }
+    for (const device of devices) {
+        if (device.kind !== "videoinput") continue
+        if (BACK.test(device.label)) list.back.push(device.label)
+        else if (!FRONT.test(device.label)) list.unknown.push(device.label || device.deviceId.slice(0, 8) || "sem rótulo")
+    }
+    return list
+}
+
+async function listCameras(): Promise<CameraList> {
     try {
-        const devices = await navigator.mediaDevices?.enumerateDevices?.()
-        const cameras = (devices ?? []).filter((device) => device.kind === "videoinput")
-        const back = cameras.filter((device) => /back|environment|traseira|rear/i.test(device.label))
-        return (back.length > 0 ? back : cameras).map((device) => device.label || device.deviceId.slice(0, 8) || "sem rótulo")
+        return classifyCameras((await navigator.mediaDevices?.enumerateDevices?.()) ?? [])
     } catch {
-        return []
+        return { back: [], unknown: [] }
     }
 }
 
@@ -86,12 +107,12 @@ export function CameraDiagnostics({ track, extra }: CameraDiagnosticsProps) {
     }, [extra])
     useEffect(() => {
         let stopped = false
-        let backCameras: string[] = []
+        let cameras: CameraList = { back: [], unknown: [] }
         const update = () => {
-            if (!stopped) setLines(cameraDiagnosticsLines(track, backCameras, numbers.current?.() ?? {}))
+            if (!stopped) setLines(cameraDiagnosticsLines(track, cameras, numbers.current?.() ?? {}))
         }
-        void listBackCameras().then((found) => {
-            backCameras = found
+        void listCameras().then((found) => {
+            cameras = found
             update()
         })
         const timer = setInterval(update, CAMERA_DIAGNOSTICS_MS)

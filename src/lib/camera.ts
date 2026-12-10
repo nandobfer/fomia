@@ -293,8 +293,11 @@ export function minFocusDistanceOf(controls: CameraControls): number | null {
 
 /** Largura de um EAN-13 (m), com as margens claras. */
 export const BARCODE_WIDTH_M = 0.037
-/** O código deve encher essa fração da largura da mira na distância de leitura. */
-export const SCANNER_FILL = 0.6
+/**
+ * O código enche essa fração da largura da mira na distância de leitura: a mira inteira, porque é o enquadramento que
+ * a tela pede (com menos, quem enche a mira chega mais perto que a distância de leitura e sai da faixa de foco).
+ */
+export const SCANNER_FILL = 1
 /** Distância de leitura: a mínima de foco com esta folga (o foco não fica no limite da lente). */
 export const SCANNER_FOCUS_MARGIN = 1.3
 /**
@@ -314,7 +317,9 @@ export const SCANNER_DIGITAL_ZOOM_MAX = 2
  * leitura (`minFocus × SCANNER_FOCUS_MARGIN`), para que a mira só fique cheia onde a lente foca. `frameFraction` é a
  * fração da largura do quadro (a 1×) que a mira cobre na tela (parte visível do quadro × largura da mira na prévia).
  * Fica entre 1× e o teto (máximo do sensor e `SCANNER_MAX_OPENING_ZOOM`; sem zoom do sensor, `SCANNER_DIGITAL_ZOOM_MAX`),
- * arredondado a 0,1. Sem `minFocus` ou sem `frameFraction`, `SCANNER_DEFAULT_OPENING_ZOOM` dentro do mesmo teto.
+ * arredondado para cima a 0,1 (mais zoom: a mira enche um pouco mais longe, nunca mais perto). Com o teto abaixo do
+ * necessário, a mira cheia fica mais perto que a distância de leitura (`scannerFillDistance`): aí valem a dica de
+ * distância e o "Muito perto". Sem `minFocus` ou sem `frameFraction`, `SCANNER_DEFAULT_OPENING_ZOOM` dentro do teto.
  */
 export function scannerOpeningZoom({ minFocus, frameFraction, sensorMax }: { minFocus: number | null; frameFraction: number | null; sensorMax: number | null }): number {
     const ceiling = Math.max(1, sensorMax === null ? SCANNER_DIGITAL_ZOOM_MAX : Math.min(sensorMax, SCANNER_MAX_OPENING_ZOOM))
@@ -322,7 +327,12 @@ export function scannerOpeningZoom({ minFocus, frameFraction, sensorMax }: { min
     if (minFocus === null || frameFraction === null || !(frameFraction > 0)) return clamp(SCANNER_DEFAULT_OPENING_ZOOM)
     const distance = minFocus * SCANNER_FOCUS_MARGIN
     const aimWidth = FRAME_WIDTH_PER_METER * distance * Math.min(1, frameFraction)
-    return clamp(Math.round(((SCANNER_FILL * aimWidth) / BARCODE_WIDTH_M) * 10) / 10)
+    return clamp(Math.ceil(((SCANNER_FILL * aimWidth) / BARCODE_WIDTH_M) * 10 - 1e-9) / 10)
+}
+
+/** Distância (m) em que um EAN-13 enche a mira inteira com esse zoom: a distância a que a tela leva a pessoa. */
+export function scannerFillDistance({ zoom, frameFraction }: { zoom: number; frameFraction: number }): number {
+    return (BARCODE_WIDTH_M * zoom) / (FRAME_WIDTH_PER_METER * Math.min(1, frameFraction))
 }
 
 /** A distância mínima de foco em cm, arredondada para cima de 5 em 5 (o texto da dica). */
