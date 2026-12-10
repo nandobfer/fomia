@@ -2,11 +2,36 @@
  * Constantes da Minha despensa (módulo PURO: servidor e navegador).
  */
 
-/** Unidades aceitas (lista fechada). */
-export const PANTRY_UNITS = ["unidade", "g", "kg", "ml", "l"] as const
-export type PantryUnit = (typeof PANTRY_UNITS)[number]
+/**
+ * Tipo da embalagem (lista fechada): a `quantidade` do item é o número delas. "granel" é o produto vendido por peso ou
+ * volume, sem embalagem contável.
+ */
+export const PANTRY_PACKAGE_TYPES = ["unidade", "pacote", "caixa", "lata", "garrafa", "pote", "saco", "sache", "frasco", "bandeja", "granel"] as const
+export type PantryPackageType = (typeof PANTRY_PACKAGE_TYPES)[number]
 
-export const PANTRY_UNIT_LABELS: Record<PantryUnit, string> = { unidade: "unidade", g: "g", kg: "kg", ml: "ml", l: "L" }
+export const PANTRY_PACKAGE_LABELS: Record<PantryPackageType, { singular: string; plural: string }> = {
+    unidade: { singular: "unidade", plural: "unidades" },
+    pacote: { singular: "pacote", plural: "pacotes" },
+    caixa: { singular: "caixa", plural: "caixas" },
+    lata: { singular: "lata", plural: "latas" },
+    garrafa: { singular: "garrafa", plural: "garrafas" },
+    pote: { singular: "pote", plural: "potes" },
+    saco: { singular: "saco", plural: "sacos" },
+    sache: { singular: "sachê", plural: "sachês" },
+    frasco: { singular: "frasco", plural: "frascos" },
+    bandeja: { singular: "bandeja", plural: "bandejas" },
+    granel: { singular: "porção a granel", plural: "porções a granel" },
+}
+
+/** Unidade do conteúdo de UMA embalagem (lista fechada). "unidade" = contagem dentro da embalagem (12 ovos). */
+export const PANTRY_CONTENT_UNITS = ["mg", "g", "kg", "ml", "l", "unidade"] as const
+export type PantryContentUnit = (typeof PANTRY_CONTENT_UNITS)[number]
+
+export const PANTRY_CONTENT_UNIT_LABELS: Record<PantryContentUnit, string> = { mg: "mg", g: "g", kg: "kg", ml: "ml", l: "L", unidade: "unidade" }
+
+/** Unidades do formato antigo (antes da FOM-3: `quantidade` + `unidade`), lidas só pela migração. */
+export const LEGACY_PANTRY_UNITS = ["unidade", "g", "kg", "ml", "l"] as const
+export type LegacyPantryUnit = (typeof LEGACY_PANTRY_UNITS)[number]
 
 /** Tipo de foto do envio. */
 export const PANTRY_PHOTO_KINDS = ["nota", "embalagem"] as const
@@ -56,5 +81,7 @@ export const PANTRY_MESSAGES = {
 } as const
 
 /** Aviso da conferência para um item que vai somar com outro. */
-export const willMergeMessage = (nome: string, quantidade: string, unidade: string) => `Será somado a ${nome} (${quantidade} ${unidade})`
+export const willMergeMessage = (nome: string, resumo: string) => `Será somado a ${nome} (${resumo})`
+/** Mesmo código de barras com embalagem diferente: vale a já cadastrada. */
+export const divergentPackagingMessage = (nome: string, embalagem: string) => `Mesmo código de barras de ${nome}: vale a embalagem já cadastrada (${embalagem}).`
 export const removeItemQuestion = (nome: string) => `Remover ${nome} da sua despensa?`

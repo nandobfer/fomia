@@ -1,5 +1,6 @@
-import { PANTRY_PROMPT_ITEMS_LIMIT, PANTRY_UNITS } from "../constants"
+import { PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, PANTRY_PROMPT_ITEMS_LIMIT } from "../constants"
 import { uniqueCategories } from "../normalize"
+import { formatPackagingUnit, type Packaging } from "../units"
 
 /**
  * Instruções e pedido do Agente de Despensa (módulo PURO). As regras de leitura (fonte de verdade da nota, conversão
@@ -14,6 +15,8 @@ export interface PromptPhoto {
 export interface PromptPantryItem {
     nome: string
     categorias: string[]
+    /** Embalagem já cadastrada (para o agente repetir o mesmo tipo e conteúdo). */
+    embalagem?: Packaging | null
     /** Critério único de "mais recente" para o corte. */
     updatedAt: Date
 }
@@ -22,8 +25,10 @@ const RESPONSE_SHAPE = `{
   "itens": [
     {
       "nome": "Arroz branco",
-      "quantidade": 10,
-      "unidade": "kg",
+      "quantidade": 2,
+      "embalagem": "pacote",
+      "conteudoValor": 5 | null,
+      "conteudoUnidade": "kg" | null,
       "categorias": ["Grãos"],
       "marca": "Marca X" | null,
       "codigoBarras": "7890000000000" | null,
@@ -43,18 +48,22 @@ const RESPONSE_SHAPE = `{
 const BASE_INSTRUCTIONS = `Você é o Agente de Despensa de um app de receitas. Você lê o que a pessoa enviou (texto, fotos de embalagem e fotos de nota fiscal) e propõe os itens que ela tem em casa. A pessoa confere tudo antes de salvar.
 
 Regras dos itens:
-- Cada item tem nome, quantidade (número maior que zero, ponto como separador decimal) e unidade. A unidade é uma destas: ${PANTRY_UNITS.join(", ")} ("l" = litro, "unidade" = contagem).
-- Medida de embalagem não é unidade: converta para a medida útil na receita. "2 pacotes de arroz 5 kg" vira 10 kg. "1 dúzia de ovos" vira 12 unidade. Quando a embalagem não informa peso nem volume, use a quantidade de embalagens em "unidade".
+- Cada item tem nome, quantidade, embalagem e o conteúdo de UMA embalagem. Nunca multiplique nem converta a quantidade em peso ou volume total.
+- "quantidade" = NÚMERO DE EMBALAGENS (número maior que zero, ponto como separador decimal).
+- "embalagem" = o tipo da embalagem, um destes: ${PANTRY_PACKAGE_TYPES.join(", ")} ("sache" = sachê; "unidade" = produto avulso ou embalagem que não está na lista; "granel" = vendido por peso ou volume, sem embalagem contável).
+- "conteudoValor" + "conteudoUnidade" = o que cabe em UMA embalagem (peso, volume ou contagem impresso nela). A unidade é uma destas: ${PANTRY_CONTENT_UNITS.join(", ")} ("l" = litro, "unidade" = contagem dentro da embalagem). Os dois juntos ou os dois null quando a embalagem não informa.
+- Exemplos: "2 pacotes de arroz 5 kg" = quantidade 2, embalagem "pacote", conteúdo 5 kg. "1 caixa de 20 mg" = 1, "caixa", 20 mg. "1 dúzia de ovos" = 1, "bandeja", 12 unidade. "3 latas de milho 200 g" = 3, "lata", 200 g. "4 bananas" = 4, "unidade", conteúdo null. Item vendido por peso ("BANANA KG 1,234") = 1, "granel", 1.234 kg.
+- O mesmo código de barras é sempre a mesma embalagem com o mesmo conteúdo.
 - Um atributo que não aparece em nenhuma fonte fica null (ou lista vazia). NUNCA invente marca, código de barras nem informação nutricional.
 - Nome curto e genérico do produto em português (ex.: "Arroz branco", "Leite integral"), sem marca nem peso no nome. Categorias curtas (ex.: "Grãos", "Laticínios"); prefira as categorias que a pessoa já usa.
 - Informação nutricional: use a tabela da embalagem (porção, valor energético em kcal, carboidratos, açúcares totais e adicionados, proteínas, gorduras totais, saturadas e trans e fibra alimentar em g, sódio em mg). Vitaminas, minerais e outras linhas vão em "nutricionalExtra".
 - "fotos": ids das fotos de EMBALAGEM daquele produto, a frente primeiro. Fotos de nota fiscal nunca entram em "fotos".
 
 Nota fiscal com embalagens:
-- A nota fiscal é a fonte de verdade para o NOME e a QUANTIDADE de cada item. Converta a quantidade da nota para a unidade útil (ex.: 2 × "ARROZ 5KG" = 10 kg).
-- As fotos de embalagem só completam os outros campos (marca, categorias, código de barras, informação nutricional e a unidade quando a nota não a traz) do item da nota correspondente.
+- A nota fiscal é a fonte de verdade para o NOME e a QUANTIDADE (número de embalagens) de cada item (ex.: 2 × "ARROZ 5KG" = quantidade 2, "pacote", 5 kg).
+- As fotos de embalagem só completam os outros campos (marca, categorias, código de barras, informação nutricional e o tipo e o conteúdo da embalagem quando a nota não os traz) do item da nota correspondente.
 - O texto da pessoa é instrução complementar, mas não muda o nome nem a quantidade que vieram da nota.
-- Uma embalagem sem item correspondente na nota vira um item próprio com "foraDaNota": true e quantidade 1 unidade (ou o peso/volume da embalagem).
+- Uma embalagem sem item correspondente na nota vira um item próprio com "foraDaNota": true e quantidade 1 (uma embalagem, com o conteúdo impresso nela).
 - Sem nota fiscal, "foraDaNota" é sempre false.
 
 Se nada no envio for um alimento ou produto de despensa, responda {"itens": []}.
@@ -92,6 +101,6 @@ export function buildPantryPrompt(input: { texto: string; fotos: readonly Prompt
     // Categorias do item mais recente primeiro (as em uso agora ganham a grafia).
     const categorias = uniqueCategories([...recentes].reverse().flatMap((item) => item.categorias))
     if (categorias.length) parts.push(`Categorias que a pessoa já usa: ${categorias.join(", ")}`)
-    if (recentes.length) parts.push(`Itens que a pessoa já tem (para manter os mesmos nomes): ${recentes.map((item) => item.nome).join(", ")}`)
+    if (recentes.length) parts.push(`Itens que a pessoa já tem (para manter os mesmos nomes e embalagens): ${recentes.map((item) => (item.embalagem ? `${item.nome} (${formatPackagingUnit(item.embalagem)})` : item.nome)).join(", ")}`)
     return parts.join("\n\n")
 }

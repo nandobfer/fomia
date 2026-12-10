@@ -230,7 +230,12 @@ export async function processSubmission(userId: string, submissionId: string, te
               submissionId,
               texto: doc.texto,
               fotos: doc.fotos,
-              despensa: despensa.map((item) => ({ nome: item.nome, categorias: item.categorias ?? [], updatedAt: new Date(item.updatedAt ?? 0) })),
+              despensa: despensa.map((item) => ({
+                  nome: item.nome,
+                  categorias: item.categorias ?? [],
+                  embalagem: item.embalagem ? { embalagem: item.embalagem, conteudoValor: item.conteudoValor ?? null, conteudoUnidade: item.conteudoUnidade ?? null } : null,
+                  updatedAt: new Date(item.updatedAt ?? 0),
+              })),
               settings,
           })
         : { kind: "erro", motivo: availability.reason ?? "Agente indisponível" }
@@ -268,7 +273,9 @@ function existingToMergeable(item: IPantryItem): MergeableItem<MergePhoto> & { i
         id: String(item._id),
         nome: item.nome,
         quantidade: item.quantidade,
-        unidade: item.unidade,
+        embalagem: item.embalagem,
+        conteudoValor: item.conteudoValor ?? null,
+        conteudoUnidade: item.conteudoUnidade ?? null,
         categorias: item.categorias ?? [],
         marca: item.marca ?? null,
         codigoBarras: item.codigoBarras ?? null,
@@ -282,7 +289,9 @@ function reviewToMergeable(item: ReviewItem, photos: ReadonlyMap<string, IPantry
     return {
         nome: item.nome.trim(),
         quantidade: item.quantidade,
-        unidade: item.unidade,
+        embalagem: item.embalagem,
+        conteudoValor: item.conteudoValor,
+        conteudoUnidade: item.conteudoUnidade,
         categorias: item.categorias,
         marca: item.marca,
         codigoBarras: normalizeBarcode(item.codigoBarras),
@@ -321,7 +330,9 @@ const persistable = (dados: MergeableItem<MergePhoto>, fotos: IPantryPhoto[]) =>
         nome: dados.nome,
         nomeNormalizado: normalizeName(dados.nome),
         quantidade: dados.quantidade,
-        unidade: dados.unidade,
+        embalagem: dados.embalagem,
+        conteudoValor: dados.conteudoValor,
+        conteudoUnidade: dados.conteudoUnidade,
         categorias,
         categoriasNormalizadas: categorias.map(normalizeName),
         marca: dados.marca,
@@ -370,7 +381,7 @@ export async function saveSubmissionReview(userId: string, input: SubmissionRef 
             const versions = new Map(existentes.map((item) => [String(item._id), item.versao ?? 0]))
             const plan = planMerge(existentes.map(existingToMergeable), input.itens.map((item) => reviewToMergeable(item, photos)))
             // Soma que estoura o maior número finito não é gravada (o schema só valida cada parcela).
-            if ([...plan.criacoes, ...plan.atualizacoes].some((row) => !isStorableQuantity(row.dados.quantidade))) throw new DomainError(400, "A soma passa do maior valor aceito para a quantidade.", "QUANTITY_OVERFLOW")
+            if ([...plan.criacoes, ...plan.atualizacoes].some((row) => !isStorableQuantity(row.dados.quantidade) || (row.dados.conteudoValor !== null && !isStorableQuantity(row.dados.conteudoValor)))) throw new DomainError(400, "A soma passa do maior valor aceito para a quantidade.", "QUANTITY_OVERFLOW")
             const creations: (ReturnType<typeof persistable> & { _id: Types.ObjectId; userId: Types.ObjectId; versao: number })[] = []
             for (const criacao of plan.criacoes) {
                 const _id = new Types.ObjectId()
@@ -402,7 +413,8 @@ export async function saveSubmissionReview(userId: string, input: SubmissionRef 
                 await queuePhotoDeletion(userId, copied).catch(() => undefined)
                 await flushPhotoDeletionQuietly(copied)
             }
-            if (error instanceof PantryChangedError) {
+            // Outro salvamento gravou o mesmo código de barras no meio (índice único): o plano é refeito e soma nele.
+            if (error instanceof PantryChangedError || isDuplicateKey(error)) {
                 if (attempt < SAVE_ATTEMPTS) continue
                 throw conflict("A despensa mudou enquanto salvava. Tente de novo.", "PANTRY_CHANGED")
             }

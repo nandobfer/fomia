@@ -42,7 +42,7 @@ const photoRoute = await import("@/app/api/despensa/itens/[id]/fotos/[fotoId]/ro
 const submissionPhotoRoute = await import("@/app/api/despensa/envio/fotos/[fotoId]/route")
 
 const seed = (userId: string, nome: string, categorias: string[] = []) =>
-    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, unidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
+    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
 const params = <T>(value: T) => ({ params: Promise.resolve(value) })
 const request = (url: string, init?: RequestInit) => new NextRequest(new URL(url, "http://localhost"), init as ConstructorParameters<typeof NextRequest>[1])
 
@@ -90,13 +90,17 @@ describe("privacidade da despensa", () => {
         const id = String(own._id)
         const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 0 }) }), params({ id }))
         expect(patch.status).toBe(200)
-        expect(items.docs[0]).toMatchObject({ quantidade: 0 })
+        expect(items.docs[0]).toMatchObject({ quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" })
+        expect(((await patch.json()) as { data: unknown }).data).toMatchObject({ quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" })
         const negative = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: -1 }) }), params({ id }))
         expect(negative.status).toBe(400)
         const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
         expect(del.status).toBe(200)
         expect(deleteFile).toHaveBeenCalledWith(`despensa/${ana}/itens/x/f1.jpg`)
         expect(recordAudit.mock.calls.map((call) => (call as unknown as [{ acao: string }])[0].acao)).toEqual(["AJUSTAR_QUANTIDADE_DESPENSA", "REMOVER_ITEM_DESPENSA"])
+        const packaging = { embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" }
+        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: 1, ...packaging }, depois: { quantidade: 0, ...packaging } }))
+        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: 0, ...packaging, fotos: 1 } }))
     })
 
     it("sem a permissão da despensa: 403", async () => {

@@ -123,10 +123,10 @@ describe("Minha despensa", () => {
     })
 
     it("lista com Em falta, ajuste e remoção com confirmação", async () => {
-        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 0, unidade: "kg", marca: "Tio", categorias: ["Grãos"] })]
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 0, embalagem: "pacote", conteudoValor: 5, conteudoUnidade: "kg", marca: "Tio", categorias: ["Grãos"] })]
         renderScreen()
         expect(await screen.findByText("Em falta")).toBeTruthy()
-        expect(screen.getByText("0 kg · Tio")).toBeTruthy()
+        expect(screen.getByText("0 pacotes de 5 kg · Tio")).toBeTruthy()
         fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
         const panel = await screen.findByRole("dialog")
         fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))

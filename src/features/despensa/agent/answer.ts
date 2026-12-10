@@ -51,11 +51,17 @@ export function readAgentAnswer(text: string, embalagens: readonly string[], new
     if (!parsed.success) throw new InvalidAgentAnswerError()
     const known = new Set(embalagens)
     return parsed.data.itens.map((item) => {
+        // Conteúdo só com valor E unidade; metade preenchida vira os dois vazios (a pessoa completa na conferência).
+        const valor = item.conteudoValor ?? null
+        const unidade = item.conteudoUnidade ?? null
+        const complete = valor !== null && unidade !== null
         const review = reviewItemSchema.safeParse({
             chave: newKey(),
             nome: item.nome,
             quantidade: roundQuantity(item.quantidade),
-            unidade: item.unidade,
+            embalagem: item.embalagem,
+            conteudoValor: complete ? roundQuantity(valor) : null,
+            conteudoUnidade: complete ? unidade : null,
             categorias: uniqueCategories(item.categorias ?? []),
             marca: item.marca?.trim() || null,
             codigoBarras: normalizeBarcode(item.codigoBarras),

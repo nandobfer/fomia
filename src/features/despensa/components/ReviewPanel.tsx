@@ -15,7 +15,7 @@ import { reviewDraftIssues, reviewDraftPayload, type ReviewDraft } from "./Revie
 import { ReviewItemSheet } from "./ReviewItemSheet"
 
 /**
- * Item incompleto: a mesma lista que destaca o cartão e explica no editor (nome, quantidade, unidade e o schema do
+ * Item incompleto: a mesma lista que destaca o cartão e explica no editor (nome, embalagens, tipo, conteúdo e o schema do
  * salvar). `reviewDraftIssues` nunca fica vazia quando o schema recusa, então salvar e destaque não divergem.
  */
 const incomplete = (draft: ReviewDraft) => reviewDraftIssues(draft).length > 0

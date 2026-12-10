@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { PANTRY_MESSAGES } from "../constants"
 import type { PantryItemDto } from "../types"
-import { formatAmount } from "../units"
+import { formatPackaging } from "../units"
 import { PantryItemThumbnail } from "./PantryItemThumbnail"
 
 /** Linha da lista: o item inteiro é o alvo de toque (abre o painel do item); "Em falta" fica esmaecido. */
@@ -29,7 +29,7 @@ export function PantryItemRow({ item, onOpen }: { item: PantryItemDto; onOpen: (
                     {outOfStock && <Badge variant="destructive">{PANTRY_MESSAGES.outOfStock}</Badge>}
                 </span>
                 <span className="truncate text-sm text-muted-foreground">
-                    {formatAmount(item.quantidade, item.unidade)}
+                    {formatPackaging(item)}
                     {item.marca ? ` · ${item.marca}` : ""}
                 </span>
             </span>

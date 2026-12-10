@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest"
 import { adjustQuantitySchema, EMPTY_NUTRITION, reviewItemSchema } from "@/features/despensa/schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "@/features/despensa/normalize"
-import { addQuantity, convertQuantity, formatAmount, isStorableQuantity, QUANTITY_STEPS, roundQuantity, stepQuantity } from "@/features/despensa/units"
+import { addQuantity, convertContent, formatPackaging, formatPackagingUnit, isStorableQuantity, roundQuantity, sameContent, stepQuantity, type Packaging } from "@/features/despensa/units"
+import { legacyToPackaging } from "@/features/despensa/legacy"
 import { pantryListFilter } from "@/features/despensa/server/items"
 
-/** Unidades, normalização, schemas e o filtro da lista. */
+/** Embalagens e conteúdo, normalização, schemas e o filtro da lista. */
 
 const review = (overrides: Record<string, unknown> = {}) => ({
     chave: "k1",
     nome: "Arroz",
     quantidade: 1,
-    unidade: "kg",
+    embalagem: "pacote",
+    conteudoValor: 1,
+    conteudoUnidade: "kg",
     categorias: [],
     marca: null,
     codigoBarras: null,
@@ -21,69 +24,76 @@ const review = (overrides: Record<string, unknown> = {}) => ({
     ...overrides,
 })
 
+const pack = (overrides: Partial<Packaging & { quantidade: number }> = {}) => ({ quantidade: 1, embalagem: "pacote" as const, conteudoValor: null, conteudoUnidade: null, ...overrides })
+
 describe("passo do − / + no painel do item", () => {
-    it("1 para unidade, 100 para g e ml, 0,5 para kg e L", () => {
-        expect(QUANTITY_STEPS).toEqual({ unidade: 1, g: 100, ml: 100, kg: 0.5, l: 0.5 })
-        expect(stepQuantity(2, "unidade", 1)).toBe(3)
-        expect(stepQuantity(250, "g", 1)).toBe(350)
-        expect(stepQuantity(250, "ml", -1)).toBe(150)
-        expect(stepQuantity(1, "kg", 1)).toBe(1.5)
-        expect(stepQuantity(2, "l", -1)).toBe(1.5)
+    it("1 embalagem por toque", () => {
+        expect(stepQuantity(2, 1)).toBe(3)
+        expect(stepQuantity(2, -1)).toBe(1)
+        expect(stepQuantity(1.5, 1)).toBe(2.5)
     })
 
     it("o − para em 0", () => {
-        expect(stepQuantity(0.3, "kg", -1)).toBe(0)
-        expect(stepQuantity(50, "g", -1)).toBe(0)
-        expect(stepQuantity(0, "unidade", -1)).toBe(0)
+        expect(stepQuantity(0.3, -1)).toBe(0)
+        expect(stepQuantity(0, -1)).toBe(0)
     })
 
     it("tira o ruído de ponto flutuante e mantém o valor quando a soma não é finita", () => {
-        expect(stepQuantity(0.1, "kg", 1)).toBe(0.6)
-        expect(stepQuantity(0.7, "l", -1)).toBe(0.2)
-        expect(stepQuantity(Number.MAX_VALUE, "g", 1)).toBe(Number.MAX_VALUE)
-        expect(stepQuantity(Number.POSITIVE_INFINITY, "g", -1)).toBe(Number.POSITIVE_INFINITY)
+        expect(stepQuantity(0.1, 1)).toBe(1.1)
+        expect(stepQuantity(Number.MAX_VALUE, 1)).toBe(Number.MAX_VALUE)
+        expect(stepQuantity(Number.POSITIVE_INFINITY, -1)).toBe(Number.POSITIVE_INFINITY)
     })
 
     it("o arredondamento nunca inverte o sentido do toque (saldos com mais de 15 dígitos)", () => {
-        // + : 1234567890123451 + 1 arredondaria para …450 (menor que o saldo).
-        expect(stepQuantity(1234567890123451, "unidade", 1)).toBe(1234567890123452)
-        // − : 1234567890123449 − 1 arredondaria para …450 (maior que o saldo).
-        expect(stepQuantity(1234567890123449, "unidade", -1)).toBe(1234567890123448)
+        expect(stepQuantity(1234567890123451, 1)).toBe(1234567890123452)
+        expect(stepQuantity(1234567890123449, -1)).toBe(1234567890123448)
         for (const value of [1234567890123451, 1234567890123449, 2251799813685001, 123456789012345.6]) {
-            expect(stepQuantity(value, "unidade", 1)).toBeGreaterThan(value)
-            expect(stepQuantity(value, "unidade", -1)).toBeLessThan(value)
-            expect(stepQuantity(value, "kg", 1)).toBeGreaterThan(value)
-            expect(stepQuantity(value, "kg", -1)).toBeLessThan(value)
+            expect(stepQuantity(value, 1)).toBeGreaterThan(value)
+            expect(stepQuantity(value, -1)).toBeLessThan(value)
         }
     })
 })
 
-describe("unidades", () => {
-    it("converte dentro da família e recusa entre famílias", () => {
-        expect(convertQuantity(2.5, "kg", "g")).toBe(2500)
-        expect(convertQuantity(750, "ml", "l")).toBe(0.75)
-        expect(convertQuantity(1, "kg", "unidade")).toBeNull()
-        expect(convertQuantity(1, "kg", "l")).toBeNull()
+describe("conteúdo da embalagem", () => {
+    it("converte mg↔g↔kg e ml↔L e recusa entre famílias", () => {
+        expect(convertContent(2.5, "kg", "g")).toBe(2500)
+        expect(convertContent(20, "mg", "g")).toBe(0.02)
+        expect(convertContent(1, "kg", "mg")).toBe(1_000_000)
+        expect(convertContent(750, "ml", "l")).toBe(0.75)
+        expect(convertContent(12, "unidade", "unidade")).toBe(12)
+        expect(convertContent(1, "kg", "unidade")).toBeNull()
+        expect(convertContent(1, "kg", "l")).toBeNull()
     })
 
-    it("mostra a quantidade em pt-BR com L maiúsculo", () => {
-        expect(formatAmount(5.5, "kg")).toBe("5,5 kg")
-        expect(formatAmount(2, "l")).toBe("2 L")
+    it("conteúdos equivalentes são o mesmo; vazio só é igual a vazio", () => {
+        expect(sameContent({ conteudoValor: 1000, conteudoUnidade: "g" }, { conteudoValor: 1, conteudoUnidade: "kg" })).toBe(true)
+        expect(sameContent({ conteudoValor: 1, conteudoUnidade: "kg" }, { conteudoValor: 5, conteudoUnidade: "kg" })).toBe(false)
+        expect(sameContent({ conteudoValor: 1, conteudoUnidade: "l" }, { conteudoValor: 1, conteudoUnidade: "kg" })).toBe(false)
+        expect(sameContent({ conteudoValor: null, conteudoUnidade: null }, { conteudoValor: null, conteudoUnidade: null })).toBe(true)
+        expect(sameContent({ conteudoValor: null, conteudoUnidade: null }, { conteudoValor: 1, conteudoUnidade: "kg" })).toBe(false)
+    })
+
+    it("mostra embalagens × conteúdo sem achatar", () => {
+        expect(formatPackaging(pack({ quantidade: 2, embalagem: "caixa", conteudoValor: 1, conteudoUnidade: "kg" }))).toBe("2 caixas de 1 kg")
+        expect(formatPackaging(pack({ quantidade: 1, embalagem: "caixa", conteudoValor: 20, conteudoUnidade: "mg" }))).toBe("1 caixa de 20 mg")
+        expect(formatPackaging(pack({ quantidade: 1, embalagem: "caixa", conteudoValor: 12, conteudoUnidade: "unidade" }))).toBe("1 caixa com 12 unidades")
+        expect(formatPackaging(pack({ quantidade: 3, embalagem: "unidade" }))).toBe("3 unidades")
+        expect(formatPackaging(pack({ quantidade: 1.5, conteudoValor: 500, conteudoUnidade: "g" }))).toBe("1,5 pacote de 500 g")
+        expect(formatPackaging(pack({ quantidade: 0, embalagem: "lata", conteudoValor: 2, conteudoUnidade: "l" }))).toBe("0 latas de 2 L")
+        expect(formatPackaging(pack({ quantidade: 2, embalagem: "sache" }))).toBe("2 sachês")
+        expect(formatPackaging(pack({ embalagem: "granel", conteudoValor: 1.234, conteudoUnidade: "kg" }))).toBe("1 porção a granel de 1,234 kg")
+        expect(formatPackagingUnit(pack({ conteudoValor: 5, conteudoUnidade: "kg" }))).toBe("pacote de 5 kg")
     })
 
     it("incremento pequeno não some na conversão nem aparece como zero", () => {
-        expect(convertQuantity(0.4, "g", "kg")).toBe(0.0004)
-        // Abaixo de qualquer precisão fixa de casas decimais: continua positivo.
-        expect(convertQuantity(0.0004, "g", "kg")).toBe(0.0000004)
-        expect(convertQuantity(1e-9, "ml", "l")).toBeGreaterThan(0)
-        expect(convertQuantity(2.5, "kg", "g")).toBe(2500)
+        expect(convertContent(0.4, "g", "kg")).toBe(0.0004)
+        expect(convertContent(0.0004, "g", "kg")).toBe(0.0000004)
+        expect(convertContent(1e-9, "ml", "l")).toBeGreaterThan(0)
+        expect(formatPackaging(pack({ quantidade: 0.0004 }))).toBe("< 0,001 pacote")
     })
 
     it("reposição positiva nunca reduz nem descarta o saldo grande", () => {
         const saldo = 1234567.890123
-        const total = addQuantity(saldo, convertQuantity(1, "g", "kg")!)
-        expect(total).toBeGreaterThan(saldo)
-        expect(total).toBeCloseTo(1234567.891123, 6)
         expect(addQuantity(saldo, 0.000001)).toBeGreaterThan(saldo)
         expect(addQuantity(0.1, 0.2)).toBe(0.3)
         expect(addQuantity(5, 0.5)).toBe(5.5)
@@ -92,16 +102,24 @@ describe("unidades", () => {
     it("o arredondamento nunca transforma um saldo finito em infinito", () => {
         expect(roundQuantity(Number.MAX_VALUE)).toBe(Number.MAX_VALUE)
         expect(addQuantity(Number.MAX_VALUE, 1)).toBe(Number.MAX_VALUE)
-        expect(Number.isFinite(addQuantity(Number.MAX_VALUE, 1))).toBe(true)
         expect(isStorableQuantity(addQuantity(Number.MAX_VALUE, Number.MAX_VALUE))).toBe(false)
     })
 
-    it("conversão de quantidade grande que cabe não estoura no passo intermediário", () => {
-        expect(convertQuantity(1e306, "kg", "kg")).toBe(1e306)
-        expect(convertQuantity(1e306, "g", "kg")).toBe(1e303)
-        expect(isStorableQuantity(addQuantity(1, convertQuantity(1e306, "kg", "kg")!))).toBe(true)
-        expect(formatAmount(0.0004, "kg")).toBe("< 0,001 kg")
-        expect(formatAmount(0, "kg")).toBe("0 kg")
+    it("conversão de conteúdo grande que cabe não estoura no passo intermediário", () => {
+        expect(convertContent(1e306, "kg", "kg")).toBe(1e306)
+        expect(convertContent(1e306, "g", "kg")).toBe(1e303)
+    })
+})
+
+describe("formato antigo (quantidade + unidade)", () => {
+    it("peso ou volume vira 1 unidade com esse conteúdo", () => {
+        expect(legacyToPackaging(96, "g")).toEqual({ quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g" })
+        expect(legacyToPackaging(1.5, "l")).toEqual({ quantidade: 1, embalagem: "unidade", conteudoValor: 1.5, conteudoUnidade: "l" })
+    })
+
+    it("unidade mantém a contagem, sem conteúdo; zero fica em falta, sem conteúdo", () => {
+        expect(legacyToPackaging(12, "unidade")).toEqual({ quantidade: 12, embalagem: "unidade", conteudoValor: null, conteudoUnidade: null })
+        expect(legacyToPackaging(0, "kg")).toEqual({ quantidade: 0, embalagem: "unidade", conteudoValor: null, conteudoUnidade: null })
     })
 })
 
@@ -130,12 +148,22 @@ describe("normalização", () => {
 })
 
 describe("schemas", () => {
-    it("a conferência exige quantidade maior que zero e unidade da lista", () => {
+    it("a conferência exige embalagens maior que zero e o tipo da lista", () => {
         expect(reviewItemSchema.safeParse(review()).success).toBe(true)
         expect(reviewItemSchema.safeParse(review({ quantidade: 0 })).success).toBe(false)
         expect(reviewItemSchema.safeParse(review({ quantidade: -1 })).success).toBe(false)
-        expect(reviewItemSchema.safeParse(review({ unidade: "pacote" })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ embalagem: "kg" })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ unidade: "kg", embalagem: undefined })).success).toBe(false)
         expect(reviewItemSchema.safeParse(review({ nome: "  " })).success).toBe(false)
+    })
+
+    it("o conteúdo vem completo (valor e unidade) ou vazio, e maior que zero", () => {
+        expect(reviewItemSchema.safeParse(review({ conteudoValor: 20, conteudoUnidade: "mg" })).success).toBe(true)
+        expect(reviewItemSchema.safeParse(review({ conteudoValor: null, conteudoUnidade: null })).success).toBe(true)
+        expect(reviewItemSchema.safeParse(review({ conteudoValor: null })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ conteudoUnidade: null })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ conteudoValor: 0 })).success).toBe(false)
+        expect(reviewItemSchema.safeParse(review({ conteudoUnidade: "lb" })).success).toBe(false)
     })
 
     it("o ajuste aceita zero e decimais, nunca negativo", () => {

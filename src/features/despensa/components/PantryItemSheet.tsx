@@ -8,10 +8,9 @@ import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Label } from "@/components/ui/label"
 import { ResponsivePanel } from "@/components/ui/responsive-panel"
-import { PANTRY_MESSAGES, removeItemQuestion } from "../constants"
+import { PANTRY_MESSAGES, PANTRY_PACKAGE_LABELS, removeItemQuestion } from "../constants"
 import { pantryKeys, useAdjustPantryQuantity, useRemovePantryItem } from "../hooks/usePantry"
 import type { PantryItemDto } from "../types"
-import { unitLabel } from "../units"
 import { PantryItemDetails } from "./PantryItemDetails"
 import { PantryItemThumbnail } from "./PantryItemThumbnail"
 import { QuantityStepper } from "./QuantityStepper"
@@ -82,8 +81,8 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }:
             </div>
             <PantryItemDetails item={item} />
             <div className="flex flex-col gap-1.5">
-                <Label htmlFor={`${id}-qtd`}>Quantidade ({unitLabel(item.unidade)})</Label>
-                <QuantityStepper id={`${id}-qtd`} value={value} unit={item.unidade} disabled={busy} invalid={error !== null} onChange={setValue} />
+                <Label htmlFor={`${id}-qtd`}>Quantidade ({PANTRY_PACKAGE_LABELS[item.embalagem].plural})</Label>
+                <QuantityStepper id={`${id}-qtd`} value={value} label={PANTRY_PACKAGE_LABELS[item.embalagem].plural} disabled={busy} invalid={error !== null} onChange={setValue} />
                 {error ? <p className="text-xs text-destructive">{error}</p> : <p className="text-xs text-muted-foreground">Com zero, o item continua na lista como &ldquo;Em falta&rdquo;.</p>}
             </div>
             <ConfirmDialog

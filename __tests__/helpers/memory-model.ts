@@ -56,8 +56,27 @@ function apply(doc: Doc, update: Record<string, Record<string, unknown>>, insert
 const clone = <T>(value: T): T => deepClone(value)
 const lean = <T>(value: T) => ({ lean: async () => clone(value), sort: () => ({ lean: async () => clone(value) }), exec: async () => clone(value) })
 
-export function memoryModel() {
+/** Chave de um índice único (parcial): `null` = o documento fica fora do índice. */
+export type UniqueKey = (doc: Record<string, unknown>) => string | null
+
+const duplicateKey = () => Object.assign(new Error("E11000 duplicate key error"), { code: 11000 })
+
+/** `unique`: índices únicos simulados; inserir ou gravar um documento que repete a chave de outro lança E11000. */
+export function memoryModel(options: { unique?: UniqueKey[] } = {}) {
     const docs: Doc[] = []
+    const assertUnique = (candidate: Doc, others: readonly Doc[]) => {
+        for (const key of options.unique ?? []) {
+            const value = key(candidate)
+            if (value !== null && others.some((row) => String(row._id) !== String(candidate._id) && key(row) === value)) throw duplicateKey()
+        }
+    }
+    /** Aplica a atualização numa cópia, confere os índices únicos e só então grava (como o banco). */
+    const applyChecked = (doc: Doc, update: Record<string, Record<string, unknown>>, inserting: boolean) => {
+        const next = deepClone(doc)
+        apply(next, update, inserting)
+        assertUnique(next, docs)
+        Object.assign(doc, next)
+    }
     const model = {
         docs,
         reset: () => void docs.splice(0),
@@ -78,12 +97,12 @@ export function memoryModel() {
             const before = clone(doc ?? null)
             if (!doc && options.upsert) {
                 doc = { _id: new Types.ObjectId(), createdAt: new Date() } as Doc
-                apply(doc, update, true)
+                applyChecked(doc, update, true)
                 docs.push(doc)
                 return lean(doc)
             }
             if (!doc) return lean(null)
-            apply(doc, update, false)
+            applyChecked(doc, update, false)
             return lean(options.new ? doc : before)
         },
         updateOne: async (filter: Filter, update: Record<string, Record<string, unknown>>, options: { upsert?: boolean } = {}) => {
@@ -91,11 +110,11 @@ export function memoryModel() {
             if (!doc) {
                 if (!options.upsert) return { matchedCount: 0, modifiedCount: 0 }
                 const created = { _id: new Types.ObjectId(), createdAt: new Date() } as Doc
-                apply(created, update, true)
+                applyChecked(created, update, true)
                 docs.push(created)
                 return { matchedCount: 0, modifiedCount: 0, upsertedCount: 1 }
             }
-            apply(doc, update, false)
+            applyChecked(doc, update, false)
             return { matchedCount: 1, modifiedCount: 1 }
         },
         updateMany: async (filter: Filter, update: Record<string, Record<string, unknown>>) => {
@@ -114,7 +133,11 @@ export function memoryModel() {
             return { deletedCount: index >= 0 ? 1 : 0 }
         },
         create: async (doc: Record<string, unknown>) => model.seed(doc),
-        insertMany: async (rows: Record<string, unknown>[]) => rows.map((row) => model.seed(deepClone(row))),
+        insertMany: async (rows: Record<string, unknown>[]) => {
+            const created = rows.map((row) => ({ _id: new Types.ObjectId(), createdAt: new Date(), updatedAt: new Date(), ...deepClone(row) }) as Doc)
+            created.forEach((row, index) => assertUnique(row, [...docs, ...created.slice(0, index)]))
+            return created.map((row) => model.seed(row))
+        },
         deleteMany: async (filter: Filter) => {
             const before = docs.length
             const keep = docs.filter((row) => !matches(row, filter))

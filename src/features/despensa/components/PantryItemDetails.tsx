@@ -1,10 +1,10 @@
 import { Badge } from "@/components/ui/badge"
 import { NUTRITION_FIELDS } from "../schemas"
 import type { PantryItemDto } from "../types"
-import { formatQuantity } from "../units"
+import { formatPackagingUnit, formatQuantity } from "../units"
 
 /**
- * Detalhes só de leitura do item salvo: marca, categorias, código de barras e as informações nutricionais recolhidas
+ * Detalhes só de leitura do item salvo: embalagem (tipo e conteúdo de uma), marca, categorias, código de barras e as informações nutricionais recolhidas
  * (só quando há algum dado).
  */
 export function PantryItemDetails({ item }: { item: PantryItemDto }) {
@@ -19,6 +19,8 @@ export function PantryItemDetails({ item }: { item: PantryItemDto }) {
     return (
         <div className="flex min-w-0 flex-col gap-3 text-sm">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+                <dt className="text-muted-foreground">Embalagem</dt>
+                <dd className="min-w-0 break-words">{formatPackagingUnit(item)}</dd>
                 {item.marca && (
                     <>
                         <dt className="text-muted-foreground">Marca</dt>

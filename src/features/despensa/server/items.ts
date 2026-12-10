@@ -25,7 +25,9 @@ export function toPantryItemDto(item: IPantryItem): PantryItemDto {
         id: String(item._id),
         nome: item.nome,
         quantidade: item.quantidade,
-        unidade: item.unidade,
+        embalagem: item.embalagem,
+        conteudoValor: item.conteudoValor ?? null,
+        conteudoUnidade: item.conteudoUnidade ?? null,
         categorias: item.categorias ?? [],
         marca: item.marca ?? null,
         codigoBarras: item.codigoBarras ?? null,
@@ -35,6 +37,9 @@ export function toPantryItemDto(item: IPantryItem): PantryItemDto {
         updatedAt: new Date(item.updatedAt ?? Date.now()).toISOString(),
     }
 }
+
+/** Embalagem do item para a auditoria (tipo e conteúdo de uma embalagem). */
+const packagingOf = (item: IPantryItem) => ({ embalagem: item.embalagem, conteudoValor: item.conteudoValor ?? null, conteudoUnidade: item.conteudoUnidade ?? null })
 
 /** Filtro de busca e categorias (a busca é por trecho do nome, sem acento nem caixa, com o texto escapado). */
 export function pantryListFilter(userId: string, filters: PantryListFilters): Record<string, unknown> {
@@ -75,7 +80,7 @@ export async function adjustPantryQuantity(userId: string, id: string, quantidad
     if (!before) throw notFound()
     const after = await PantryItem.findOneAndUpdate({ _id, userId: new Types.ObjectId(userId) }, { $set: { quantidade }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
     if (!after) throw notFound()
-    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: before.quantidade, unidade: before.unidade }, depois: { quantidade, unidade: after.unidade } })
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: before.quantidade, ...packagingOf(before) }, depois: { quantidade, ...packagingOf(after) } })
     return toPantryItemDto(after)
 }
 
@@ -91,7 +96,7 @@ export async function removePantryItem(userId: string, id: string): Promise<void
     })
     if (!removed) throw notFound()
     await flushPhotoDeletionQuietly((removed.fotos ?? []).map((foto) => foto.key))
-    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: removed.quantidade, unidade: removed.unidade, fotos: removed.fotos?.length ?? 0 } })
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: removed.quantidade, ...packagingOf(removed), fotos: removed.fotos?.length ?? 0 } })
 }
 
 /** Foto de um item da própria pessoa (404 para item ou foto de outra). */
