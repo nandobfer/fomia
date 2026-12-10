@@ -27,6 +27,7 @@ vi.mock("@/features/despensa/scanner/detector", () => ({
 }))
 
 const { PantryScannerScreen } = await import("@/features/despensa/components/PantryScannerScreen")
+const { FOCUS_RESTART_MS } = await import("@/lib/camera")
 const { SCANNER_DISTANCE_HINT, SCANNER_INSTRUCTION, SCANNER_TOO_CLOSE, scannerDistanceHint } = await import("@/features/despensa/components/ScannerOverlay")
 
 interface FakeTrack {
@@ -142,8 +143,9 @@ describe("Câmera do escaneador", () => {
         window.history.replaceState(null, "", "/minha-despensa/escanear")
     })
     afterEach(() => {
-        vi.useRealTimers()
+        // Primeiro os spies (o de setTimeout guarda o falso), depois o relógio real.
         vi.restoreAllMocks()
+        vi.useRealTimers()
         cleanup()
     })
 
@@ -426,6 +428,34 @@ describe("Câmera do escaneador", () => {
         // Na amostra seguinte, já fora da janela e ainda borrada, o automático volta.
         await act(() => vi.advanceTimersByTimeAsync(300))
         expect(focusModeCalls("manual")).toBe(2)
+    })
+
+    it("com o reinício do toque atrasado (250 ms), o automático espera a volta ao centro, que sai antes do próximo refoco", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        // O navegador roda o reinício (marcado para 150 ms) só aos 250 ms: a volta ao centro passa para 3.250 ms após o toque.
+        const scheduled = globalThis.setTimeout
+        vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, ms?: number) => scheduled(handler, ms === FOCUS_RESTART_MS ? 250 : ms)) as typeof setTimeout)
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        supported = { pointsOfInterest: true }
+        fakeCanvas()
+        // Mira acima do centro: o refoco automático vai a y≈0,43, e a volta ao centro do toque, a (0,5; 0,5).
+        layoutPhone(200)
+        renderScanner()
+        await waitRunning()
+        // Toque 100 ms depois da 6ª amostra (~1.900 ms): a amostra de ~5.100 ms cai 3.200 ms depois do toque, antes da volta.
+        while (canvasImage.samples < 6) await act(() => vi.advanceTimersByTimeAsync(10))
+        await act(() => vi.advanceTimersByTimeAsync(100))
+        tap(100, 200)
+        await act(() => vi.advanceTimersByTimeAsync(3210))
+        expect(canvasImage.samples).toBe(17)
+        expect(focusModeCalls("manual")).toBe(1)
+        await act(() => vi.advanceTimersByTimeAsync(300))
+        expect(focusModeCalls("manual")).toBe(2)
+        const sets = tracks[0]!.applyConstraints.mock.calls.map(([constraints]) => (constraints as { advanced: { focusMode?: string; pointsOfInterest?: { x: number; y: number }[] }[] }).advanced[0]!)
+        const restore = sets.findIndex((set) => set.focusMode === "continuous" && set.pointsOfInterest?.[0]?.x === 0.5 && set.pointsOfInterest[0].y === 0.5)
+        const automatic = sets.findLastIndex((set) => set.focusMode === "manual")
+        expect(restore).toBeGreaterThan(-1)
+        expect(restore).toBeLessThan(automatic)
     })
 
     it("durante a pinça o refoco espera; uma leitura zera a contagem", async () => {

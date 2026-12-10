@@ -23,7 +23,7 @@ interface TapToFocusOptions {
 export function useTapToFocus({ videoRef, track, digitalZoom }: TapToFocusOptions) {
     const [touched, setTouched] = useState<{ id: number; x: number; y: number; track: MediaStreamTrack | null } | null>(null)
     const ring = touched && touched.track === track ? touched : null
-    const { focusAt, settle } = useCameraFocus(track)
+    const { focusAt, settle, busy } = useCameraFocus(track)
 
     /** Ponto da prévia → quadro → eixos do sensor; `null` sem quadro ou sem rotação conhecida. */
     const sensorPoint = (point: GesturePoint) => {
@@ -44,5 +44,5 @@ export function useTapToFocus({ videoRef, track, digitalZoom }: TapToFocusOption
      */
     const refocus = (point: GesturePoint | null = null) => focusAt(point ? sensorPoint(point) : deviceSensorRotation() === null ? null : { ...CENTER_POINT })
 
-    return { ring, onTap, settle, refocus }
+    return { ring, onTap, settle, refocus, busy }
 }

@@ -160,6 +160,7 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
         running: camera.running,
         reads,
         pinching: useCallback(() => pinchingNow.current, []),
+        focusBusy: focus.busy,
         // No centro real da mira (que fica acima do centro da prévia, junto com o texto), pelo mesmo caminho do toque.
         onRefocus: () => focus.refocus(aimCenter(previewRef.current, aimRef.current)),
     })

@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
-import { FOCUS_HOLD_MS, FOCUS_RESTART_MS } from "@/lib/camera"
 import { viewPointToFrame } from "@/lib/camera-frame"
 import { SCANNER_BLUR_SCORE, SHARPNESS_SAMPLE_WIDTH, focusScore } from "@/lib/camera-sharpness"
 
@@ -13,11 +12,6 @@ export const SCANNER_BLUR_HINT_MS = 1500
 export const SCANNER_REFOCUS_MS = 2000
 /** Intervalo mínimo entre dois refocos automáticos (ms). */
 export const SCANNER_REFOCUS_GAP_MS = 3000
-/**
- * Janela do foco por toque (ms): o reinício da busca (`FOCUS_RESTART_MS`) mais o tempo no ponto tocado
- * (`FOCUS_HOLD_MS`, que só começa depois do reinício). O automático não dispara antes de ela acabar.
- */
-export const TAP_FOCUS_WINDOW_MS = FOCUS_RESTART_MS + FOCUS_HOLD_MS
 
 interface ScannerSharpnessOptions {
     videoRef: RefObject<HTMLVideoElement | null>
@@ -31,6 +25,11 @@ interface ScannerSharpnessOptions {
     reads: number
     /** Pinça em andamento: o refoco espera. */
     pinching: () => boolean
+    /**
+     * Uma sequência de foco (do toque) ainda está em curso, até a volta ao centro ser aplicada ou ela ser cancelada: o
+     * refoco espera, para não cancelar o ponto escolhido. Lido na hora, não por um prazo fixo.
+     */
+    focusBusy?: () => boolean
     onRefocus: () => void
 }
 
@@ -52,24 +51,24 @@ function aimCrop(video: HTMLVideoElement, preview: HTMLElement | null, aim: HTML
  * recorte reduzido a `SHARPNESS_SAMPLE_WIDTH` px). Abaixo de `SCANNER_BLUR_SCORE` por `SCANNER_BLUR_HINT_MS`, `blurry`
  * liga ("Muito perto"); por `SCANNER_REFOCUS_MS` sem leitura e fora da pinça, chama `onRefocus` (no máximo um a cada
  * `SCANNER_REFOCUS_GAP_MS`). Uma leitura zera a contagem. O foco por toque tem prioridade: `manualFocus` (chamado no
- * toque) zera a contagem e bloqueia o automático até o fim da janela do toque (`TAP_FOCUS_WINDOW_MS`), então ele não
- * cancela o ponto escolhido nem a volta ao centro dele. Sem canvas utilizável, a nota é `null` e nada dispara. `score` guarda a última nota, para o painel.
+ * toque) zera a contagem, e o automático espera enquanto a sequência de foco estiver em curso (`focusBusy`: até a
+ * volta ao centro ser aplicada ou a sequência ser cancelada), então ele não cancela o ponto escolhido nem a volta dele. Sem canvas utilizável, a nota é `null` e nada dispara. `score` guarda a última nota, para o painel.
  */
-export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom, running, reads, pinching, onRefocus }: ScannerSharpnessOptions) {
+export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom, running, reads, pinching, focusBusy = () => false, onRefocus }: ScannerSharpnessOptions) {
     const [blurry, setBlurry] = useState(false)
     const score = useRef<number | null>(null)
     /** Início do borrão atual e o último refoco (automático ou por toque). */
-    const marks = useRef<{ lowSince: number | null; lastRefocus: number; blockedUntil: number }>({ lowSince: null, lastRefocus: Number.NEGATIVE_INFINITY, blockedUntil: Number.NEGATIVE_INFINITY })
-    const latest = useRef({ reads, pinching, onRefocus })
+    const marks = useRef<{ lowSince: number | null; lastRefocus: number }>({ lowSince: null, lastRefocus: Number.NEGATIVE_INFINITY })
+    const latest = useRef({ reads, pinching, focusBusy, onRefocus })
     useEffect(() => {
-        latest.current = { reads, pinching, onRefocus }
-    }, [reads, pinching, onRefocus])
+        latest.current = { reads, pinching, focusBusy, onRefocus }
+    }, [reads, pinching, focusBusy, onRefocus])
 
     useEffect(() => {
         if (!running) return
         let canvas: HTMLCanvasElement | null = null
         let context: CanvasRenderingContext2D | null = null
-        const mark = { lowSince: null as number | null, lastRefocus: Number.NEGATIVE_INFINITY, blockedUntil: Number.NEGATIVE_INFINITY }
+        const mark = { lowSince: null as number | null, lastRefocus: Number.NEGATIVE_INFINITY }
         marks.current = mark
         let seenReads = latest.current.reads
         let timer: ReturnType<typeof setTimeout> | null = null
@@ -108,7 +107,7 @@ export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom,
                 mark.lowSince ??= now
                 const low = now - mark.lowSince
                 setBlurry(low >= SCANNER_BLUR_HINT_MS)
-                if (low >= SCANNER_REFOCUS_MS && now - mark.lastRefocus >= SCANNER_REFOCUS_GAP_MS && now >= mark.blockedUntil && !latest.current.pinching()) {
+                if (low >= SCANNER_REFOCUS_MS && now - mark.lastRefocus >= SCANNER_REFOCUS_GAP_MS && !latest.current.focusBusy() && !latest.current.pinching()) {
                     mark.lastRefocus = now
                     latest.current.onRefocus()
                 }
@@ -127,7 +126,6 @@ export function useScannerSharpness({ videoRef, previewRef, aimRef, digitalZoom,
         const now = Date.now()
         marks.current.lowSince = null
         marks.current.lastRefocus = now
-        marks.current.blockedUntil = now + TAP_FOCUS_WINDOW_MS
     }, [])
 
     return { blurry: running && blurry, score, manualFocus }

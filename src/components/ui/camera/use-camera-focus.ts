@@ -96,7 +96,11 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
                     return
                 }
                 const restore = defaultFocusRegionConstraints(controls)
-                if (restore) holdTimer.current = setTimeout(() => void applyTrackConstraints(track, restore), FOCUS_HOLD_MS)
+                if (restore)
+                    holdTimer.current = setTimeout(() => {
+                        holdTimer.current = null
+                        void applyTrackConstraints(track, restore)
+                    }, FOCUS_HOLD_MS)
                 void applyFocus(track, atPoint).then((ok) => {
                     if (ok || !live()) return
                     if (holdTimer.current) clearTimeout(holdTimer.current)
@@ -117,5 +121,11 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
 
     const settle = useCallback(() => pending.current?.(), [])
 
-    return { focusAt, settle }
+    /**
+     * Uma sequência de foco ainda está em curso: reinício pendente, volta ao contínuo sendo repetida ou tempo no ponto
+     * antes da volta ao centro. Acaba quando a volta ao centro é aplicada, ou quando a sequência é cancelada.
+     */
+    const busy = useCallback(() => restartTimer.current !== null || holdTimer.current !== null || pending.current !== null, [])
+
+    return { focusAt, settle, busy }
 }
