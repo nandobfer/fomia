@@ -13,7 +13,7 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/
 const { SubmissionComposer, draftHasContent } = await import("@/features/despensa/components/SubmissionComposer")
 const { draftSummary } = await import("@/features/despensa/components/ComposerCompact")
 
-const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg" }
+const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: null }
 const jpg = (name: string) => new File([new Uint8Array(4)], name, { type: "image/jpeg" })
 const renderComposer = (submission: PantrySubmissionDto | null) => render(withQuery(<SubmissionComposer submission={submission} available />))
 const field = () => screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement
@@ -30,6 +30,20 @@ describe("Envio compacto", () => {
         expect(screen.getByRole("button", { name: "Nota fiscal" }).className).toContain("h-11")
         expect(screen.getByRole("button", { name: "Embalagem" }).className).toContain("h-11")
         expect(screen.queryByText(/^Rascunho:/)).toBeNull()
+    })
+
+    it("o atalho Escaneador leva à página do escaneador, com 44 px, mesmo sem o agente", () => {
+        render(withQuery(<SubmissionComposer submission={null} available={false} />))
+        const link = screen.getByRole("link", { name: "Escaneador" })
+        expect(link.getAttribute("href")).toBe("/minha-despensa/escaneador")
+        expect(link.className).toContain("h-11")
+        expect(link.className).toContain("basis-full")
+    })
+
+    it("produto escaneado aguardando: avisa e leva ao escaneador", () => {
+        renderComposer(submissionDto({ escaneado: { codigo: "7891000100103" }, fotos: [{ ...FOTO, papel: "embalagem" }] }))
+        expect(screen.getByText(/Produto escaneado \(7891000100103\) aguardando fotos/)).toBeTruthy()
+        expect(screen.getByRole("link", { name: "continue no Escaneador" }).getAttribute("href")).toBe("/minha-despensa/escaneador")
     })
 
     it("rascunho vazio (de outra aba) também fica fechado", () => {

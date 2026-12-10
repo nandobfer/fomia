@@ -79,9 +79,9 @@ const shownRef = () => {
 }
 
 /** Abre uma conferência com estas propostas (a revisão vem do envio). */
-async function openReview(propostas: ReviewItem[]) {
+async function openReview(propostas: ReviewItem[], texto = "comprei") {
     readPantrySubmission.mockResolvedValueOnce({ kind: "itens", itens: propostas })
-    await service.startSubmissionReading(userId, "comprei", shownRef())
+    await service.startSubmissionReading(userId, texto, shownRef())
     await runTasks()
     const open = (await service.getOpenSubmission(userId))!
     expect(open.status).toBe("conferencia")
@@ -493,5 +493,141 @@ describe("envio da Minha despensa", () => {
         // A cópia do perdedor (outra chave) foi descartada.
         expect(deleted.some((key) => key.includes(`/itens/${String(arroz._id)}/`))).toBe(true)
         expect(trash.docs).toHaveLength(0)
+    })
+})
+
+describe("produto escaneado no envio (escaneador)", () => {
+    const scan = (papel: "embalagem" | "rotulo", codigo = "7891000100103") => ({ codigoEscaneado: codigo, papel })
+
+    beforeEach(() => {
+        items.reset()
+        submissions.reset()
+        trash.reset()
+        tasks.length = 0
+        vi.clearAllMocks()
+        readPantrySubmission.mockReset()
+        storage.copyFile.mockImplementation(async () => undefined)
+        storage.deleteFile.mockImplementation(async () => undefined)
+        availability.mockResolvedValue({ available: true, reason: null })
+    })
+
+    it("foto com código grava o código no envio e o papel na foto", async () => {
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        const dto = await service.addSubmissionPhoto(userId, photo("rotulo.jpg"), "embalagem", null, scan("rotulo"))
+        expect(dto.escaneado).toEqual({ codigo: "7891000100103" })
+        expect(dto.fotos.map((foto) => foto.papel)).toEqual(["embalagem", "rotulo"])
+    })
+
+    it("outro produto pendente responde 409 SCAN_PENDING e a foto vai para a lixeira", async () => {
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        await expect(service.addSubmissionPhoto(userId, photo("outro.jpg"), "embalagem", null, scan("embalagem", "7890000000001"))).rejects.toMatchObject({ status: 409, code: "SCAN_PENDING" })
+        expect(submissions.docs[0]!.fotos).toHaveLength(1)
+        expect(storage.uploadFile).toHaveBeenCalledTimes(1)
+    })
+
+    it("outro produto gravado no meio (corrida) também responde SCAN_PENDING, com a foto na lixeira", async () => {
+        const draft = await service.openSubmissionDraft(userId)
+        // A leitura inicial vê o envio sem código; durante o upload, outra aba prende outro produto.
+        storage.uploadFile.mockImplementationOnce(async () => {
+            submissions.docs[0]!.codigoEscaneado = "7890000000001"
+            return {}
+        })
+        await expect(service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", draft.id, scan("embalagem"))).rejects.toMatchObject({ status: 409, code: "SCAN_PENDING" })
+        expect(storage.deleteFile).toHaveBeenCalledWith(expect.stringContaining("/envios/"))
+        expect(submissions.docs[0]!.fotos).toHaveLength(0)
+    })
+
+    it("descartar o produto tira só as fotos dele, limpa o código e leva erro a rascunho", async () => {
+        await service.addSubmissionPhoto(userId, photo("nota.jpg"), "nota")
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        await service.addSubmissionPhoto(userId, photo("rotulo.jpg"), "embalagem", null, scan("rotulo"))
+        readPantrySubmission.mockResolvedValueOnce({ kind: "erro", motivo: "x" })
+        await service.startSubmissionReading(userId, "", shownRef())
+        await runTasks()
+        expect(submissions.docs[0]!.status).toBe("erro")
+        const dto = await service.discardScannedProduct(userId, shownRef()!)
+        expect(dto.status).toBe("rascunho")
+        expect(dto.erro).toBeNull()
+        expect(dto.escaneado).toBeNull()
+        expect(dto.fotos.map((foto) => foto.tipo)).toEqual(["nota"])
+        expect(storage.deleteFile).toHaveBeenCalledTimes(2)
+        expect(trash.docs).toHaveLength(0)
+    })
+
+    it("descartar o produto sobre outra revisão ou em conferência responde 409", async () => {
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        const ref = shownRef()!
+        await expect(service.discardScannedProduct(userId, { ...ref, revisao: ref.revisao + 1 })).rejects.toMatchObject({ status: 409, code: "SUBMISSION_CHANGED" })
+        await openReview([review(), review({ nome: "Feijão" })])
+        await expect(service.discardScannedProduct(userId, shownRef()!)).rejects.toMatchObject({ status: 409, code: "SUBMISSION_IN_REVIEW" })
+    })
+
+    it("leitura com um único item já traz o código escaneado e 1 embalagem", async () => {
+        const draft = await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        const open = await openReview([review({ quantidade: 4, codigoBarras: "999", fotos: [draft.fotos[0]!.id] })], "  ")
+        expect(open.propostas[0]).toMatchObject({ codigoBarras: "7891000100103", quantidade: 1 })
+        expect(readPantrySubmission).toHaveBeenCalledWith(expect.objectContaining({ codigoEscaneado: "7891000100103" }))
+    })
+
+    it.each(["nota", "embalagem", "texto"] as const)("exige confirmação ao misturar fotos escaneadas com %s, mesmo se a IA anexar a foto à proposta única", async (origem) => {
+        if (origem !== "texto") await service.addSubmissionPhoto(userId, photo("arroz.jpg"), origem)
+        const draft = await service.addSubmissionPhoto(userId, photo("cafe.jpg"), "embalagem", null, scan("embalagem"))
+        const fotoEscaneada = draft.fotos.find((foto) => foto.papel)!
+        const open = await openReview([review({ nome: "Arroz", quantidade: 4, codigoBarras: "999", fotos: [fotoEscaneada.id] })], origem === "texto" ? "comprei quatro pacotes de arroz" : "")
+        expect(open.propostas[0]).toMatchObject({ nome: "Arroz", quantidade: 4, codigoBarras: "999" })
+        await expect(service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })).rejects.toMatchObject({ status: 400, code: "SCANNED_ITEM_REQUIRED" })
+        expect(items.docs).toHaveLength(0)
+    })
+
+    it("preserva a proposta única da nota quando as fotos do produto não foram reconhecidas", async () => {
+        await service.addSubmissionPhoto(userId, photo("nota.jpg"), "nota")
+        await service.addSubmissionPhoto(userId, photo("cafe.jpg"), "embalagem", null, scan("embalagem"))
+        const open = await openReview([review({ quantidade: 4, codigoBarras: "999" })])
+        expect(open.propostas[0]).toMatchObject({ codigoBarras: "999", quantidade: 4 })
+        await expect(service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })).rejects.toMatchObject({ status: 400, code: "SCANNED_ITEM_REQUIRED" })
+        expect(items.docs).toHaveLength(0)
+    })
+
+    it("não infere o produto pelo subconjunto após a exclusão da proposta vinculada à foto", async () => {
+        const draft = await service.addSubmissionPhoto(userId, photo("cafe.jpg"), "embalagem", null, scan("embalagem"))
+        const open = await openReview([review({ quantidade: 4 }), review({ nome: "Café", fotos: [draft.fotos[0]!.id] })])
+        const itens = [{ ...open.propostas[0]!, fotos: [draft.fotos[0]!.id] }]
+        const input = { id: open.id, revisao: open.revisao, itens }
+        await expect(service.saveSubmissionReview(userId, input)).rejects.toMatchObject({ status: 400, code: "SCANNED_ITEM_REQUIRED" })
+        await expect(service.saveSubmissionReview(userId, { ...input, escaneado: open.propostas[1]!.chave })).rejects.toMatchObject({ status: 400, code: "REVIEW_ITEM_UNKNOWN" })
+        expect(items.docs).toHaveLength(0)
+    })
+
+    it("com vários itens, salvar sem marcação responde SCANNED_ITEM_REQUIRED e não grava nada", async () => {
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        const open = await openReview([review(), review({ nome: "Feijão" })])
+        await expect(service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })).rejects.toMatchObject({ status: 400, code: "SCANNED_ITEM_REQUIRED" })
+        await expect(service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas, escaneado: "outra" })).rejects.toMatchObject({ status: 400, code: "REVIEW_ITEM_UNKNOWN" })
+        expect(items.docs).toHaveLength(0)
+    })
+
+    it("o item marcado recebe o código escaneado por cima do que veio do agente", async () => {
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        const open = await openReview([review({ codigoBarras: "123" }), review({ nome: "Feijão" })])
+        const [arroz, feijao] = open.propostas
+        await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas, escaneado: arroz!.chave })
+        expect(items.docs.find((row) => row.nome === "Arroz")).toMatchObject({ codigoBarras: "7891000100103" })
+        expect(items.docs.find((row) => row.nome === feijao!.nome)).toMatchObject({ codigoBarras: null })
+        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "SALVAR_DESPENSA", depois: expect.objectContaining({ codigoEscaneado: "7891000100103" }) }))
+    })
+
+    it("com um único item a marcação é implícita, e o mesmo código já salvo soma no item existente", async () => {
+        const existente = seedItem({ codigoBarras: "7891000100103", quantidade: 2 })
+        const draft = await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
+        const open = await openReview([review({ nome: "Arroz tipo 1", codigoBarras: null, fotos: [draft.fotos[0]!.id] })], "")
+        await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: [{ ...open.propostas[0]!, codigoBarras: "outro" }] })
+        expect(items.docs).toHaveLength(1)
+        expect(items.docs[0]).toMatchObject({ _id: existente._id, quantidade: 3, codigoBarras: "7891000100103" })
+    })
+
+    it("envio sem código escaneado segue sem marcação", async () => {
+        const open = await openReview([review(), review({ nome: "Feijão" })])
+        await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })
+        expect(items.docs).toHaveLength(2)
     })
 })

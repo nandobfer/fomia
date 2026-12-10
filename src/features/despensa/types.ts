@@ -1,4 +1,4 @@
-import type { PantryContentUnit, PantryPackageType, PantryPhotoKind } from "./constants"
+import type { PantryContentUnit, PantryPackageType, PantryPhotoKind, PantryScanPhotoRole } from "./constants"
 import type { Nutrition, NutritionExtra, ReviewItem } from "./schemas"
 
 /** Item salvo, como a tela recebe (sem as chaves do Storage: as fotos vêm pela rota própria). */
@@ -27,6 +27,8 @@ export interface PantrySubmissionPhotoDto {
     tipo: PantryPhotoKind
     nome: string
     mediaType: string
+    /** Só nas fotos do produto escaneado. */
+    papel: PantryScanPhotoRole | null
 }
 
 export interface PantrySubmissionDto {
@@ -39,6 +41,8 @@ export interface PantrySubmissionDto {
     propostas: ReviewItem[]
     semItens: boolean
     erro: string | null
+    /** Produto escaneado que entrou neste envio (escaneador). */
+    escaneado: { codigo: string } | null
 }
 
 export interface PantrySaveResultDto {

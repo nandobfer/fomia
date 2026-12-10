@@ -50,6 +50,7 @@
     "ai": "^7.0.133",
     "ai-sdk-provider-opencode-sdk": "^5.0.1",
     "axios": "^1.13.2",
+    "barcode-detector": "3.2.5",
     "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

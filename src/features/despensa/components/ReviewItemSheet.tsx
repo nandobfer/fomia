@@ -14,6 +14,8 @@ interface ReviewItemSheetProps {
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
     categorySuggestions: readonly string[]
+    /** Código do produto escaneado quando este é o item marcado (o campo fica só de leitura). */
+    scannedCode?: string | null
     disabled?: boolean
     onChange: (next: ReviewDraft) => void
     onRemove: () => void
@@ -29,12 +31,14 @@ const FOOTER_BUTTON = "h-11 w-full sm:w-auto md:h-9"
  * A abertura vem de `item`, mas o conteúdo mostra o último item aberto: ao fechar (Concluir, Esc, remover), título e
  * campos continuam no painel durante a animação de saída, em vez de sumirem antes dela.
  */
-export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, disabled, onChange, onRemove, onClose, returnFocus }: ReviewItemSheetProps) {
+export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, scannedCode = null, disabled, onChange, onRemove, onClose, returnFocus }: ReviewItemSheetProps) {
     const [lastItem, setLastItem] = useState(item)
     const [lastMergeTarget, setLastMergeTarget] = useState(mergeTarget)
-    if (item !== null && (item !== lastItem || mergeTarget !== lastMergeTarget)) {
+    const [lastScannedCode, setLastScannedCode] = useState(scannedCode)
+    if (item !== null && (item !== lastItem || mergeTarget !== lastMergeTarget || scannedCode !== lastScannedCode)) {
         setLastItem(item)
         setLastMergeTarget(mergeTarget)
+        setLastScannedCode(scannedCode)
     }
     const open = item !== null
     const shown = item ?? lastItem
@@ -62,7 +66,7 @@ export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions
         >
             {/* Fechando, o editor fica só para a saída: desabilitado, sem gravar mudanças no item que já saiu da edição. */}
             {/* Um editor por item (`key`): o texto ainda não confirmado de um item (ex.: categoria digitada) nunca passa para outro. */}
-            {shown && <ReviewItemEditor key={shown.chave} item={shown} photos={photos} mergeTarget={shownMergeTarget} categorySuggestions={categorySuggestions} disabled={disabled || !open} onChange={(next) => open && onChange(next)} />}
+            {shown && <ReviewItemEditor key={shown.chave} item={shown} photos={photos} mergeTarget={shownMergeTarget} categorySuggestions={categorySuggestions} scannedCode={open ? scannedCode : lastScannedCode} disabled={disabled || !open} onChange={(next) => open && onChange(next)} />}
         </ResponsivePanel>
     )
 }

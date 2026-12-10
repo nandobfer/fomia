@@ -78,6 +78,8 @@
   --color-danger: #ef4444;
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
+  /* Linha de varredura do escaneador (parada com movimento reduzido: `motion-reduce:animate-none`). */
+  --animate-scan-line: scan-line 2s ease-in-out infinite alternate;
 
   @keyframes accordion-down {
     from { height: 0; }
@@ -86,6 +88,10 @@
   @keyframes accordion-up {
     from { height: var(--radix-accordion-content-height); }
     to { height: 0; }
+  }
+  @keyframes scan-line {
+    from { top: 8%; }
+    to { top: 92%; }
   }
 }
 

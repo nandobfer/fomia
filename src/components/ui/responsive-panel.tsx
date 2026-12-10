@@ -1,6 +1,6 @@
 "use client"
 
-import { useLayoutEffect, useRef, type ReactNode } from "react"
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -62,6 +62,8 @@ interface ResponsivePanelProps {
      * alvo estável quando a ação removeu o item. Sem ela, volta ao elemento que estava focado na abertura.
      */
     returnFocus?: () => HTMLElement | null
+    /** Quem recebe o foco ao abrir (ex.: o campo do painel); sem ela, o padrão do Radix (o primeiro focável). */
+    initialFocus?: RefObject<HTMLElement | null>
     children: ReactNode
 }
 
@@ -90,7 +92,7 @@ function useReturnFocus(open: boolean, returnFocus: (() => HTMLElement | null) |
     }
 }
 
-export function ResponsivePanel({ open, onOpenChange, title, description, mobile = "sheet", footer, className, closeLabel = "Fechar", returnFocus, children }: ResponsivePanelProps) {
+export function ResponsivePanel({ open, onOpenChange, title, description, mobile = "sheet", footer, className, closeLabel = "Fechar", returnFocus, initialFocus, children }: ResponsivePanelProps) {
     const container = usePortalContainer()
     const onCloseAutoFocus = useReturnFocus(open, returnFocus)
     return (
@@ -102,6 +104,12 @@ export function ResponsivePanel({ open, onOpenChange, title, description, mobile
                     data-mobile={mobile}
                     style={open ? undefined : CLOSING_STYLE}
                     onCloseAutoFocus={onCloseAutoFocus}
+                    onOpenAutoFocus={(event) => {
+                        const target = initialFocus?.current
+                        if (!target) return
+                        event.preventDefault()
+                        target.focus({ preventScroll: true })
+                    }}
                     {...(description ? {} : { "aria-describedby": undefined })}
                 >
                     <div className="flex shrink-0 items-start gap-2 border-b px-4 py-2 md:px-6">

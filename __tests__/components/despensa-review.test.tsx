@@ -28,10 +28,10 @@ vi.mock("@/components/motion/useShake", () => ({ useShake: () => [{ current: nul
 const { ReviewPanel, reviewDisplayOrder, reviewSummary } = await import("@/features/despensa/components/ReviewPanel")
 
 const FOTOS = [
-    { id: "n1", tipo: "nota" as const, nome: "nota.jpg", mediaType: "image/jpeg" },
-    { id: "e1", tipo: "embalagem" as const, nome: "verso.jpg", mediaType: "image/jpeg" },
-    { id: "e2", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg" },
-    { id: "e3", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg" },
+    { id: "n1", tipo: "nota" as const, nome: "nota.jpg", mediaType: "image/jpeg", papel: null },
+    { id: "e1", tipo: "embalagem" as const, nome: "verso.jpg", mediaType: "image/jpeg", papel: null },
+    { id: "e2", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: null },
+    { id: "e3", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg", papel: null },
 ]
 const renderPanel = (propostas = [reviewItem()], existing = [pantryItem({ nome: "Arroz", quantidade: 2, embalagem: "pacote", conteudoValor: 500, conteudoUnidade: "g" })]) =>
     render(withQuery(<ReviewPanel submission={submissionDto({ status: "conferencia", propostas, fotos: FOTOS })} existing={existing} categories={["Grãos"]} />))
@@ -280,5 +280,112 @@ describe("Conferência", () => {
         const dialog = await screen.findByRole("alertdialog")
         fireEvent.click(within(dialog).getByRole("button", { name: "Descartar" }))
         await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/envio?id=s1&revisao=3")).toBe(true))
+    })
+})
+
+describe("Conferência com produto escaneado", () => {
+    beforeEach(resetFakeApi)
+    afterEach(cleanup)
+
+    const SCAN_FOTO = { id: "s1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: "embalagem" as const }
+    const renderScan = (propostas: ReturnType<typeof reviewItem>[], props: { saveLabel?: string } = {}, fotos = [...FOTOS, SCAN_FOTO]) =>
+        render(withQuery(<ReviewPanel submission={submissionDto({ status: "conferencia", propostas, fotos, escaneado: { codigo: "7891000100103" } })} existing={[]} categories={[]} {...props} />))
+
+    it("com vários itens, exige marcar o produto escaneado; o candidato aparece primeiro", async () => {
+        const cafe = reviewItem({ nome: "Café", codigoBarras: "123", quantidade: 3, fotos: ["s1"] })
+        renderScan([reviewItem({ nome: "Arroz" }), cafe], { saveLabel: "Adicionar" })
+        expect(cardNames()).toEqual(["Editar Café", "Editar Arroz"])
+        const save = screen.getByRole("button", { name: "Adicionar" }) as HTMLButtonElement
+        expect(save.disabled).toBe(true)
+        expect(screen.getByText("Marque qual item é o produto escaneado.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        await waitFor(() => expect(save.disabled).toBe(false))
+        expect(within(screen.getByRole("button", { name: "Editar Café" })).getByText("Produto escaneado")).toBeTruthy()
+        // Marcar = 1 embalagem e o código escaneado (o lido pelo agente é ignorado).
+        expect(within(screen.getByRole("button", { name: "Editar Café" })).getByText(/^1 pacote/)).toBeTruthy()
+        fireEvent.click(save)
+        await waitFor(() => expect(savedBody()).toBeTruthy())
+        const body = savedBody() as unknown as { escaneado: string; itens: { nome: string; codigoBarras: string | null; quantidade: number }[] }
+        expect(body.escaneado).toBe(cafe.chave)
+        expect(body.itens.find((item) => item.nome === "Café")).toMatchObject({ codigoBarras: "7891000100103", quantidade: 1 })
+        expect(body.itens.find((item) => item.nome === "Arroz")).toMatchObject({ codigoBarras: null })
+    })
+
+    it("trocar a marcação preserva a quantidade e o código do item anterior e põe o confirmado no topo", async () => {
+        renderScan([reviewItem({ nome: "Arroz", codigoBarras: "111", quantidade: 4, fotos: ["s1"] }), reviewItem({ nome: "Café" }), reviewItem({ nome: "Feijão" })])
+        expect(cardNames()).toEqual(["Editar Arroz", "Editar Café", "Editar Feijão"])
+        fireEvent.click(screen.getByRole("radio", { name: "Arroz" }))
+        const panel = await openEditor("Arroz")
+        fireEvent.change(within(panel).getByLabelText("Embalagens"), { target: { value: "2" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        expect(cardNames()).toEqual(["Editar Café", "Editar Arroz", "Editar Feijão"])
+        fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
+        await waitFor(() => expect(savedBody()).toBeTruthy())
+        const body = savedBody() as unknown as { itens: { nome: string; codigoBarras: string | null; quantidade: number }[] }
+        expect(body.itens.map((item) => [item.nome, item.codigoBarras, item.quantidade])).toEqual([
+            ["Arroz", "111", 4],
+            ["Café", "7891000100103", 1],
+            ["Feijão", null, 1],
+        ])
+    })
+
+    it("com um item, a marcação é implícita e o código escaneado não é editável", async () => {
+        renderScan([reviewItem({ nome: "Café", codigoBarras: "7891000100103", fotos: ["s1"] })], {}, [SCAN_FOTO])
+        expect(screen.queryByTestId("scanned-item-choice")).toBeNull()
+        const panel = await openEditor("Café")
+        const field = within(panel).getByLabelText("Código de barras") as HTMLInputElement
+        expect(field.readOnly).toBe(true)
+        expect(field.value).toBe("7891000100103")
+        expect(within(panel).getByText("Código escaneado (não editável)")).toBeTruthy()
+    })
+
+    it("envio com nota exige marcar a proposta única mesmo quando ela cita a foto escaneada", async () => {
+        const arroz = reviewItem({ quantidade: 4, codigoBarras: "111", fotos: ["s1"] })
+        renderScan([arroz], { saveLabel: "Adicionar" })
+        const save = screen.getByRole<HTMLButtonElement>("button", { name: "Adicionar" })
+        expect(save.disabled).toBe(true)
+        expect(screen.getByRole("radio", { name: "Arroz" }).getAttribute("aria-checked")).toBe("false")
+        const panel = await openEditor("Arroz")
+        const field = within(panel).getByLabelText<HTMLInputElement>("Código de barras")
+        expect(field.readOnly).toBe(false)
+        expect(field.value).toBe("111")
+        expect(within(panel).getByLabelText<HTMLInputElement>("Embalagens").value).toBe("4")
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        fireEvent.click(screen.getByRole("radio", { name: "Arroz" }))
+        expect(save.disabled).toBe(false)
+        fireEvent.click(save)
+        await waitFor(() => expect(savedBody()).toMatchObject({ escaneado: arroz.chave, itens: [{ codigoBarras: "7891000100103", quantidade: 1 }] }))
+    })
+
+    it("proposta única sem vínculo mantém o código editável e exige confirmação", async () => {
+        renderScan([reviewItem({ quantidade: 4, codigoBarras: "111" })])
+        expect(screen.getByText("Marque qual item é o produto escaneado.")).toBeTruthy()
+        expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
+        const panel = await openEditor("Arroz")
+        const field = within(panel).getByLabelText("Código de barras") as HTMLInputElement
+        expect(field.readOnly).toBe(false)
+        expect(field.value).toBe("111")
+    })
+
+    it("remover o produto marcado não transfere a marcação para o único item restante", async () => {
+        renderScan([reviewItem({ quantidade: 4 }), reviewItem({ nome: "Café", fotos: ["s1"] })])
+        fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        const panel = await openEditor("Café")
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover da conferência" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(cardNames()).toEqual(["Editar Arroz"])
+        expect(screen.getByText("Marque qual item é o produto escaneado.")).toBeTruthy()
+        expect(screen.getByRole("radio", { name: "Arroz" }).getAttribute("aria-checked")).toBe("false")
+        expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it("sem produto escaneado, nada muda: campo editável e sem marcação", async () => {
+        renderPanel([reviewItem(), reviewItem({ nome: "Café" })])
+        expect(screen.queryByTestId("scanned-item-choice")).toBeNull()
+        const panel = await openEditor("Café")
+        expect((within(panel).getByLabelText("Código de barras") as HTMLInputElement).readOnly).toBe(false)
     })
 })

@@ -10,6 +10,8 @@ import { formatPackagingUnit, type Packaging } from "../units"
 export interface PromptPhoto {
     id: string
     tipo: "nota" | "embalagem"
+    /** Só nas fotos do produto escaneado (frente da embalagem ou rótulo). */
+    papel?: "embalagem" | "rotulo" | null
 }
 
 export interface PromptPantryItem {
@@ -86,7 +88,7 @@ export function recentPantryItems<T extends { updatedAt: Date }>(items: readonly
 }
 
 /** Pedido do envio: o texto, a lista rotulada das fotos (na ordem dos arquivos) e as categorias já usadas. */
-export function buildPantryPrompt(input: { texto: string; fotos: readonly PromptPhoto[]; despensa: readonly PromptPantryItem[] }): string {
+export function buildPantryPrompt(input: { texto: string; fotos: readonly PromptPhoto[]; despensa: readonly PromptPantryItem[]; codigoEscaneado?: string | null }): string {
     const parts: string[] = []
     const texto = input.texto.trim()
     parts.push(texto ? `Texto da pessoa:\n"""\n${texto}\n"""` : "A pessoa não escreveu texto.")
@@ -94,6 +96,10 @@ export function buildPantryPrompt(input: { texto: string; fotos: readonly Prompt
         const labels = input.fotos.map((foto, index) => `${index + 1}º arquivo = ${foto.id} (${foto.tipo === "nota" ? "nota fiscal" : "embalagem"})`)
         parts.push(`Fotos anexadas, na ordem dos arquivos:\n${labels.join("\n")}`)
         if (!input.fotos.some((foto) => foto.tipo === "nota")) parts.push("Não há nota fiscal neste envio.")
+        const escaneadas = input.fotos.filter((foto) => foto.papel)
+        // Ajuda a IA a juntar as fotos do produto escaneado num item só; o código salvo é imposto pelo servidor.
+        if (input.codigoEscaneado && escaneadas.length)
+            parts.push(`Os arquivos ${escaneadas.map((foto) => foto.id).join(", ")} são de UM mesmo produto (embalagem e rótulo), código de barras ${input.codigoEscaneado}; devolva-o como um único item com essas fotos.`)
     } else {
         parts.push("Não há fotos neste envio.")
     }

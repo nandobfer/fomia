@@ -13,6 +13,8 @@ export interface IPantrySubmissionPhoto {
     tipo: "nota" | "embalagem"
     mediaType: string
     nome: string
+    /** Só nas fotos do produto escaneado (escaneador): frente da embalagem ou rótulo. O `tipo` continua `embalagem`. */
+    papel?: "embalagem" | "rotulo" | null
 }
 
 export interface IPantrySubmission {
@@ -32,6 +34,8 @@ export interface IPantrySubmission {
     revisao: number
     /** Id da leitura em andamento: só ela grava o resultado (uma leitura expirada não sobrescreve a nova). */
     tentativa: string | null
+    /** Código de barras do produto escaneado que entrou neste envio (escaneador); imposto ao item marcado ao salvar. */
+    codigoEscaneado?: string | null
     createdAt: Date
     updatedAt: Date
 }
@@ -43,6 +47,7 @@ const PhotoSchema = new Schema<IPantrySubmissionPhoto>(
         tipo: { type: String, required: true, enum: ["nota", "embalagem"] },
         mediaType: { type: String, required: true },
         nome: { type: String, default: "" },
+        papel: { type: String, enum: ["embalagem", "rotulo", null], default: undefined },
     },
     { _id: false },
 )
@@ -59,6 +64,7 @@ const PantrySubmissionSchema = new Schema<IPantrySubmission>(
         processandoDesde: { type: Date, default: null },
         revisao: { type: Number, default: 0 },
         tentativa: { type: String, default: null },
+        codigoEscaneado: { type: String, default: null },
     },
     { collection: "pantry_submissions", timestamps: true },
 )

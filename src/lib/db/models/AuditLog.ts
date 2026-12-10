@@ -29,6 +29,8 @@ export const ACOES_AUDITORIA = [
     "REMOVER_ITEM_DESPENSA",
     "MIGRAR_EMBALAGEM_DESPENSA",
     "MESCLAR_CODIGO_DESPENSA",
+    // Escaneador: embalagens somadas a um item já cadastrado.
+    "ADICIONAR_EMBALAGENS_DESPENSA",
 ] as const
 
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number]

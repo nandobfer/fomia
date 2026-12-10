@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, PANTRY_PHOTO_KINDS, PANTRY_TEXT_MAX_LENGTH } from "./constants"
+import { PANTRY_BARCODE_MAX_LENGTH, PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, PANTRY_PHOTO_KINDS, PANTRY_SCAN_PHOTO_ROLES, PANTRY_TEXT_MAX_LENGTH } from "./constants"
+import { normalizeBarcode } from "./normalize"
 
 /**
  * Formatos da Minha despensa (módulo PURO). O item da conferência é a fonte de todos os tipos; a resposta do agente é
@@ -102,7 +103,25 @@ export type ReviewItem = z.infer<typeof reviewItemSchema>
 export const submissionRefSchema = z.object({ id: z.string().min(1).max(64), revisao: z.number().int().nonnegative() })
 export type SubmissionRef = z.infer<typeof submissionRefSchema>
 
-export const saveReviewSchema = submissionRefSchema.extend({ itens: z.array(reviewItemSchema).min(1).max(500) })
+/**
+ * Código de barras vindo do escaneador (lido ou digitado): normalizado por `normalizeBarcode` (só dígitos e letras),
+ * até 40 caracteres. Vazio depois da normalização é recusado.
+ */
+export const barcodeSchema = z
+    .string()
+    .max(200)
+    .transform((value, ctx) => {
+        const codigo = normalizeBarcode(value)
+        if (codigo && codigo.length <= PANTRY_BARCODE_MAX_LENGTH) return codigo
+        ctx.addIssue({ code: "custom", message: "Código inválido" })
+        return z.NEVER
+    })
+
+/**
+ * Salvar a conferência. `escaneado`: chave do item que é o produto escaneado (só vale quando o envio tem código
+ * escaneado; a marcação implícita só vale para proposta única vinculada às fotos de um envio exclusivamente escaneado).
+ */
+export const saveReviewSchema = submissionRefSchema.extend({ itens: z.array(reviewItemSchema).min(1).max(500), escaneado: z.string().min(1).max(64).nullable().default(null) })
 export type SaveReviewInput = z.infer<typeof saveReviewSchema>
 
 /** Ajuste da quantidade de embalagens de um item salvo: aceita zero (em falta), nunca negativo. */
@@ -116,6 +135,17 @@ export const adjustQuantitySchema = z.object({
 })
 export type AdjustQuantityInput = z.infer<typeof adjustQuantitySchema>
 
+/** Somar embalagens a um item salvo (escaneador): mais que zero, com o código escaneado (vai para a auditoria). */
+export const addPackagesSchema = z.object({
+    embalagens: z.number().finite().positive("Informe uma quantidade maior que zero"),
+    codigo: barcodeSchema,
+})
+export type AddPackagesInput = z.infer<typeof addPackagesSchema>
+
+/** Campos opcionais do upload de foto do produto escaneado (os dois juntos). */
+export const scanPhotoFieldsSchema = z.object({ codigoEscaneado: barcodeSchema, papel: z.enum(PANTRY_SCAN_PHOTO_ROLES) })
+export type ScanPhotoFields = z.infer<typeof scanPhotoFieldsSchema>
+
 /** Pedido de leitura: o texto e o envio que a tela mostrava (`id`/`revisao` nulos = tela sem envio). */
 export const readSubmissionSchema = z.object({
     texto: z.string().max(PANTRY_TEXT_MAX_LENGTH).default(""),
@@ -128,6 +158,8 @@ export const pantryPhotoKindSchema = z.enum(PANTRY_PHOTO_KINDS)
 export const listFiltersSchema = z.object({
     busca: z.string().trim().max(120).default(""),
     categorias: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+    /** Código de barras exato (escaneador): no máximo um item, pelo índice único. */
+    codigo: z.string().max(200).optional(),
 })
 export type PantryListFilters = z.infer<typeof listFiltersSchema>
 

@@ -9,7 +9,7 @@ import { userChannel } from "@/lib/pusher/channel-names"
 import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
 import type { ApiResponse } from "@/lib/types/api"
 import { PANTRY_SUBMISSION_EVENT, type PantryPhotoKind } from "../constants"
-import type { PantryListFilters, ReviewItem, SubmissionRef } from "../schemas"
+import type { PantryListFilters, ReviewItem, ScanPhotoFields, SubmissionRef } from "../schemas"
 import type { PantryAgentAvailabilityDto, PantryItemDto, PantrySaveResultDto, PantrySubmissionDto } from "../types"
 
 /** Dados da Minha despensa no navegador (TanStack Query sobre o axios do projeto, sem prefixar `/api`). */
@@ -32,6 +32,19 @@ export function pantryListQuery(filters: PantryListFilters): string {
     for (const categoria of filters.categorias) params.append("categorias", categoria)
     const text = params.toString()
     return text ? `?${text}` : ""
+}
+
+/**
+ * Item da própria pessoa com este código de barras (escaneador), ou `null`. Sempre vai ao servidor (`staleTime: 0`):
+ * um item removido em outra aba nunca volta do cache.
+ */
+export async function fetchItemByBarcode(queryClient: QueryClient, codigo: string): Promise<PantryItemDto | null> {
+    const rows = await queryClient.fetchQuery({
+        queryKey: ["despensa", "codigo", codigo],
+        staleTime: 0,
+        queryFn: async () => unwrapApi((await api.get<ApiResponse<PantryItemDto[]>>(`/despensa/itens?${new URLSearchParams({ codigo })}`)).data),
+    })
+    return rows[0] ?? null
 }
 
 /**
@@ -169,11 +182,16 @@ export function useAddPantryPhoto() {
          * `envioId`: o rascunho que a tela começou (descartado no meio, o servidor recusa em vez de criar outro).
          * `onProgress`: fração já enviada (0 a 1), para o percentual da miniatura.
          */
-        mutationFn: async ({ file, tipo, envioId, onProgress }: { file: File; tipo: PantryPhotoKind; envioId: string | null; onProgress?: (fraction: number) => void }) => {
+        mutationFn: async ({ file, tipo, envioId, onProgress, scan }: { file: File; tipo: PantryPhotoKind; envioId: string | null; onProgress?: (fraction: number) => void; scan?: ScanPhotoFields | null }) => {
             const form = new FormData()
             form.append("foto", file)
             form.append("tipo", tipo)
             if (envioId) form.append("envioId", envioId)
+            // Foto do produto escaneado (escaneador): o código e o papel (embalagem ou rótulo).
+            if (scan) {
+                form.append("codigoEscaneado", scan.codigoEscaneado)
+                form.append("papel", scan.papel)
+            }
             const config = onProgress ? { onUploadProgress: (event: AxiosProgressEvent) => onProgress(event.total ? event.loaded / event.total : (event.progress ?? 0)) } : undefined
             return unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/fotos", form, config)).data)
         },
@@ -238,14 +256,18 @@ export function useCancelPantrySubmission() {
     })
 }
 
-export function useSavePantryReview() {
+/** Aviso padrão da conferência salva. */
+export const defaultSaveToast = (result: PantrySaveResultDto) => (result.somados ? `Despensa atualizada: ${result.criados} novo(s), ${result.somados} somado(s)` : `Despensa atualizada: ${result.criados} item(ns) novo(s)`)
+
+/** `successToast`: aviso próprio de quem salva (ex.: o escaneador, "Arroz adicionado à despensa"). */
+export function useSavePantryReview(options: { successToast?: (result: PantrySaveResultDto, itens: readonly ReviewItem[]) => string } = {}) {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (input: SubmissionRef & { itens: ReviewItem[] }) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", input)).data),
+        mutationFn: async (input: SubmissionRef & { itens: ReviewItem[]; escaneado?: string | null }) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", input)).data),
         onMutate: () => markSent(queryClient),
-        onSuccess: (result, _input, sent) => {
+        onSuccess: (result, input, sent) => {
             setSubmission(queryClient, null, sent)
-            toast.success(result.somados ? `Despensa atualizada: ${result.criados} novo(s), ${result.somados} somado(s)` : `Despensa atualizada: ${result.criados} item(ns) novo(s)`)
+            toast.success(options.successToast ? options.successToast(result, input.itens) : defaultSaveToast(result))
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
             void queryClient.invalidateQueries({ queryKey: pantryKeys.categories })
         },
@@ -265,6 +287,29 @@ export function useAdjustPantryQuantity() {
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
         },
         onError: (error) => toast.error(apiErrorMessage(error, "Não foi possível ajustar a quantidade.")),
+    })
+}
+
+/** Soma embalagens a um item salvo (escaneador). Os avisos ficam com quem chama (o 404 fecha o painel). */
+export function useAddPantryPackages() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async ({ id, embalagens, codigo }: { id: string; embalagens: number; codigo: string }) => unwrapApi((await api.post<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/adicionar`, { embalagens, codigo })).data),
+        onSuccess: () => void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot }),
+    })
+}
+
+/** Descarta só as fotos do produto escaneado do envio mostrado (`DELETE /despensa/envio/escaneado`). */
+export function useDiscardScannedProduct() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (ref: SubmissionRef) => unwrapApi((await api.delete<ApiResponse<PantrySubmissionDto>>(`/despensa/envio/escaneado?${new URLSearchParams({ id: ref.id, revisao: String(ref.revisao) })}`)).data),
+        onMutate: () => markSent(queryClient),
+        onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
+        onError: (error) => {
+            toast.error(apiErrorMessage(error, "Não foi possível descartar as fotos."))
+            refreshOnConflict(queryClient, error)
+        },
     })
 }
 

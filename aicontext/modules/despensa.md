@@ -2,12 +2,16 @@
 
 ## Estado
 
-**Implementado** (FOM-1; tela redesenhada mobile first no FOM-2). Cada pessoa tem a própria lista de alimentos. Todo
-item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro manual.
+**Implementado** (FOM-1; tela redesenhada mobile first no FOM-2; escaneador de código de barras no FOM-5). Cada pessoa
+tem a própria lista de alimentos. Todo item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela
+**Conferência**. Não há cadastro manual. O **Escaneador** soma embalagens a um item já cadastrado pelo código de
+barras, ou leva um produto novo pelo mesmo envio e conferência.
 
 ## Arquivos
 
 - `src/app/(app)/minha-despensa/page.tsx`: a tela (`pantry.use`).
+- `src/app/(tela-cheia)/minha-despensa/escaneador/page.tsx`: o escaneador (`pantry.use`), fora da casca (layout
+  `(tela-cheia)` com as guardas de `AppAreaGate`; ver "Escaneador").
 - `src/app/api/despensa/**`: rotas finas (tabela abaixo).
 - `src/features/despensa/`:
   - `constants.ts`: tipos de embalagem, unidades do conteúdo, formatos e limites, textos da tela;
@@ -18,9 +22,14 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
   - `legacy.ts`: `legacyToPackaging`, o formato antigo (`quantidade` + `unidade`) em embalagens × conteúdo (migração);
   - `grouping.ts`: `groupPantryItems`, o agrupamento da lista por categoria;
   - `merge.ts`: `planMerge`, as regras de soma;
+  - `scanner/`: `codes.ts` (`scannedCode`, `typedCode`), `scan-gate.ts` (`createScanGate`, bloqueio de repetição),
+    `flow.ts` (`unknownScanFlow`, `unknownScanStep`), `detector.ts` (`createCodeDetector`, nativo ou ponyfill) e
+    `routes.ts`;
   - `agent/`: definição do agente, prompt e leitura da resposta;
   - `server/`: configuração do agente, leitor, envio, itens, conferência de leituras paradas e rotina de limpeza;
-  - `hooks/usePantry.ts` e `components/`: a tela e a aba do agente (ver "Tela" abaixo).
+  - `hooks/usePantry.ts` e `components/`: a tela e a aba do agente (ver "Tela" abaixo);
+  - `hooks/usePhotoUploadQueue.ts`: a fila de fotos presa ao rascunho, única para o envio e o escaneador;
+  - `hooks/useBarcodeScanner.ts`: câmera e laço de leitura do escaneador.
 - `src/components/ui/photo-picker.tsx`: `PhotoPicker` genérico, com as opções **Galeria** e **Câmera**, e o hook
   `usePhotoInputs` (inputs e triagem de tipo e tamanho, ponto único também para os atalhos do envio fechado).
 - `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
@@ -158,7 +167,15 @@ dentro do `dbConnect()`.
     está na nota" para embalagens sem item na nota;
   - só salva com nome, embalagens maior que zero, tipo da lista e conteúdo completo (valor e unidade, ou nenhum); os
     itens incompletos ficam destacados;
-  - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada.
+  - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada;
+  - com **produto escaneado** no envio (ver "Escaneador"): o item dele mostra o selo "Produto escaneado" e o código
+    escaneado, só de leitura ("Código escaneado (não editável)"). A marcação só é implícita quando a leitura trouxe
+    uma única proposta ligada às fotos escaneadas e o envio não contém nota, texto nem outras fotos. Em envio misto,
+    o vínculo sugerido pela IA não confirma o produto. Nos demais casos, "Qual destes é o produto escaneado (<código>)?"
+    bloqueia o salvamento até a confirmação, mesmo que reste só um item após uma remoção. Marcar leva o item a 1
+    embalagem e ao código escaneado; trocar a marcação devolve ao anterior a quantidade independente e o código
+    proposto pela IA. O provável produto aparece primeiro até a confirmação; depois, o cartão confirmado vai ao topo.
+    Vale na despensa e no painel do escaneador (o mesmo `ReviewPanel`).
 - **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Ler (`{ texto, id, revisao }`; sem envio
   na tela, `id`/`revisao` nulos e só vale para um envio novo, criado por inserção: se a pessoa já tem um envio aberto,
   mesmo um rascunho vazio de outra aba, o índice único recusa e a resposta é 409, sem alterar o envio existente), salvar (`{ id, revisao, itens }`) e cancelar
@@ -181,7 +198,11 @@ dentro do `dbConnect()`.
     salvamento simultâneo (E11000 do índice único): o plano é refeito sobre o estado atual e soma no item que o outro
     gravou (até 3 vezes; depois, 409 `PANTRY_CHANGED`);
   - soma que passa do maior número finito (embalagens ou conteúdo a granel) não é gravada (400 `QUANTITY_OVERFLOW`);
-  - audita `SALVAR_DESPENSA`.
+   - envio com código escaneado: o corpo leva `escaneado` (a chave do item marcado). A marcação implícita é verificada
+     pelas propostas originais, pelo texto e pelas fotos gravadas. Sem marcação válida: 400 `SCANNED_ITEM_REQUIRED`; chave fora dos itens: 400
+    `REVIEW_ITEM_UNKNOWN`. O item marcado recebe o código escaneado por cima do que veio (o OCR da foto não vale)
+    antes da `planMerge`, então soma num item já salvo com o mesmo código;
+  - audita `SALVAR_DESPENSA` (com `codigoEscaneado`, quando houver).
 - **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou, sem ele, o que
   `POST /api/despensa/envio` devolve antes do primeiro upload, uma única vez por lote) e todo upload leva esse
   `envioId`, nunca vazio. Se a abertura do rascunho falha, o lote inteiro é encerrado com aviso (o POST não se repete,
@@ -275,7 +296,11 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - No topo, logo abaixo do cabeçalho "Minha despensa" e do aviso "Não foi possível atualizar o envio…" (quando
   houver). A lista vem logo depois, na primeira dobra.
 - **Fechado:** o campo "O que você comprou?" (uma linha) e os botões "Nota fiscal" e "Embalagem". Cada um abre um menu
-  com **Galeria** e **Câmera**; a foto escolhida já sobe (como nota ou embalagem) e o envio expande. Com conteúdo, o
+  com **Galeria** e **Câmera**; a foto escolhida já sobe (como nota ou embalagem) e o envio expande. O link
+  **"Escaneador"** (`ScanBarcode`, 44 px) leva a `/minha-despensa/escaneador`: no celular em linha própria, largura
+  toda (três botões em 360 px cortariam "Nota fiscal"); a partir de `sm`, na mesma linha. Nunca fica desabilitado
+  (produtos já cadastrados se adicionam sem o agente). Com produto escaneado aguardando, o envio avisa "Produto
+  escaneado (<código>) aguardando fotos: continue no Escaneador.", com link. Com conteúdo, o
   fechado mostra o resumo "Rascunho: 2 fotos · texto" (e "· N fotos enviando" durante o upload).
 - **Expande no lugar** ao tocar no campo, digitar ou adicionar uma foto: texto (até 4.000 caracteres), seções "Nota
   fiscal" e "Embalagens" com miniaturas, "Ler com IA" (largura toda no celular), "Descartar envio" (confirmação
@@ -367,6 +392,109 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   falha, fotos da conferência trocando de posição sem distorcer a imagem; e as telas fora da despensa que passaram a
   animar pelo `tw-animate-css` (Integrações, Perfis/usuários, Termos, Landing e Auditoria: diálogos, selects,
   popovers, tooltips e menus), nos modos Claro e Escuro.
+- (FOM-5, escaneador) **em aparelho real**: um EAN-13 decodificado no Android/Chrome (nativo) e no iOS/Safari
+  (ponyfill + `.wasm` do app); a câmera apagada ao trocar de app no iOS e reaberta ao voltar (e se o iOS pede a
+  permissão de novo); a câmera nativa do botão "Câmera" do painel com o leitor parado; a tela cheia sem bordas, a
+  máscara, os cantos e a linha de varredura (e parada com movimento reduzido); as barras "Voltar" e "Digitar código"
+  fora do entalhe e da barra de gestos; os painéis em 360/430 px e no desktop; a barra "Adicionar" da conferência
+  encostada na base do painel; o atalho "Escaneador" em linha própria em 360 px; modos Claro e Escuro.
+
+## Escaneador (FOM-5)
+
+Página `/minha-despensa/escaneador` (`pantry.use`; sem a permissão, nem o atalho nem a rota existem), fora da casca:
+grupo de rotas `src/app/(tela-cheia)`, com as mesmas guardas da área logada (`AppAreaGate`: sessão, aceite dos
+termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou animação de página.
+
+### Tela (`PantryScannerScreen`, `ScannerOverlay`)
+
+- Só a imagem da câmera em tela cheia (`fixed inset-0 h-dvh`, `<video playsInline muted>` em `object-cover`, oculto
+  do leitor de tela) e o overlay: máscara escura em volta da janela de mira, os 4 cantos (`border-primary`), a linha
+  de varredura (`animate-scan-line`, keyframes em `globals.css`; parada no centro com `motion-reduce:animate-none`) e
+  "Aponte para o código de barras". No topo, "Voltar" (link para a despensa, com substituição do histórico); na base,
+  "Digitar código". As duas barras compensam a área segura no próprio elemento; botões de 44 px.
+- Região "Escaneador de código de barras" e um `aria-live` que anuncia "Código <x> lido", "Câmera pausada" e "Câmera
+  lendo". A máscara é preta sobre a câmera e o texto, branco com sombra (precisam ler sobre qualquer imagem).
+- **Leitura** (`useBarcodeScanner`): `getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })`
+  (o `ideal` deixa a webcam do desktop servir) e um laço que chama `detect(video)` com 200 ms de folga depois de cada
+  leitura, pulando quadros sem imagem ou com a aba oculta. Formatos: EAN-13, EAN-8, UPC-A, UPC-E e Code-128 (QR fica
+  de fora: não identifica produto).
+- **Decodificador** (`createCodeDetector`): o `BarcodeDetector` nativo quando lê EAN-13 (Chrome no Android); senão, o
+  ponyfill `barcode-detector` (MIT, ZXing-C++ em WASM) por `import()` só nesta rota. O `.wasm` é servido pelo app
+  (`public/vendor/zxing/zxing_reader.wasm`, por `prepareZXingModule({ overrides: { locateFile } })`), nunca pelo CDN
+  padrão da biblioteca. **Ao atualizar `barcode-detector`, copie o `zxing_reader.wasm` da versão nova** (de
+  `zxing-wasm/dist/reader/`): o teste compara o SHA-256 do arquivo com `ZXING_WASM_SHA256`.
+- **Câmera desligada** fora de uso: os tracks param ao sair da página, com a aba ou o app em segundo plano
+  (`visibilitychange`, `pagehide`) e com qualquer painel aberto (a decodificação para junto), e reabrem ao voltar.
+- **Sem câmera**, mensagens próprias, todas com "Digitar código": "A câmera só funciona em conexão segura (HTTPS)."
+  (sem `isSecureContext`, sem tentar abrir), "Permita o acesso à câmera para escanear." (`NotAllowedError`,
+  `SecurityError`), "Nenhuma câmera encontrada." (`NotFoundError`, `OverconstrainedError` ou sem `getUserMedia`) e
+  "Não foi possível abrir a câmera." (os demais).
+- **Códigos:** o lido passa por `scannedCode` (`normalizeBarcode`, até 40 caracteres; Code-128 com letras vale). O
+  digitado (`TypedBarcodeSheet`, foco no campo ao abrir, botão "Buscar") passa por `typedCode`: só dígitos, de 8 a 14;
+  fora disso, "Código inválido". Os dois seguem o mesmo fluxo.
+- **Repetição** (`createScanGate`): depois de adicionar ou fechar um painel, o código fica bloqueado até passar 800 ms
+  fora do quadro ou 3 s desde o fechamento, o que vier primeiro. Cada código tem seu próprio bloqueio.
+- Cada código é procurado na despensa da própria pessoa (`GET /api/despensa/itens?codigo=`, sempre no servidor:
+  `staleTime: 0`). Código de outra conta volta vazio e é tratado como desconhecido; nada da outra conta vaza.
+
+### Produto cadastrado (`ScannedItemSheet`)
+
+- Painel inferior no celular (janela a partir de `md`): capa, nome, embalagem ("pacote de 5 kg") e marca, e só a
+  quantidade de embalagens a adicionar (`QuantityStepper` com `min` 1: começa em 1, passo de 1, o − para em 1).
+- "Adicionar" (`POST /api/despensa/itens/{id}/adicionar`, `{ embalagens > 0, codigo }`) **soma** à quantidade atual
+  (2 + 1 = 3): grava só sobre a `versao` lida e sobe a versão; um ajuste confirmado no meio faz a soma ser refeita
+  sobre ele (até 3 vezes; depois, 409 `PANTRY_CHANGED`). Soma não finita: 400 `QUANTITY_OVERFLOW`. Item de outra
+  pessoa, id inválido ou código que não é o do item: 404. Auditoria `ADICIONAR_EMBALAGENS_DESPENSA` (antes e depois
+  com quantidade, embalagem e conteúdo, mais `embalagensAdicionadas` e `codigoEscaneado`).
+- Sucesso: "<nome>: +N <embalagens> na despensa" (ex.: "Arroz: +2 pacotes na despensa"), o painel fecha e a câmera
+  volta a ler. 404 (removido em outra aba): "Este item não está mais na despensa.", o painel fecha e a próxima
+  leitura do código já o trata como desconhecido. Outros erros: a mensagem do servidor, com o painel aberto.
+
+### Produto desconhecido (`ScannedUnknownSheet`)
+
+Painel em tela cheia no celular (janela larga a partir de `md`), "Produto novo" com "Código <x>". A situação vem de
+`unknownScanFlow` (envio aberto + código) e a etapa de `unknownScanStep` (o envio), então sair e voltar retoma:
+
+| Situação | Painel |
+| --- | --- |
+| Sem envio, ou rascunho sem produto escaneado (vazio ou com conteúdo) | Fotos; elas entram nesse rascunho (ou num novo) |
+| O envio já é deste código (qualquer etapa) | Retoma a etapa: fotos, "Lendo…", conferência ou erro |
+| O envio tem outro código escaneado | Oferece continuar o produto pendente ou, em rascunho/erro, descartar só as fotos dele e seguir com o código atual |
+| Lendo, em conferência ou com erro sem código escaneado | Aviso de envio em andamento e "Ir para a despensa" (produtos cadastrados continuam funcionando) |
+| Sem agente (e nada a retomar) | "O cadastro por IA ainda não foi configurado…"; só produtos cadastrados |
+
+1. **Fotos:** "Embalagem" e "Rótulo" (`PhotoPicker`, Galeria ou Câmera), pela fila compartilhada
+   (`usePhotoUploadQueue`) com `codigoEscaneado` e `papel`. "Ler com IA" só libera com as duas e sem foto subindo;
+   o texto do rascunho, se houver, vai junto.
+2. **Lendo…** (Pusher ou consulta a cada 3 s, como no envio).
+3. **Conferência** no próprio painel: o `ReviewPanel` (`inPanel`, `saveLabel="Adicionar"`), com todos os itens lidos
+   (inclusive o conteúdo anterior do rascunho) e as regras de produto escaneado da conferência. Ao salvar: "<nome>
+   adicionado à despensa" ou "N itens adicionados à despensa"; o painel fecha e a câmera volta a ler.
+4. **Falhas:** "Nenhum item identificado…" (troca as fotos) e "Não foi possível ler o envio." com "Tentar
+   novamente".
+
+**Fechar o painel:** sem fotos, fecha sem criar nada; com fotos ainda não lidas (rascunho ou erro), "Descartar as
+fotos deste produto?" (`DELETE /api/despensa/envio/escaneado`); lendo ou em conferência, "Descartar a conferência?"
+(o envio inteiro, como na despensa). Com fotos subindo, fechar e descartar ficam bloqueados. **Sair sem confirmar**
+(aba, app, voltar) mantém o envio com o código: a despensa mostra o aviso e a conferência normal, e reabrir o
+escaneador retoma o painel desse produto. A limpeza de 7 dias vale como hoje.
+
+### Envio com produto escaneado
+
+- `pantry_submissions.codigoEscaneado` guarda o código; as fotos do produto têm `papel` (`embalagem` ou `rotulo`) e
+  `tipo` = `embalagem` (leitor e conferência não mudam). O DTO leva `escaneado: { codigo } | null` e o `papel` de cada
+  foto.
+- **Foto** (`POST /api/despensa/envio/fotos` com `codigoEscaneado` e `papel`, só com `tipo` = `embalagem`): entra só
+  se o envio não tem outro produto escaneado; grava o código. Outro código: 409 `SCAN_PENDING` ("Termine o produto
+  <código> antes…"), inclusive quando outra aba o grava durante o upload (a foto vai para a lixeira).
+- **Descartar o produto** (`DELETE /api/despensa/envio/escaneado?id=&revisao=`, rascunho ou erro): numa transação,
+  tira só as fotos com `papel`, limpa o código, o aviso de nenhum item e o erro (erro volta a rascunho), sobe a
+  `revisao` e registra as fotos em `pantry_storage_trash`. O resto do envio fica. Envio ausente ou alheio: 404. Outra revisão: 409
+  `SUBMISSION_CHANGED`; lendo ou em conferência: 409 (ali o descarte é do envio inteiro).
+- **Leitura:** o prompt diz que as fotos do produto são de UM mesmo produto, com o código, para virem num item só.
+  A proposta única só vem com o código escaneado e 1 embalagem se usar uma das fotos desse produto e o envio contiver
+  apenas fotos escaneadas. Sem esse vínculo ou em envio misto, a pessoa precisa confirmar na conferência. A leitura pela
+  despensa também vale (só o escaneador exige as duas fotos).
 
 ## Regras de soma (`planMerge`)
 
@@ -437,7 +565,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 
 | Método | Caminho | Uso |
 | --- | --- | --- |
-| `GET` | `/api/despensa/itens?busca=&categorias=` | Lista da pessoa |
+| `GET` | `/api/despensa/itens?busca=&categorias=&codigo=` | Lista da pessoa (`codigo`: o item com esse código de barras, no máximo um) |
+| `POST` | `/api/despensa/itens/{id}/adicionar` | Somar embalagens (`{ embalagens > 0, codigo }`, escaneador) |
 | `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade de embalagens (`{ quantidadeEmbalagens ≥ 0 }`; `{ quantidade }` antigo: 409), remover |
 | `GET` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Foto do item |
 | `GET` | `/api/despensa/categorias` | Categorias já usadas |
@@ -445,7 +574,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 | `POST` | `/api/despensa/envio/fotos` | Adicionar uma foto |
 | `GET`, `DELETE` | `/api/despensa/envio/fotos/{fotoId}` | Ver, remover a foto do envio |
 | `POST` | `/api/despensa/envio/ler` | Pedir a leitura do envio mostrado (`{ texto, id, revisao }`, 202; mudou: 409) |
-| `POST` | `/api/despensa/envio/salvar` | Salvar a conferência (`{ id, revisao, itens }`) |
+| `POST` | `/api/despensa/envio/salvar` | Salvar a conferência (`{ id, revisao, itens, escaneado }`) |
+| `DELETE` | `/api/despensa/envio/escaneado` | Descartar só as fotos do produto escaneado (`?id=&revisao=`) |
 | `GET` | `/api/despensa/agente/disponibilidade` | `{ disponivel }` para a tela |
 | `GET`, `PUT` | `/api/despensa/agente` | Configuração do agente |
 
@@ -460,9 +590,15 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-grouping.test.ts`: agrupamento da lista;
   - `despensa-agent.test.ts`: prompt, resposta e modalidade;
   - `despensa-reader.test.ts`: arquivos, `endUser`, reserva e formato;
-  - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar (inclusive o mesmo código em dois
+  - `despensa-submissions.test.ts` (também o produto escaneado: código e papel na foto, `SCAN_PENDING`, descarte só das
+    fotos dele, item único na leitura e a marcação no salvar): fotos, leitura, parada, cancelar e salvar (inclusive o mesmo código em dois
     salvamentos e o E11000 que refaz o plano);
-  - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403, auditoria e o payload antigo do ajuste (409);
+  - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403, auditoria e o payload antigo do ajuste (409),
+    inclusive a busca por código, o somar e o descarte do produto escaneado de outra pessoa;
+  - `despensa-add-packages.test.ts`: somar embalagens (versão, ajuste no meio, 3 conflitos, soma não finita, código
+    divergente) e a busca por código;
+  - `despensa-scanner.test.ts`: códigos lidos e digitados, bloqueio de repetição, situação e etapa do envio e o
+    hash do `.wasm`;
   - `despensa-permission.test.ts`: migração única e seed.
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);
@@ -482,6 +618,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     texto herdado e o `Select` soltando a trava na hora com a cópia inerte animando a saída;
   - `motion-helpers.test.tsx`: `Collapse`, `PresenceSwap`, `TextSwap`, `AnimatedDetails`, `useShake` e `usePulse` nos
     dois modos de movimento;
-  - `pantry-agent-tab.test.tsx`.
+  - `pantry-agent-tab.test.tsx`;
+  - `despensa-scanner.test.tsx`: escaneador com câmera e decodificador simulados (overlay, cadastrado, 404,
+    desconhecido, retomada, descarte, conferência no painel, repetição, câmera desligada, erros e "Digitar código").
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos
   simulados (`memoryModel({ unique })`, E11000).

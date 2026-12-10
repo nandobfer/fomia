@@ -77,6 +77,8 @@ interface ReviewItemEditorProps {
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
     categorySuggestions: readonly string[]
+    /** Código do produto escaneado quando este é o item marcado: o campo mostra esse código e não é editável. */
+    scannedCode?: string | null
     disabled?: boolean
     onChange: (next: ReviewDraft) => void
 }
@@ -96,7 +98,7 @@ const photoUrl = (id: string) => withBasePath(`/api/despensa/envio/fotos/${id}`)
 const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
 
 /** Todos os campos de um item proposto pela IA, com os avisos de soma e de "Não está na nota" (cada mudança vale na hora). */
-export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestions, disabled, onChange }: ReviewItemEditorProps) {
+export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestions, scannedCode = null, disabled, onChange }: ReviewItemEditorProps) {
     const id = useId()
     const issues = reviewDraftIssues(item)
     const set = <K extends keyof ReviewDraft>(key: K, value: ReviewDraft[K]) => onChange({ ...item, [key]: value })
@@ -197,7 +199,16 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-ean`}>Código de barras</Label>
-                    <Input className={TOUCH_FIELD} id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
+                    {scannedCode ? (
+                        <>
+                            <Input className={TOUCH_FIELD} id={`${id}-ean`} value={scannedCode} readOnly aria-describedby={`${id}-ean-hint`} />
+                            <p id={`${id}-ean-hint`} className="text-xs text-muted-foreground">
+                                Código escaneado (não editável)
+                            </p>
+                        </>
+                    ) : (
+                        <Input className={TOUCH_FIELD} id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
+                    )}
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
                     <Label htmlFor={`${id}-cat`}>Categorias</Label>
