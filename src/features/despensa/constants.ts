@@ -37,6 +37,15 @@ export type LegacyPantryUnit = (typeof LEGACY_PANTRY_UNITS)[number]
 export const PANTRY_PHOTO_KINDS = ["nota", "embalagem"] as const
 export type PantryPhotoKind = (typeof PANTRY_PHOTO_KINDS)[number]
 
+/** Papel de uma foto do produto escaneado (as duas são do tipo `embalagem`). */
+export const PANTRY_SCAN_PHOTO_ROLES = ["embalagem", "rotulo"] as const
+export type PantryScanPhotoRole = (typeof PANTRY_SCAN_PHOTO_ROLES)[number]
+
+/** Formatos lidos pelo escaneador (QR fica de fora: não identifica produto). */
+export const PANTRY_BARCODE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] as const
+/** Tamanho máximo do código de barras gravado (o mesmo do item). */
+export const PANTRY_BARCODE_MAX_LENGTH = 40
+
 /** Formatos aceitos (JPG, PNG, WEBP e HEIC/HEIF), enviados ao modelo como vieram. */
 export const PANTRY_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] as const
 export const PANTRY_PHOTO_ACCEPT = [...PANTRY_PHOTO_MIME_TYPES, ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"].join(",")
@@ -79,7 +88,13 @@ export const PANTRY_MESSAGES = {
     photoTooLarge: "A foto passa de 10 MB.",
     photoInvalidType: "Formato não aceito. Use JPG, PNG, WEBP ou HEIC.",
     outdatedClient: "A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.",
+    scannedItemRequired: "Marque qual item é o produto escaneado.",
+    invalidBarcode: "Código inválido",
+    itemGone: "Este item não está mais na despensa.",
 } as const
+
+/** Outro produto escaneado ainda espera no envio (409 `SCAN_PENDING`). */
+export const scanPendingMessage = (codigo: string) => `Termine o produto ${codigo} antes de escanear outro desconhecido.`
 
 /** Aviso da conferência para um item que vai somar com outro. */
 export const willMergeMessage = (nome: string, resumo: string) => `Será somado a ${nome} (${resumo})`

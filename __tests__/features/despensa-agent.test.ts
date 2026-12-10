@@ -48,6 +48,14 @@ describe("prompt do Agente de Despensa", () => {
         expect(prompt).toContain("1º arquivo = F1 (embalagem)")
         expect(prompt).toContain("Não há nota fiscal neste envio.")
         expect(prompt).toContain("comprei 3 destes")
+        expect(prompt).not.toContain("UM mesmo produto")
+    })
+
+    it("junta as fotos do produto escaneado num item só, com o código", () => {
+        const fotos = [{ id: "N1", tipo: "nota" as const }, { id: "F1", tipo: "embalagem" as const, papel: "embalagem" as const }, { id: "R1", tipo: "embalagem" as const, papel: "rotulo" as const }]
+        const prompt = buildPantryPrompt({ texto: "", fotos, despensa: [], codigoEscaneado: "7891000100103" })
+        expect(prompt).toContain("Os arquivos F1, R1 são de UM mesmo produto (embalagem e rótulo), código de barras 7891000100103")
+        expect(buildPantryPrompt({ texto: "", fotos, despensa: [] })).not.toContain("UM mesmo produto")
     })
 
     it("as categorias aparecem do item mais recente primeiro", () => {

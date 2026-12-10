@@ -5,8 +5,9 @@ import { dbConnect } from "@/lib/db"
 import { PantryItem, type IPantryItem } from "@/lib/db/models/PantryItem"
 import { withTransaction } from "@/lib/db/transaction"
 import { PANTRY_MESSAGES } from "../constants"
-import { EMPTY_NUTRITION, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
-import { escapeRegex, normalizeName, uniqueCategories } from "../normalize"
+import { EMPTY_NUTRITION, type AddPackagesInput, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
+import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
+import { addQuantity, isStorableQuantity } from "../units"
 import type { PantryItemDto } from "../types"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
 
@@ -45,8 +46,11 @@ const packagingOf = (item: IPantryItem) => ({ embalagem: item.embalagem, conteud
 /** Filtro de busca e categorias (a busca é por trecho do nome, sem acento nem caixa, com o texto escapado). */
 export function pantryListFilter(userId: string, filters: PantryListFilters): Record<string, unknown> {
     const busca = normalizeName(filters.busca)
+    const codigo = normalizeBarcode(filters.codigo)
     return {
         userId: new Types.ObjectId(userId),
+        // Código de barras exato (escaneador): o índice único `{ userId, codigoBarras }` devolve no máximo um item.
+        ...(codigo ? { codigoBarras: codigo } : {}),
         ...(busca ? { nomeNormalizado: { $regex: escapeRegex(busca) } } : {}),
         // Mesma chave das opções do filtro: "Grãos" acha também os itens gravados com "graos".
         ...(filters.categorias.length ? { categoriasNormalizadas: { $in: filters.categorias.map(normalizeName) } } : {}),
@@ -89,6 +93,40 @@ export async function adjustPantryQuantity(userId: string, id: string, input: Ad
     if (!after) throw notFound()
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: before.quantidade, ...packagingOf(before) }, depois: { quantidade, ...packagingOf(after) } })
     return toPantryItemDto(after)
+}
+
+const ADD_ATTEMPTS = 3
+
+/**
+ * Soma embalagens a um item salvo (escaneador). Lê o item da pessoa e grava `addQuantity(quantidade, embalagens)` só
+ * sobre a `versao` lida (sobe a versão): um ajuste confirmado no meio faz a soma ser refeita sobre ele (até 3 vezes;
+ * depois, 409 `PANTRY_CHANGED`), então nada é perdido. Item de outra pessoa, id inválido ou código que não é o do item:
+ * 404. Soma não finita: 400 `QUANTITY_OVERFLOW`, sem gravar.
+ */
+export async function addPantryPackages(userId: string, id: string, input: AddPackagesInput): Promise<PantryItemDto> {
+    const _id = toObjectId(id)
+    if (!_id) throw notFound()
+    await dbConnect()
+    const owner = new Types.ObjectId(userId)
+    for (let attempt = 1; attempt <= ADD_ATTEMPTS; attempt += 1) {
+        const before = await PantryItem.findOne({ _id, userId: owner }).lean<IPantryItem>()
+        if (!before || (before.codigoBarras ?? null) !== input.codigo) throw notFound()
+        const quantidade = addQuantity(before.quantidade, input.embalagens)
+        if (!isStorableQuantity(quantidade)) throw new DomainError(400, "A soma passa do maior valor aceito para a quantidade.", "QUANTITY_OVERFLOW")
+        const versao = before.versao ? before.versao : { $in: [0, null] }
+        const after = await PantryItem.findOneAndUpdate({ _id, userId: owner, versao }, { $set: { quantidade }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
+        if (!after) continue
+        await recordAudit({
+            userId,
+            entidade: PANTRY_AUDIT_ENTITY,
+            entidadeId: id,
+            acao: "ADICIONAR_EMBALAGENS_DESPENSA",
+            antes: { quantidade: before.quantidade, ...packagingOf(before) },
+            depois: { quantidade, ...packagingOf(after), embalagensAdicionadas: input.embalagens, codigoEscaneado: input.codigo },
+        })
+        return toPantryItemDto(after)
+    }
+    throw new DomainError(409, "A despensa mudou enquanto salvava. Tente de novo.", "PANTRY_CHANGED")
 }
 
 /** Remove o item e registra as fotos para exclusão na mesma transação; depois tenta apagá-las do Storage. */

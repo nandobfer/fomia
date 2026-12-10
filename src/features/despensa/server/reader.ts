@@ -19,6 +19,7 @@ export interface ReaderPhoto {
     key: string
     tipo: "nota" | "embalagem"
     mediaType: string
+    papel?: "embalagem" | "rotulo" | null
 }
 
 export interface ReaderInput {
@@ -28,6 +29,8 @@ export interface ReaderInput {
     fotos: readonly ReaderPhoto[]
     despensa: readonly PromptPantryItem[]
     settings: AiAgentSettings
+    /** Código do produto escaneado que entrou no envio (as fotos dele têm `papel`). */
+    codigoEscaneado?: string | null
 }
 
 export type ReaderResult = { kind: "itens"; itens: ReviewItem[] } | { kind: "vazio" } | { kind: "erro"; motivo: string }
@@ -59,7 +62,7 @@ export async function readPantrySubmission(input: ReaderInput): Promise<ReaderRe
         return { kind: "erro", motivo: "Fotos indisponíveis no Storage" }
     }
     const instructions = buildPantryInstructions(settings.instrucoes)
-    const prompt = buildPantryPrompt({ texto: input.texto, fotos: input.fotos, despensa: input.despensa })
+    const prompt = buildPantryPrompt({ texto: input.texto, fotos: input.fotos, despensa: input.despensa, codigoEscaneado: input.codigoEscaneado ?? null })
     const chain = modelChainOf({ model: settings.model, variant: settings.variant }, settings.fallbacks)
     try {
         const run = await runModelChain<(typeof chain)[number], Attempt>(

@@ -40,6 +40,8 @@ const itemRoute = await import("@/app/api/despensa/itens/[id]/route")
 const listRoute = await import("@/app/api/despensa/itens/route")
 const photoRoute = await import("@/app/api/despensa/itens/[id]/fotos/[fotoId]/route")
 const submissionPhotoRoute = await import("@/app/api/despensa/envio/fotos/[fotoId]/route")
+const addRoute = await import("@/app/api/despensa/itens/[id]/adicionar/route")
+const scannedRoute = await import("@/app/api/despensa/envio/escaneado/route")
 
 const seed = (userId: string, nome: string, categorias: string[] = []) =>
     items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
@@ -73,6 +75,22 @@ describe("privacidade da despensa", () => {
         const foto = await photoRoute.GET(request(`/api/despensa/itens/${id}/fotos/f1`), params({ id, fotoId: "f1" }))
         expect(foto.status).toBe(404)
         expect(items.docs[0]).toMatchObject({ quantidade: 1 })
+        expect(deleteFile).not.toHaveBeenCalled()
+    })
+
+    it("escaneador: código de outra conta não aparece, somar e descartar o produto de outra pessoa não alcançam nada", async () => {
+        const other = seed(bia, "Feijão")
+        other.codigoBarras = "7891000100103"
+        const list = await listRoute.GET(request("/api/despensa/itens?codigo=7891000100103"), params({}))
+        expect((await list.json()).data).toEqual([])
+        const id = String(other._id)
+        const add = await addRoute.POST(request(`/api/despensa/itens/${id}/adicionar`, { method: "POST", body: JSON.stringify({ embalagens: 1, codigo: "7891000100103" }) }), params({ id }))
+        expect(add.status).toBe(404)
+        expect(items.docs[0]).toMatchObject({ quantidade: 1 })
+        const envio = submissions.seed({ userId: new Types.ObjectId(bia), status: "rascunho", texto: "", fotos: [{ id: "p", key: "k", tipo: "embalagem", mediaType: "image/jpeg", nome: "", papel: "embalagem" }], propostas: [], revisao: 0, codigoEscaneado: "7891000100103" })
+        const discard = await scannedRoute.DELETE(request(`/api/despensa/envio/escaneado?id=${String(envio._id)}&revisao=0`, { method: "DELETE" }), params({}))
+        expect(discard.status).toBe(409)
+        expect(submissions.docs[0]).toMatchObject({ codigoEscaneado: "7891000100103" })
         expect(deleteFile).not.toHaveBeenCalled()
     })
 
