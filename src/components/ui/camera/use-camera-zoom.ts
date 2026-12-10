@@ -62,9 +62,11 @@ function sensorReached(track: MediaStreamTrack, wanted: number, range: ZoomRange
  * valer por cima do zoom em que o sensor ficou: o fator mostrado é o total. No sensor, a pinça aplica só o último valor
  * por quadro, sem enfileirar `applyConstraints`; a fila pertence ao track e o que chega de um track antigo é ignorado.
  * `initial` é o fator de abertura (padrão 1×; o leitor de código de barras abre em 2× para a pessoa afastar o celular):
- * cada track novo começa nele (no sensor, limitado ao máximo dele) e o duplo toque volta para ele.
+ * cada track novo começa nele (no sensor, limitado ao máximo dele) e o duplo toque volta para ele; quem calcula o fator
+ * pelo track (o leitor, pela distância mínima de foco) passa o valor já calculado no mesmo render em que o track chega.
+ * `digitalMax` é o teto do zoom digital (padrão `DIGITAL_ZOOM_MAX`; o leitor usa menos, porque a prévia ampliada amolece).
  */
-export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: { initial?: number } = {}) {
+export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1, digitalMax = DIGITAL_ZOOM_MAX }: { initial?: number; digitalMax?: number } = {}) {
     const sensor = useMemo(() => cameraControls(track).zoom, [track])
     // O fator vale para o track em que foi escolhido: outro track (nova abertura, retry) volta ao de abertura.
     const [state, setState] = useState<ZoomState>(() => opening(track, initial))
@@ -75,8 +77,8 @@ export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: {
     const hardware = sensor && !current.failed ? sensor : null
     const range = useMemo<ZoomRange>(() => {
         if (hardware) return sensorLimits(hardware)
-        return { min: current.base, max: current.base * DIGITAL_ZOOM_MAX, step: 0 }
-    }, [hardware, current.base])
+        return { min: current.base, max: current.base * digitalMax, step: 0 }
+    }, [hardware, current.base, digitalMax])
     const factor = clampZoom(current.factor, range)
 
     const pinchFrom = useRef(factor)

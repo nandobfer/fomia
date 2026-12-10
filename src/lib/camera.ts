@@ -277,6 +277,70 @@ export function sensorPointOf(point: FramePoint, rotation: SensorRotation): Fram
     return { x: unit(turned.x), y: unit(turned.y) }
 }
 
+/** Faixa plausível da distância mínima de foco (m): fora dela, o valor vem de lente não calibrada ou sem foco. */
+export const MIN_FOCUS_RANGE = { min: 0.03, max: 0.6 } as const
+
+/**
+ * Distância mínima de foco da lente (m), quando plausível; senão `null`. O Chromium no Android entrega
+ * `focusDistance.min` já em metros (`1 / LENS_INFO_MINIMUM_FOCUS_DISTANCE`, que o Camera2 dá em dioptrias); lente de
+ * foco fixo dá 0, e lente com calibração "não calibrada" pode dar valor sem sentido.
+ */
+export function minFocusDistanceOf(controls: CameraControls): number | null {
+    const min = controls.focusDistance?.min
+    if (!isNumber(min) || min < MIN_FOCUS_RANGE.min || min > MIN_FOCUS_RANGE.max) return null
+    return min
+}
+
+/** Largura de um EAN-13 (m), com as margens claras. */
+export const BARCODE_WIDTH_M = 0.037
+/**
+ * O código enche essa fração da largura da mira na distância de leitura: a mira inteira, porque é o enquadramento que
+ * a tela pede (com menos, quem enche a mira chega mais perto que a distância de leitura e sai da faixa de foco).
+ */
+export const SCANNER_FILL = 1
+/** Distância de leitura: a mínima de foco com esta folga (o foco não fica no limite da lente). */
+export const SCANNER_FOCUS_MARGIN = 1.3
+/**
+ * Largura do quadro (eixo horizontal da prévia em retrato) a 1×, por metro de distância: campo de visão típico do lado
+ * curto de uma lente principal num quadro 16:9 (~41°). Valor de partida, a calibrar pelo painel `?diagnostico=camera`.
+ */
+export const FRAME_WIDTH_PER_METER = 0.75
+/** Teto do zoom de abertura do leitor com zoom do sensor. */
+export const SCANNER_MAX_OPENING_ZOOM = 4
+/** Zoom de abertura do leitor sem a distância mínima de foco (ou sem as medidas da prévia). */
+export const SCANNER_DEFAULT_OPENING_ZOOM = 2
+/** Teto do zoom digital do leitor: acima disso a prévia ampliada fica mole. */
+export const SCANNER_DIGITAL_ZOOM_MAX = 2
+
+/**
+ * Zoom de abertura do leitor: aquele em que um EAN-13 enche `SCANNER_FILL` da mira com o celular na distância de
+ * leitura (`minFocus × SCANNER_FOCUS_MARGIN`), para que a mira só fique cheia onde a lente foca. `frameFraction` é a
+ * fração da largura do quadro (a 1×) que a mira cobre na tela (parte visível do quadro × largura da mira na prévia).
+ * Fica entre 1× e o teto (máximo do sensor e `SCANNER_MAX_OPENING_ZOOM`; sem zoom do sensor, `SCANNER_DIGITAL_ZOOM_MAX`),
+ * arredondado para cima a 0,1 (mais zoom: a mira enche um pouco mais longe, nunca mais perto). Com o teto abaixo do
+ * necessário, a mira cheia fica mais perto que a distância de leitura (`scannerFillDistance`): aí valem a dica de
+ * distância e o "Muito perto". Sem `minFocus` ou sem `frameFraction`, `SCANNER_DEFAULT_OPENING_ZOOM` dentro do teto.
+ */
+export function scannerOpeningZoom({ minFocus, frameFraction, sensorMax }: { minFocus: number | null; frameFraction: number | null; sensorMax: number | null }): number {
+    const ceiling = Math.max(1, sensorMax === null ? SCANNER_DIGITAL_ZOOM_MAX : Math.min(sensorMax, SCANNER_MAX_OPENING_ZOOM))
+    const clamp = (value: number) => Math.min(ceiling, Math.max(1, value))
+    if (minFocus === null || frameFraction === null || !(frameFraction > 0)) return clamp(SCANNER_DEFAULT_OPENING_ZOOM)
+    const distance = minFocus * SCANNER_FOCUS_MARGIN
+    const aimWidth = FRAME_WIDTH_PER_METER * distance * Math.min(1, frameFraction)
+    return clamp(Math.ceil(((SCANNER_FILL * aimWidth) / BARCODE_WIDTH_M) * 10 - 1e-9) / 10)
+}
+
+/** Distância (m) em que um EAN-13 enche a mira inteira com esse zoom: a distância a que a tela leva a pessoa. */
+export function scannerFillDistance({ zoom, frameFraction }: { zoom: number; frameFraction: number }): number {
+    return (BARCODE_WIDTH_M * zoom) / (FRAME_WIDTH_PER_METER * Math.min(1, frameFraction))
+}
+
+/** A distância mínima de foco em cm, arredondada para cima de 5 em 5 (o texto da dica). */
+export function focusFromCm(minFocus: number): number {
+    // Em milímetros inteiros antes de dividir: 0,15 × 100 dá 15,000…02 em ponto flutuante.
+    return Math.ceil(Math.round(minFocus * 1000) / 50) * 5
+}
+
 /** Aplica constraints sem deixar a falha subir: foco e zoom são melhorias, nunca impedem a foto. */
 export async function applyTrackConstraints(track: MediaStreamTrack, constraints: MediaTrackConstraints): Promise<boolean> {
     try {

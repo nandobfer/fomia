@@ -6,8 +6,13 @@ import {
     continuousFocusConstraints,
     defaultFocusRegionConstraints,
     focusAtConstraints,
+    focusFromCm,
     focusRestartConstraints,
+    minFocusDistanceOf,
     photoConstraints,
+    SCANNER_FOCUS_MARGIN,
+    scannerFillDistance,
+    scannerOpeningZoom,
     sensorPointOf,
     sensorRotation,
     zoomConstraints,
@@ -169,5 +174,71 @@ describe("eixos do sensor e região padrão", () => {
         })
         expect(defaultFocusRegionConstraints({ zoom: null, focusModes: ["continuous"], pointsOfInterest: false })).toBeNull()
         expect(defaultFocusRegionConstraints({ zoom: null, focusModes: ["single-shot"], pointsOfInterest: true })).toBeNull()
+    })
+})
+
+describe("zoom de abertura do leitor pela distância mínima de foco", () => {
+    const controls = (focusDistance: { min: number; max: number } | null) => ({ zoom: null, focusModes: ["continuous", "manual"], pointsOfInterest: true, focusDistance: focusDistance && { ...focusDistance, current: null } })
+
+    it("minFocusDistanceOf devolve a mínima plausível e null fora da faixa, sem faixa ou com mínimo 0", () => {
+        expect(minFocusDistanceOf(controls({ min: 0.15, max: 10 }))).toBe(0.15)
+        expect(minFocusDistanceOf(controls({ min: 0, max: 10 }))).toBeNull()
+        expect(minFocusDistanceOf(controls({ min: 0.01, max: 10 }))).toBeNull()
+        expect(minFocusDistanceOf(controls({ min: 2, max: 10 }))).toBeNull()
+        expect(minFocusDistanceOf(controls(null))).toBeNull()
+        expect(minFocusDistanceOf({ zoom: null, focusModes: [], pointsOfInterest: false })).toBeNull()
+    })
+
+    it("cameraControls lê a faixa de distância de foco do track (em metros, como o Chromium entrega)", () => {
+        const track = fakeTrack({ focusDistance: { min: 0.2, max: 5 } }, { focusDistance: 1 })
+        expect(minFocusDistanceOf(cameraControls(track))).toBe(0.2)
+    })
+
+    // Mira cobrindo 72% da largura do quadro (parte visível 82% × mira 88% da prévia).
+    const frameFraction = 0.72
+
+    it("foco mínimo de 12 cm abre em 2,3× e de 15 cm em 2,9×: quanto mais longe a lente foca, mais zoom", () => {
+        expect(scannerOpeningZoom({ minFocus: 0.12, frameFraction, sensorMax: 10 })).toBe(2.3)
+        expect(scannerOpeningZoom({ minFocus: 0.15, frameFraction, sensorMax: 10 })).toBe(2.9)
+    })
+
+    it("o código enche a mira inteira na distância de leitura (1,3× o foco mínimo), nunca mais perto", () => {
+        for (const minFocus of [0.1, 0.12, 0.15, 0.2]) {
+            const zoom = scannerOpeningZoom({ minFocus, frameFraction, sensorMax: 10 })
+            expect(zoom).toBeLessThan(4)
+            expect(scannerFillDistance({ zoom, frameFraction })).toBeGreaterThanOrEqual(minFocus * SCANNER_FOCUS_MARGIN)
+        }
+    })
+
+    it("com o teto abaixo do necessário, a mira cheia fica mais perto que a distância de leitura (o limite que a dica cobre)", () => {
+        const capped = scannerOpeningZoom({ minFocus: 0.4, frameFraction, sensorMax: 2 })
+        expect(capped).toBe(2)
+        expect(scannerFillDistance({ zoom: capped, frameFraction })).toBeLessThan(0.4)
+    })
+
+    it("fica limitado ao máximo do sensor, a 4× e, sem zoom do sensor, a 2× digitais", () => {
+        expect(scannerOpeningZoom({ minFocus: 0.25, frameFraction, sensorMax: 2.5 })).toBe(2.5)
+        expect(scannerOpeningZoom({ minFocus: 0.5, frameFraction, sensorMax: 10 })).toBe(4)
+        expect(scannerOpeningZoom({ minFocus: 0.25, frameFraction, sensorMax: null })).toBe(2)
+        expect(scannerOpeningZoom({ minFocus: 0.03, frameFraction, sensorMax: 10 })).toBe(1)
+    })
+
+    it("sem distância mínima de foco ou sem as medidas da prévia, abre nos 2× de reserva (dentro do teto)", () => {
+        expect(scannerOpeningZoom({ minFocus: null, frameFraction, sensorMax: 10 })).toBe(2)
+        expect(scannerOpeningZoom({ minFocus: 0.2, frameFraction: null, sensorMax: 10 })).toBe(2)
+        expect(scannerOpeningZoom({ minFocus: null, frameFraction: null, sensorMax: 1.5 })).toBe(1.5)
+    })
+
+    it("mira maior (mais quadro coberto) pede zoom proporcionalmente maior", () => {
+        const small = scannerOpeningZoom({ minFocus: 0.15, frameFraction: 0.45, sensorMax: 10 })
+        const large = scannerOpeningZoom({ minFocus: 0.15, frameFraction: 0.9, sensorMax: 10 })
+        expect(large / small).toBeCloseTo(2, 0)
+        expect(large).toBeGreaterThan(small)
+    })
+
+    it("focusFromCm arredonda para cima de 5 em 5", () => {
+        expect(focusFromCm(0.12)).toBe(15)
+        expect(focusFromCm(0.15)).toBe(15)
+        expect(focusFromCm(0.151)).toBe(20)
     })
 })

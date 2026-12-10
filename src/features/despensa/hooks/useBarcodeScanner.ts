@@ -30,27 +30,36 @@ interface BarcodeScannerOptions {
      * conta, para nunca abrir o produto de um código que a pessoa não vê. Sem região (ou sem a posição do código), vale.
      */
     visibleRegion?: () => FrameRect | null
+    /**
+     * Chamado com o track novo logo antes de ele valer (no mesmo lote de atualização): quem calcula algo pelo track (o
+     * zoom de abertura) já tem o valor no render em que o track chega.
+     */
+    onTrack?: (track: MediaStreamTrack) => void
 }
 
 /**
  * Câmera traseira pela mesma abertura da foto (`openCameraStream`: `exact` e, só sem a lente, `ideal`, para a webcam do
  * desktop também servir), em 1080p e com o acesso ao zoom do sensor, e o laço de leitura. Devolve o track ativo, para o
- * foco e o zoom. Os tracks param ao desmontar, com a aba ou o app em segundo plano (`visibilitychange`, `pagehide`) e com
+ * foco e o zoom, e o tempo do último `detect` (`stats`). Os tracks param ao desmontar, com a aba ou o app em segundo plano (`visibilitychange`, `pagehide`) e com
  * `active=false`, e reabrem ao voltar: nenhuma câmera fica acesa escondida.
  */
-export function useBarcodeScanner({ videoRef, active, onFrame, visibleRegion }: BarcodeScannerOptions) {
+export function useBarcodeScanner({ videoRef, active, onFrame, visibleRegion, onTrack }: BarcodeScannerOptions) {
     // Lido do navegador sem efeito (e `null` no servidor, para a hidratação bater).
     const unsupported = useSyncExternalStore(noSubscription, cameraSupportError, () => null)
     const [error, setError] = useState<CameraError | null>(null)
     const [running, setRunning] = useState(false)
     const [track, setTrack] = useState<MediaStreamTrack | null>(null)
     const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
+    /** Duração do último `detect` (ms), lida pelo painel `?diagnostico=camera` sem re-render a cada quadro. */
+    const stats = useRef<{ detectMs: number | null }>({ detectMs: null })
     const frame = useRef(onFrame)
     const region = useRef(visibleRegion)
+    const opened = useRef(onTrack)
     useEffect(() => {
         frame.current = onFrame
         region.current = visibleRegion
-    }, [onFrame, visibleRegion])
+        opened.current = onTrack
+    }, [onFrame, visibleRegion, onTrack])
 
     useEffect(() => {
         const update = () => setVisible(document.visibilityState !== "hidden")
@@ -85,29 +94,33 @@ export function useBarcodeScanner({ videoRef, active, onFrame, visibleRegion }: 
         window.addEventListener("pagehide", stop)
         void (async () => {
             try {
-                const opened = await openCameraStream(() => !stopped, { resolution: "scanner" })
+                const camera = await openCameraStream(() => !stopped, { resolution: "scanner" })
                 if (stopped) {
-                    opened.getTracks().forEach((track) => track.stop())
+                    camera.getTracks().forEach((track) => track.stop())
                     return
                 }
-                stream = opened
+                stream = camera
                 const video = videoRef.current
                 if (video) {
-                    video.srcObject = opened
+                    video.srcObject = camera
                     await video.play()
                 }
                 if (stopped) return
                 const detector = await createCodeDetector()
                 if (stopped) return
                 setError(null)
-                setTrack(opened.getVideoTracks()[0] ?? opened.getTracks()[0] ?? null)
+                const next = camera.getVideoTracks()[0] ?? camera.getTracks()[0] ?? null
+                if (next) opened.current?.(next)
+                setTrack(next)
                 setRunning(true)
                 const loop = async () => {
                     if (stopped) return
                     const current = videoRef.current
                     if (current && current.readyState >= 2 && document.visibilityState !== "hidden") {
                         try {
+                            const started = performance.now()
                             const found = await detector.detect(current)
+                            stats.current.detectMs = performance.now() - started
                             const shown = region.current?.() ?? null
                             const inView = shown ? found.filter((row) => !row.boundingBox || frameRectContainsCenter(shown, row.boundingBox)) : found
                             if (!stopped) frame.current(inView.map((row) => row.rawValue), Date.now())
@@ -131,5 +144,5 @@ export function useBarcodeScanner({ videoRef, active, onFrame, visibleRegion }: 
     }, [active, visible, videoRef])
 
     const live = running && active && visible && !unsupported
-    return { error: unsupported ?? error, running: live, track: live ? track : null }
+    return { error: unsupported ?? error, running: live, track: live ? track : null, stats }
 }
