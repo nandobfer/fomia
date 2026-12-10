@@ -10,10 +10,12 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
 - `src/app/(app)/minha-despensa/page.tsx`: a tela (`pantry.use`).
 - `src/app/api/despensa/**`: rotas finas (tabela abaixo).
 - `src/features/despensa/`:
-  - `constants.ts`: unidades, formatos e limites, textos da tela;
+  - `constants.ts`: tipos de embalagem, unidades do conteúdo, formatos e limites, textos da tela;
   - `schemas.ts`: item da conferência, ajuste, resposta do agente e filtros;
   - `normalize.ts`: nome normalizado, código de barras e `escapeRegex` (a função única de escape da busca);
-  - `units.ts`: conversão de unidades e o passo do − / + (`QUANTITY_STEPS`, `stepQuantity`);
+  - `units.ts`: conversão do conteúdo, a identidade da embalagem (`samePackaging`), a exibição (`formatPackaging`) e o
+    passo do − / + (`stepQuantity`);
+  - `legacy.ts`: `legacyToPackaging`, o formato antigo (`quantidade` + `unidade`) em embalagens × conteúdo (migração);
   - `grouping.ts`: `groupPantryItems`, o agrupamento da lista por categoria;
   - `merge.ts`: `planMerge`, as regras de soma;
   - `agent/`: definição do agente, prompt e leitura da resposta;
@@ -24,7 +26,8 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
 - `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
   partir de `md`).
 - `src/lib/db/models/PantryItem.ts` (`pantry_items`) e `PantrySubmission.ts` (`pantry_submissions`).
-- `src/lib/db/models/AppMigration.ts` (`app_migrations`) e `src/lib/db/migrations/grant-pantry-permission.ts`.
+- `src/lib/db/models/AppMigration.ts` (`app_migrations`), `src/lib/db/migrations/grant-pantry-permission.ts` e
+  `src/lib/db/migrations/migrate-pantry-packaging.ts` (FOM-3).
 
 ## Acesso e privacidade
 
@@ -43,13 +46,48 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
 | Campo | Regra |
 | --- | --- |
 | `nome` | Obrigatório. `nomeNormalizado` (sem acento nem caixa) serve à soma, à busca e à ordem alfabética |
-| `quantidade` | Número com decimais. Maior que zero na conferência; depois de salvo pode ser 0 ("Em falta") |
-| `unidade` | `unidade`, `g`, `kg`, `ml` ou `l` (exibida como "L") |
+| `quantidade` | **Número de embalagens**, com decimais. Maior que zero na conferência; depois de salvo pode ser 0 ("Em falta") |
+| `embalagem` | Tipo da embalagem, lista fechada: `unidade`, `pacote`, `caixa`, `lata`, `garrafa`, `pote`, `saco`, `sache` ("sachê"), `frasco`, `bandeja`, `granel` ("porção a granel", vendido por peso ou volume). Rótulos no singular e no plural |
+| `conteudoValor`, `conteudoUnidade` | Conteúdo de **uma** embalagem: valor maior que zero e unidade `mg`, `g`, `kg`, `ml`, `l` ("L") ou `unidade` (contagem dentro da embalagem: "caixa com 12 unidades"). Os dois juntos ou os dois vazios |
 | `categorias` | Várias, texto livre, sem repetidas (comparadas sem acento nem caixa) |
-| `marca`, `codigoBarras` | Opcionais. O código de barras é gravado só com dígitos e letras |
+| `marca`, `codigoBarras` | Opcionais. O código de barras é gravado só com dígitos e letras e é **único por pessoa** (índice único parcial `pantry_items_user_barcode_unique` em `{ userId, codigoBarras }`, só quando há código): o mesmo código é sempre a mesma embalagem, com o mesmo conteúdo |
 | `nutricional` | Porção (valor e unidade), kcal, carboidratos, açúcares totais e adicionados, proteínas, gorduras totais, saturadas e trans, fibra (g) e sódio (mg). Todos opcionais |
 | `nutricionalExtra` | Linhas livres: nome, valor e unidade |
 | `fotos` | Fotos de embalagem; a primeira (frente) é a miniatura |
+
+Exibição (`formatPackaging`): "2 caixas de 1 kg", "1 caixa de 20 mg", "1 caixa com 12 unidades", "3 unidades" (sem
+conteúdo), "1,5 pacote de 500 g". Singular quando 0 < quantidade < 2; plural no resto. Nada é achatado no total.
+
+### Migração do formato antigo (`migrate-pantry-packaging`, FOM-3)
+
+Até a FOM-1/FOM-2 o item tinha um único par `quantidade` + `unidade` (`unidade`, `g`, `kg`, `ml`, `l`). A migração roda
+a cada subida, **antes** de `ensure-app-indexes`, e é idempotente (cada passo só pega o que ainda está no formato
+antigo; a segunda execução não muda nada):
+
+1. itens sem `embalagem` (`legacyToPackaging`): g, kg, ml ou L com quantidade maior que zero viram **1 unidade com esse
+   conteúdo** ("96 g" → "1 unidade de 96 g"); `unidade` mantém a contagem, sem conteúdo; quantidade 0 vira 0 unidade,
+   sem conteúdo. O campo `unidade` sai. Auditoria `MIGRAR_EMBALAGEM_DESPENSA` por item (antes/depois);
+2. código de barras vazio vira `null` (fica fora do índice único);
+3. propostas de conferências abertas no formato antigo são convertidas pela mesma função, e a `revisao` sobe (a aba
+   antiga recebe 409);
+4. enquanto o índice único não existe: itens da mesma pessoa com o mesmo código são somados no **mais antigo**
+   (`mergeInto`, numa transação; os outros são apagados e as fotos passam para ele, nada sai do Storage; auditoria
+   `MESCLAR_CODIGO_DESPENSA`); depois o índice único parcial é criado e conferido em `indexes()`;
+5. só então o índice antigo (mesmas chaves, sem unicidade), localizado pelas chaves, é removido; "índice
+   inexistente" (outra instância removeu antes) conta como sucesso.
+
+O resultado (`migrados`, `mantidos`, `mesclados`, `propostasConvertidas`, `codigosVazios`) vai para o log e para
+`app_migrations` (`pantry-packaging-v1`; a execução sem mudanças não apaga o resultado da que migrou). Qualquer falha
+sobe até o `dbConnect()`: o app não atende com o esquema pela metade. As migrações usam `withMigrationTransaction`
+(a conexão direta), porque rodam dentro do `dbConnect()`.
+
+- **Banco real antes do deploy (10/12/2026, leitura):** 1 item ("Macarrão instantâneo sabor curry indiano", 96 g, com
+  código), nenhum código repetido e nenhum envio aberto. Esperado: 1 migrado, 0 mantidos, 0 mesclados. O resultado
+  real fica em `app_migrations` depois da subida.
+- **Validado num MongoDB 8.2 descartável (replica set):** o índice novo convive com o antigo de mesmas chaves (por
+  isso a ordem é criar e depois remover); dois itens sem código (`null` ou sem o campo) são aceitos, o mesmo código
+  da mesma pessoa dá E11000 e o mesmo código de outra pessoa é aceito; 5 itens antigos com um par repetido viraram 4
+  (1 mesclado), com o índice antigo removido, e a segunda execução não mudou nada.
 
 ## Envio → Conferência → Lista
 
@@ -84,9 +122,11 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
 - **Conferência:**
   - edita todos os campos e remove itens, inclusive as fotos de cada item: usar ou tirar qualquer foto de embalagem do
     envio e escolher a capa (a primeira);
-  - mostra "Será somado a <nome> (<quantidade> <unidade>)" pela mesma `planMerge` do servidor, e "Não está na nota"
-    para embalagens sem item na nota;
-  - só salva com nome, quantidade maior que zero e unidade da lista; os itens incompletos ficam destacados;
+  - mostra "Será somado a <nome> (<2 pacotes de 5 kg>)" pela mesma `planMerge` do servidor, "Mesmo código de barras de
+    <nome>: vale a embalagem já cadastrada (<pacote de 5 kg>)." quando o código é igual e a embalagem não, e "Não
+    está na nota" para embalagens sem item na nota;
+  - só salva com nome, embalagens maior que zero, tipo da lista e conteúdo completo (valor e unidade, ou nenhum); os
+    itens incompletos ficam destacados;
   - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada.
 - **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Ler (`{ texto, id, revisao }`; sem envio
   na tela, `id`/`revisao` nulos e só vale para um envio novo, criado por inserção: se a pessoa já tem um envio aberto,
@@ -106,8 +146,10 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
   - numa **transação** do MongoDB (o banco é um replica set, `src/lib/db/transaction.ts`): soma cada item existente só
     sobre a `versao` que leu, cria os novos, apaga o envio e registra as fotos dele para exclusão. Falha no meio não
     grava nada (as cópias são descartadas), então tentar de novo não soma em dobro;
-  - item alterado no meio (ex.: ajuste de quantidade confirmado): o plano é refeito sobre o estado atual (até 3 vezes;
-    depois, 409 `PANTRY_CHANGED`);
+  - item alterado no meio (ex.: ajuste de quantidade confirmado) ou o mesmo código de barras gravado por outro
+    salvamento simultâneo (E11000 do índice único): o plano é refeito sobre o estado atual e soma no item que o outro
+    gravou (até 3 vezes; depois, 409 `PANTRY_CHANGED`);
+  - soma que passa do maior número finito (embalagens ou conteúdo a granel) não é gravada (400 `QUANTITY_OVERFLOW`);
   - audita `SALVAR_DESPENSA`.
 - **Fotos durante o descarte:** a fila de fotos fica presa a um rascunho (o mostrado ao enfileirar ou, sem ele, o que
   `POST /api/despensa/envio` devolve antes do primeiro upload, uma única vez por lote) e todo upload leva esse
@@ -133,8 +175,9 @@ item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela *
 - **Lista:**
   - ordem alfabética, com busca por trecho do nome (regex escapada) e filtro por uma ou mais categorias, comparadas
     sem acento nem caixa (`categoriasNormalizadas`): a opção "Grãos" acha também os itens gravados com "graos";
-  - um item salvo só permite **ajustar a quantidade** (≥ 0, auditoria `AJUSTAR_QUANTIDADE_DESPENSA`, sobe a `versao`)
-    e **remover**, com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria
+  - um item salvo só permite **ajustar a quantidade de embalagens** (≥ 0, auditoria `AJUSTAR_QUANTIDADE_DESPENSA` com
+    a embalagem e o conteúdo, sobe a `versao`) e **remover**; corrigir a embalagem ou o conteúdo é remover e fazer um
+    envio novo (D3 da FOM-3); com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria
     `REMOVER_ITEM_DESPENSA`);
   - com quantidade 0, o item aparece como "Em falta".
 - **Tela (FOM-2, mobile first: celular de 360 a 430 px primeiro, depois tablet e desktop):** ver a seção "Tela".
@@ -172,8 +215,10 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
   volta ao salvar ou descartar.
 - Topo: "Conferência", a descrição e o resumo "N itens · M incompletos" (sem pendências, só "N itens"; singular
   "1 item", "1 incompleto").
-- **Cartões resumidos** (`ReviewItemCard`): capa ou ícone, nome, quantidade e unidade, marca, "Não está na nota", "Será
-  somado a…" e os problemas do item incompleto (destacado). Em `lg`, duas colunas.
+- **Cartões resumidos** (`ReviewItemCard`): capa ou ícone, nome, embalagens × conteúdo ("2 caixas de 1 kg"), marca, "Não está na nota", "Será
+  somado a…", o aviso de código com outra embalagem e os problemas do item incompleto (destacado). Em `lg`, duas colunas.
+- **Campos da embalagem na edição:** "Embalagens" (a quantidade), "Tipo de embalagem" (lista), "Conteúdo de cada
+  embalagem" (valor) e "Unidade do conteúdo" (com "Sem conteúdo", que limpa o valor).
 - **Ordem:** incompletos primeiro, calculada uma única vez ao abrir (`reviewDisplayOrder`); editar não reordena. Os
   rascunhos continuam na ordem da IA: o aviso de soma e o corpo do salvar não mudam com a ordem da tela.
 - **Edição completa** (`ReviewItemSheet`): tela cheia no celular, janela a partir de `md`, com todos os campos, as
@@ -185,12 +230,13 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
   segura já vem do padding da casca (`SAFE_AREA_PADDING` do `AppShell`) e não é somada de novo. A conferência
   preenche a altura útil (`min-h-full` + `flex-1`) e a barra tem `mt-auto`: com poucos itens ela fica na base da tela.
 - **Pendências de um item** (`reviewDraftIssues`, fonte única do destaque do cartão, do editor, do resumo e do
-  salvar): nome, quantidade maior que zero, unidade e qualquer outro campo que o schema do salvar recusa, com a
+  salvar): nome, embalagens maior que zero, tipo de embalagem, conteúdo completo ("Informe o valor e a unidade do
+  conteúdo") e maior que zero, e qualquer outro campo que o schema do salvar recusa, com a
   mensagem do campo (ex.: "Revise as categorias (até 20, com até 40 caracteres cada)").
 - **Foco:** fechar a edição (Concluir, Fechar, Esc) devolve o foco ao cartão tocado, guardado no próprio clique (sem
   depender de o navegador tê-lo focado, como no Safari); se o item saiu da conferência, o foco vai para a conferência,
-  mesmo com o cartão ainda na página durante a animação de saída. Os campos da edição (texto, números, unidade,
-  categorias e o "X" das categorias) e as opções das listas abertas (unidade e sugestões de categoria) têm 44 px no
+  mesmo com o cartão ainda na página durante a animação de saída. Os campos da edição (texto, números, tipo, unidade do conteúdo,
+  categorias e o "X" das categorias) e as opções das listas abertas (tipo, unidade e sugestões de categoria) têm 44 px no
   celular (`ChipInput` com `touch`, que repassa ao `AutocompleteList`).
 - Sem itens: "Nenhum item na conferência. Cancele para fazer um novo envio." e salvar desabilitado.
 
@@ -207,10 +253,12 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
 - **Recolhíveis:** título "Grãos · 4"; o estado vale só enquanto a tela está aberta. Com busca ou filtro, todos
   abrem; o que a pessoa fechar com o filtro ativo vale até o filtro mudar (aplicar, limpar ou reaplicar abre de novo).
   Abrir e fechar só animam sem movimento reduzido (`motion-safe:`). O conteúdo de um grupo fechado não é montado e as miniaturas carregam sob demanda. Em `lg`, duas colunas.
-- **Linha:** a linha inteira é o alvo de toque ("Abrir <nome>"), com miniatura, nome, quantidade e marca.
+- **Linha:** a linha inteira é o alvo de toque ("Abrir <nome>"), com miniatura, nome, embalagens × conteúdo ("2
+  pacotes de 5 kg") e marca.
 - **Painel do item** (`PantryItemSheet`): painel inferior no celular, janela a partir de `md`. Detalhes só de leitura
-  (capa, marca, categorias, código de barras e "Informações nutricionais" recolhidas, só quando há dados), a
-  quantidade com − / + (passo 1 para unidade, 100 para g e ml, 0,5 para kg e L; o − para em 0, o campo aceita
+  (capa, "Embalagem" — "pacote de 5 kg" —, marca, categorias, código de barras e "Informações nutricionais"
+  recolhidas, só quando há dados), a quantidade de embalagens ("Quantidade (pacotes)") com − / + (passo de 1
+  embalagem; o − para em 0, o campo aceita
   qualquer valor ≥ 0), "Salvar" (habilitado só com valor válido e diferente do atual) e "Remover" com a confirmação
   "Remover <nome> da sua despensa?". Cada abertura monta um painel novo: fechar sem salvar descarta a mudança. Resposta
   404 (item removido em outra aba) fecha o painel e relê a lista. O selo "Em falta" do painel acompanha a quantidade
@@ -229,25 +277,35 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
 - barra da conferência encostada na base, acima da barra de gestos no app instalado, sem cobrir o último cartão,
   com lista curta (1 item ou nenhum) e longa;
 - modos Claro e Escuro e movimento reduzido;
-- menu Galeria/Câmera abrindo o seletor de arquivos no Safari do iOS (chamada dentro do gesto, no `onSelect`).
+- menu Galeria/Câmera abrindo o seletor de arquivos no Safari do iOS (chamada dentro do gesto, no `onSelect`);
+- (FOM-3) os quatro campos da embalagem na edição da conferência em 360 px e em tela larga, o aviso de código com
+  outra embalagem e textos longos como "2 porções a granel de 1,234 kg · Marca" na linha e no cartão, nos modos Claro
+  e Escuro.
 
 ## Regras de soma (`planMerge`)
 
-1. Mesmo produto quando:
-   - o nome normalizado é igual, de qualquer marca; **ou**
-   - o código de barras é igual, mesmo com nomes diferentes. O código igual tem prioridade sobre o nome.
-2. Se os dois itens têm códigos de barras diferentes, nada soma: cria outro item.
-3. Se só um tem código de barras, soma, e o resultado fica com o código.
-4. g↔kg e ml↔L convertem para a unidade do item de destino, aplicando a razão entre os fatores (o passo intermediário
-   não estoura: 1 kg + 1e306 kg é gravado). O ruído de ponto flutuante sai por 15 dígitos
-   significativos (o limite de um double), nunca por casas decimais fixas: qualquer reposição positiva (0,0004 g num
-   item em kg = 0,0000004 kg) continua positiva, e a soma (`addQuantity`) nunca grava menos do que o saldo anterior
-   nem descarta um incremento representável (1.234.567,890123 kg + 0,001 g sobe). O arredondamento nunca transforma um
-   valor finito em infinito, e uma soma que passa do maior número finito não é gravada (400 `QUANTITY_OVERFLOW`). A tela mostra até 3 casas e "< 0,001" abaixo disso. Unidades que não se convertem criam
-   outro item com o mesmo nome.
-5. Os dados do destino ficam. Só os campos vazios (marca, código, cada campo nutricional) são preenchidos. Categorias,
-   linhas extras e fotos novas são acrescentadas.
-6. Itens do mesmo envio são processados em ordem e somam entre si.
+A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é somado (exceto a granel).
+
+1. **Mesmo código de barras nos dois:** mesmo produto, mesmo com nomes diferentes (o código tem prioridade sobre o
+   nome). Soma as embalagens; tipo e conteúdo do destino prevalecem (só um conteúdo vazio é preenchido). Tipo ou
+   conteúdo diferentes marcam `divergente` (aviso na conferência), sem sobrescrever o cadastro.
+2. **Códigos diferentes nos dois:** nada soma, cria outro item.
+3. **Sem código em algum dos lados:** soma só com o mesmo nome normalizado (de qualquer marca) **e** a mesma embalagem
+   (`samePackaging`: mesmo tipo e conteúdo equivalente — os dois vazios, ou da mesma família e iguais depois da
+   conversão: 1000 g = 1 kg, 1000 ml = 1 L). "Arroz 1 kg" e "Arroz 5 kg", "pacote" e "saco", ou conteúdo vazio e
+   preenchido viram itens separados. Se somar e só um tiver código, o resultado fica com o código. A identidade usa
+   só campos estáveis (tipo e conteúdo), nunca a quantidade.
+4. **Granel:** dois itens a granel (mesmo nome, ou mesmo código) com conteúdo da mesma família somam o **conteúdo
+   total** numa porção (1,2 kg + 800 g = 1 porção a granel de 2 kg, na unidade do destino); em falta, fica só o novo.
+5. Famílias do conteúdo: mg↔g↔kg, ml↔L e `unidade` só com `unidade`. A conversão aplica a razão entre os fatores (o
+   passo intermediário não estoura). O ruído de ponto flutuante sai por 15 dígitos significativos (o limite de um
+   double), nunca por casas decimais fixas: qualquer reposição positiva continua positiva, e a soma (`addQuantity`)
+   nunca grava menos do que o saldo anterior nem descarta um incremento representável. O arredondamento nunca
+   transforma um valor finito em infinito, e uma soma que passa do maior número finito não é gravada (400
+   `QUANTITY_OVERFLOW`). A tela mostra até 3 casas e "< 0,001" abaixo disso.
+6. Os dados do destino ficam. Só os campos vazios (marca, código, conteúdo, cada campo nutricional) são preenchidos.
+   Categorias, linhas extras e fotos novas são acrescentadas.
+7. Itens do mesmo envio são processados em ordem e somam entre si.
 
 ## Agente de Despensa
 
@@ -274,13 +332,19 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   - `endUser` é o id da pessoa normalizado (`pantryEndUser`);
   - o consumo vai para a origem `agente-de-despensa`.
 - **Prompt (`agent/prompt.ts`):**
-  - a nota fiscal é a fonte de verdade para nome e quantidade; as embalagens só completam os outros campos; o texto não
-    muda o que veio da nota;
-  - embalagem vira medida útil (2 × 5 kg = 10 kg); sem peso nem volume, a quantidade vai em "unidade";
+  - cada item vem como `quantidade` (número de embalagens), `embalagem` (tipo da lista) e `conteudoValor` +
+    `conteudoUnidade` (o que cabe em UMA embalagem); nunca converte para a medida total ("2 pacotes de arroz 5 kg" =
+    2, pacote, 5 kg; "1 caixa de 20 mg" = 1, caixa, 20 mg; "1 dúzia de ovos" = 1, bandeja, 12 unidade; vendido por
+    peso = 1, granel, 1,234 kg; sem peso nem volume = conteúdo null);
+  - a nota fiscal é a fonte de verdade para nome e número de embalagens; as fotos de embalagem só completam os outros
+    campos (inclusive tipo e conteúdo quando a nota não os traz); o texto não muda o que veio da nota;
   - nada é inventado;
-  - entram as categorias e os nomes que a pessoa já usa (até 300 itens, os mais recentes).
+  - entram as categorias e os nomes que a pessoa já usa, com a embalagem de cada um ("Arroz branco (pacote de 5 kg)"),
+    para repetir nome e embalagem e a soma funcionar (até 300 itens, os mais recentes).
 - **Resposta:** JSON `{ itens }` validado por Zod e convertido em itens da conferência. Ids de foto que não são de
-  embalagem deste envio são descartados. Qualquer desvio do formato conta como falha de leitura.
+  embalagem deste envio são descartados. Conteúdo pela metade (só valor ou só unidade) vira vazio, para a pessoa
+  completar na conferência. Tipo fora da lista, o formato antigo (`unidade`) ou qualquer outro desvio conta como falha
+  de leitura.
 - O teste do hub "Agentes" (`aiAgentsTester`) confere a disponibilidade e o catálogo, sem gerar nada.
 
 ## Rotas
@@ -288,7 +352,7 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
 | Método | Caminho | Uso |
 | --- | --- | --- |
 | `GET` | `/api/despensa/itens?busca=&categorias=` | Lista da pessoa |
-| `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade (`{ quantidade ≥ 0 }`), remover |
+| `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade de embalagens (`{ quantidade ≥ 0 }`), remover |
 | `GET` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Foto do item |
 | `GET` | `/api/despensa/categorias` | Categorias já usadas |
 | `GET`, `POST`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio); obter ou criar o rascunho da fila de fotos; cancelar (`?id=&revisao=`) |
@@ -302,12 +366,16 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
 ## Testes
 
 - `__tests__/features/`:
-  - `despensa-merge.test.ts`: regras de soma;
-  - `despensa-rules.test.ts`: unidades, passo do − / +, normalização, schemas e busca com `(`/`[`;
+  - `despensa-merge.test.ts`: regras de soma (código, embalagem equivalente, granel, identidade sem a quantidade);
+  - `despensa-rules.test.ts`: conteúdo e exibição das embalagens, formato antigo, passo do − / +, normalização,
+    schemas e busca com `(`/`[`;
+  - `despensa-migration.test.ts`: migração FOM-3 (conversão, idempotência, repetidos, propostas, índices e falha no
+    boot);
   - `despensa-grouping.test.ts`: agrupamento da lista;
   - `despensa-agent.test.ts`: prompt, resposta e modalidade;
   - `despensa-reader.test.ts`: arquivos, `endUser`, reserva e formato;
-  - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar;
+  - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar (inclusive o mesmo código em dois
+    salvamentos e o E11000 que refaz o plano);
   - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403 e auditoria;
   - `despensa-permission.test.ts`: migração única e seed.
 - `__tests__/components/`:
@@ -319,4 +387,5 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404);
   - `despensa-screen.test.tsx`;
   - `pantry-agent-tab.test.tsx`.
-- `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço.
+- `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos
+  simulados (`memoryModel({ unique })`, E11000).
