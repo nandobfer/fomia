@@ -458,15 +458,18 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   oculta. O worker guarda os tons do quadro anterior e cada observação traz o **movimento do conteúdo**
   (`frameMotion`, em meia resolução e **só nos pixels com detalhe** — contraste local ≥ 24 em um dos dois quadros —,
   por menor que seja o detalhe, para o papel liso não diluir um traço ou poucas linhas de texto). Sempre busca o
-  deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando o detalhe e a vizinhança
-  3×3 dele pela **quantidade de amostras mudadas** (diferença > 12 tons), não pela média: as poucas amostras das
-  pontas de um traço longo deslizando ao longo de si mesmo não se diluem. Entre alinhamentos equivalentes (até 5% de
-  amostras mudadas a mais que o melhor), vale o menor deslocamento, para que o tremor numa textura repetitiva (faixas)
-  não vire um deslocamento grande. Se esse deslocamento for de 2 px ou mais (4 px do quadro analisado), o movimento
-  vale 255 (andou); senão (parado ou tremor), vale a diferença média dos tons (0–255) nos pixels com detalhe **depois
-  de alinhar** por ele, para o tremor numa textura de alto contraste não contar como movimento. Sem nenhum pixel com
-  detalhe, o movimento é inconclusivo e a foto de perto não conta como parada. Três falhas seguidas desligam o
-  reconhecimento naquela abertura, em silêncio.
+  deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando toda estrutura acima do
+  ruído (contraste local ≥ 6, inclusive transições suaves como as pontas graduais de um traço) e a vizinhança 3×3
+  dela pelo **erro quadrático médio**, que guarda toda diferença coerente mesmo pequena, sobre o **mesmo conjunto de
+  amostras** em todos os deslocamentos (as que ficam a pelo menos 4 px da borda), para nenhum deslocamento ganhar por
+  descartar amostras. Entre alinhamentos equivalentes (erro até o melhor × (1 + 10% + 4/√N), com N amostras, pela
+  flutuação do ruído), vale o menor deslocamento, para que o tremor numa textura repetitiva (faixas) não vire um
+  deslocamento grande. Se esse deslocamento for de 2 px ou mais (4 px do quadro analisado), o movimento vale 255
+  (andou); senão (parado ou tremor), vale a diferença média dos tons (0–255) nos pixels com detalhe **depois de
+  alinhar** por ele, para o tremor numa textura de alto contraste não contar como movimento (uma mudança de exposição
+  de 14 tons dá 14, abaixo do limite). Sem nenhum pixel com detalhe, o movimento é inconclusivo e a foto de perto não
+  conta como parada; com detalhe só junto da borda (quadro pequeno demais para a busca), vale a diferença no lugar.
+  Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
 - **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
   centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
   Cobertura ≥ 90% = **foto de perto** (vale a área visível inteira). Na nota: casca convexa reduzida a 4 cantos,
@@ -821,14 +824,16 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `camera-vision-region.test.ts`: componente sob a mira, centro fora, cobertura, borda, foto de perto, cantos
     (aceitos e recusados) e o limiar adaptativo;
   - `camera-vision-quality.test.ts`: nitidez, exposição e movimento do conteúdo (inclusive texto esparso sobre papel
-    liso, um traço só abaixo de 0,5% do quadro e quadro sem detalhe inconclusivo);
+    liso, um traço só abaixo de 0,5% do quadro, traço de pontas graduais com ruído, faixas paradas com a exposição
+    mudando num quadro pequeno e quadro sem detalhe inconclusivo);
   - `camera-vision-framing.test.ts`: regras de enquadramento, IoU, suavização e o disparo automático (contagem,
     queda, só com análise nova, análise velha, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
   - `camera-vision-pipeline.test.ts`: da análise do worker (`analyzeFrame` com o quadro anterior, ruído do sensor
     pseudoaleatório) à decisão, com uma nota de perto de texto esparso, um traço só (menos de 0,5% de detalhe), um
-    traço fino e comprido (84×1 px) e um traço longo de baixo contraste (200×1 px, tom 140), cada um deslizando (não
-    dispara) e parado (dispara), e embalagens com faixas regulares de médio e de alto contraste com tremor de 2 px
-    (dispara) e com deslocamento real (não dispara);
+    traço fino e comprido (84×1 px), um traço longo de baixo contraste (200×1 px, tom 140) e um traço longo de pontas
+    graduais, cada um deslizando (não dispara) e parado (dispara); embalagens com faixas regulares de médio e de alto
+    contraste com tremor de 2 px (dispara) e com deslocamento real (não dispara); e uma embalagem alta com faixas de
+    alto contraste e a exposição oscilando 14 tons, parada (dispara) e deslizando (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
     lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do

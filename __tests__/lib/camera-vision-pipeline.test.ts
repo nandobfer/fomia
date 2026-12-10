@@ -26,6 +26,14 @@ const TINY_TRACE: Page = { width: 320, height: 180, tone: inked((x, y, offset) =
 const THIN_TRACE: Page = { width: 320, height: 240, tone: inked((x, y, offset) => x - offset >= 100 && x - offset < 184 && y === 121, 46) }
 /** Traço longo de baixo contraste (200×1 px, tom 140) em 320×160: deslizando, só 4 amostras das pontas mudam. */
 const LONG_FAINT_TRACE: Page = { width: 320, height: 160, tone: inked((x, y, offset) => x - offset >= 60 && x - offset < 260 && y === 81, 140) }
+/** Traço longo (200×1 px) de 50 tons no centro com pontas graduais (até 4 tons por pixel): nenhuma ponta abrupta. */
+const GRADUAL_TRACE: Page = {
+    width: 320,
+    height: 160,
+    tone: (x, y, offset) => (y === 81 ? PAPER - Math.min(50, Math.max(0, Math.min(x - offset - 60, 260 - (x - offset)) * 4)) : PAPER),
+}
+/** Embalagem alta (144×320) com faixas verticais de 4 px nos tons 144 e 192. */
+const TALL_STRIPES: Page = { width: 144, height: 320, tone: (x) => (Math.floor((x + 1000) / 4) % 2 ? 192 : 144) }
 /** Embalagem com faixas verticais regulares (4 px, tons `low` e 192): textura que alinha igual a cada período. */
 const stripes = (low: number): Page => ({ width: 320, height: 180, tone: (x, _y, offset) => (Math.floor((x - offset + 1000) / 4) % 2 ? 192 : low) })
 
@@ -37,25 +45,28 @@ function sensorNoise(x: number, y: number, seed: number) {
 }
 
 /** Quadro RGBA da página com o ruído do sensor daquele quadro. */
-function frame(page: Page, offset: number, seed: number) {
+function frame(page: Page, offset: number, seed: number, exposure = 0) {
     const rgba = new Uint8ClampedArray(page.width * page.height * 4)
     for (let y = 0; y < page.height; y++) {
         for (let x = 0; x < page.width; x++) {
-            const value = page.tone(x, y, offset) + sensorNoise(x, y, seed)
+            const value = page.tone(x, y, offset) + exposure + sensorNoise(x, y, seed)
             rgba.set([value, value, value, 255], (y * page.width + x) * 4)
         }
     }
     return rgba
 }
 
-/** Uma sequência de quadros a cada 100 ms, como o worker os analisa (com o quadro anterior), até a decisão. */
-function decide(page: Page, offsets: readonly number[]) {
+/**
+ * Uma sequência de quadros a cada 100 ms, como o worker os analisa (com o quadro anterior), até a decisão. `exposure`
+ * soma um ajuste de tons por quadro (exposição automática oscilando).
+ */
+function decide(page: Page, offsets: readonly number[], exposure: (index: number) => number = () => 0) {
     const mask = new Float32Array(page.width * page.height).fill(1)
     let previousGray: Float32Array | null = null
     let state: AutoCaptureState = AUTO_CAPTURE_INITIAL
     const fires: number[] = []
     offsets.forEach((offset, index) => {
-        const { observation, gray } = analyzeFrame({ mask, maskWidth: page.width, maskHeight: page.height, rgba: frame(page, offset, index), width: page.width, height: page.height, withQuad: true, previousGray })
+        const { observation, gray } = analyzeFrame({ mask, maskWidth: page.width, maskHeight: page.height, rgba: frame(page, offset, index, exposure(index)), width: page.width, height: page.height, withQuad: true, previousGray })
         previousGray = gray
         const { region } = observation
         expect(region?.closeUp).toBe(true)
@@ -101,6 +112,27 @@ describe("traço longo de baixo contraste de perto, da análise ao disparo", () 
 
     it("parado: dispara depois da janela", () => {
         expect(decide(LONG_FAINT_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
+    })
+})
+
+describe("traço longo de pontas graduais de perto, da análise ao disparo", () => {
+    it("deslizando 4 px por quadro ao longo de si mesmo: não dispara", () => {
+        expect(decide(GRADUAL_TRACE, Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
+    })
+
+    it("parado: dispara depois da janela", () => {
+        expect(decide(GRADUAL_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
+    })
+})
+
+describe("embalagem alta com faixas de alto contraste parada, com a exposição oscilando 14 tons", () => {
+    it("nenhum deslocamento ganha por descartar amostras na borda: dispara depois da janela", () => {
+        expect(decide(TALL_STRIPES, Array(10).fill(0), (index) => (index % 2) * 14)).toEqual([100 + AUTO_HOLD_MS])
+    })
+
+    it("a mesma embalagem deslizando 4 px por quadro: não dispara", () => {
+        const sliding: Page = { ...TALL_STRIPES, tone: (x, y, offset) => TALL_STRIPES.tone(x - offset, y, 0) }
+        expect(decide(sliding, Array.from({ length: 15 }, (_, i) => i * 4), (index) => (index % 2) * 14)).toEqual([])
     })
 })
 

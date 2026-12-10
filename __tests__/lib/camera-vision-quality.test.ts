@@ -69,6 +69,43 @@ describe("movimento do conteúdo (foto de perto)", () => {
         expect(frameMotion(page(0), page(0), width)).toBe(0)
     })
 
+    it("traço longo de pontas graduais com ruído do sensor: cada deslizamento de 4 px acusa movimento; parado, não", () => {
+        const width = 320
+        const height = 160
+        const noise = (x: number, y: number, seed: number) => {
+            let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0
+            h = Math.imul(h ^ (h >>> 13), 1274126177)
+            return (((h ^ (h >>> 16)) >>> 0) % 5) - 2
+        }
+        const page = (offset: number, seed: number) => {
+            const data = new Float32Array(width * height)
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const ink = y === 81 ? Math.min(50, Math.max(0, Math.min(x - offset - 60, 260 - (x - offset)) * 4)) : 0
+                    data[y * width + x] = 190 - ink + noise(x, y, seed)
+                }
+            }
+            return data
+        }
+        for (let seed = 0; seed < 6; seed++) {
+            expect(frameMotion(page(seed * 4, seed), page(seed * 4 + 4, seed + 1), width)!).toBeGreaterThan(CLOSE_UP_MOTION_MAX)
+            expect(frameMotion(page(0, seed), page(0, seed + 1), width)!).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
+        }
+    })
+
+    it("faixas paradas com a exposição mudando 14 tons: todos os deslocamentos comparam as mesmas amostras e o tremor/parado vence", () => {
+        // Quadro pequeno: um deslocamento de 4 px nos dois eixos perderia quase metade das amostras na borda.
+        const width = 32
+        const tall = (exposure: number) => {
+            const data = new Float32Array(width * 32)
+            for (let y = 0; y < 32; y++) for (let x = 0; x < width; x++) data[y * width + x] = (Math.floor(x / 4) % 2 ? 192 : 144) + exposure
+            return data
+        }
+        const motion = frameMotion(tall(0), tall(14), width)!
+        expect(motion).toBeCloseTo(14, 5)
+        expect(motion).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
+    })
+
     it("sem anterior, com outro tamanho ou sem nenhum detalhe: desconhecido", () => {
         expect(frameMotion(null, stripes, W)).toBeNull()
         expect(frameMotion(new Float32Array(4), stripes, W)).toBeNull()
