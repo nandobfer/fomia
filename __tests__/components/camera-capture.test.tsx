@@ -605,6 +605,24 @@ describe("Câmera própria do PhotoPicker", () => {
             expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS, CONTINUOUS])
         })
 
+        it("sem foco por ponto, o contínuo recusado duas vezes depois do manual continua sendo tentado até ser aceito", async () => {
+            supported = {}
+            await openFocused()
+            const refused = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
+            tracks[0]!.applyConstraints.mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused())
+            tap(195, 211)
+            const CONTINUOUS = { advanced: [{ focusMode: "continuous" }] }
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, CONTINUOUS])
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, CONTINUOUS, CONTINUOUS])
+            // A terceira tentativa (300 ms depois) é aceita: a lente sai do manual e as tentativas param.
+            await act(() => vi.advanceTimersByTimeAsync(300))
+            expect(calls()).toEqual([MANUAL, CONTINUOUS, CONTINUOUS, CONTINUOUS])
+            await act(() => vi.advanceTimersByTimeAsync(10000))
+            expect(calls()).toHaveLength(4)
+        })
+
         it("fechar no meio não deixa chamada pendente", async () => {
             await openFocused()
             tap(195, 211)

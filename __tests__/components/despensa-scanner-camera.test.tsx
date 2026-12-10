@@ -41,6 +41,8 @@ let capabilities: Record<string, unknown> = {}
 let supported: Record<string, boolean> = {}
 /** O sensor recusa o primeiro pedido de zoom (a abertura em 2×). */
 let refuseFirstZoom = false
+/** O navegador resolve o pedido de zoom, mas o sensor continua em 1× (`getSettings().zoom`). */
+let sensorStuck = false
 const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
     // Como no Chromium, o zoom do sensor só aparece quando a abertura pediu acesso a ele.
     const { zoom, ...rest } = capabilities
@@ -51,7 +53,7 @@ const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
             throw Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
         }
     })
-    const track: FakeTrack = { stop: vi.fn(), getCapabilities: () => exposed, getSettings: () => ({}), applyConstraints }
+    const track: FakeTrack = { stop: vi.fn(), getCapabilities: () => exposed, getSettings: () => (sensorStuck ? { zoom: 1 } : {}), applyConstraints }
     tracks.push(track)
     const stream = new MediaStream()
     Object.defineProperty(stream, "getTracks", { value: () => [track] })
@@ -89,6 +91,7 @@ describe("Câmera do escaneador", () => {
         capabilities = {}
         supported = {}
         refuseFirstZoom = false
+        sensorStuck = false
         frame.codes = []
         Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, getSupportedConstraints: () => supported } })
         Object.defineProperty(window, "isSecureContext", { configurable: true, value: true })
@@ -132,6 +135,16 @@ describe("Câmera do escaneador", () => {
         capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
         supported = { zoom: true }
         refuseFirstZoom = true
+        renderScanner()
+        await waitRunning()
+        await waitFor(() => expect(video().style.transform).toBe("scale(2)"))
+        expect(zoomCalls()).toEqual([{ advanced: [{ zoom: 2 }] }])
+    })
+
+    it("navegador que resolve o pedido de 2× mas deixa o sensor em 1×: a prévia vai para 2× digitais", async () => {
+        capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
+        supported = { zoom: true }
+        sensorStuck = true
         renderScanner()
         await waitRunning()
         await waitFor(() => expect(video().style.transform).toBe("scale(2)"))

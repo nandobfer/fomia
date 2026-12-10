@@ -44,6 +44,17 @@ function sensorZoomOf(track: MediaStreamTrack, fallback: number): number {
 }
 
 /**
+ * O sensor ficou no zoom pedido: a promessa resolvida não basta, porque o navegador pode ignorar o conjunto `advanced`
+ * que não consegue cumprir e resolver mesmo assim. Com `getSettings().zoom`, confere o efetivo (dentro de um `step`);
+ * sem ele, vale a resposta.
+ */
+function sensorReached(track: MediaStreamTrack, wanted: number, range: ZoomRange): boolean {
+    const effective = sensorZoomOf(track, Number.NaN)
+    if (Number.isNaN(effective)) return true
+    return Math.abs(effective - clampZoom(wanted, range)) <= Math.max(range.step, 0.01)
+}
+
+/**
  * Zoom da prévia: o do sensor (`zoom` do track) quando houver, sem descer de 1×;
  * sem ele, zoom digital de 1× a 4× (escala da prévia + o mesmo recorte na foto). Se o sensor recusar, o digital passa a
  * valer por cima do zoom em que o sensor ficou: o fator mostrado é o total. No sensor, a pinça aplica só o último valor
@@ -103,7 +114,7 @@ export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: {
         void applyTrackConstraints(track, zoomConstraints(home, sensor)).then((ok) => {
             if (restoring.current !== pending) return
             restoring.current = null
-            if (!ok || liveTrack.current !== track) return
+            if (!ok || liveTrack.current !== track || !sensorReached(track, home, sensor)) return
             queue.current = null
             const factor = pending.pinched === null ? home : clampZoom(pending.pinched, limits)
             setState({ track, factor, failed: false, base: 1 })
@@ -128,7 +139,7 @@ export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: {
             owned.busy = false
             // Resposta de um track que já saiu (aba oculta, nova abertura): não mexe na fila nem no estado do atual.
             if (queue.current !== owned) return
-            if (!ok) {
+            if (!ok || !sensorReached(owned.track, value, limits)) {
                 owned.pending = null
                 const base = sensorZoomOf(owned.track, owned.applied)
                 setState((previous) => ({ track: owned.track, factor: previous.track === owned.track ? previous.factor : value, failed: true, base }))

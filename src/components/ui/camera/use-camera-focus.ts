@@ -13,12 +13,16 @@ import {
     type FramePoint,
 } from "@/lib/camera"
 
+/** Intervalo máximo entre as tentativas de voltar ao contínuo depois do `manual` (ms). */
+export const FOCUS_RETRY_MAX_MS = 1000
+
 /**
  * Foco ao tocar. Quando o track aceita `manual` com distância, cada toque reinicia a busca de foco: `manual` e, depois de
  * `FOCUS_RESTART_MS`, o contínuo de novo (com o ponto do sensor, quando houver foco por ponto). Sem `manual`, aplica
  * direto o contínuo com o ponto; sem ponto, reaplica o contínuo. Com ponto, depois de `FOCUS_HOLD_MS` volta à região
- * padrão (centro). Falhas são ignoradas: o anel aparece igual. Os temporizadores param a cada toque, ao trocar de track
- * e ao desmontar; `settle` (início da pinça) aplica na hora o contínuo pendente, para o foco não ficar travado no manual.
+ * padrão (centro). Falhas são ignoradas (o anel aparece igual), menos a volta ao contínuo depois do `manual`, que é
+ * repetida até ser aceita. Os temporizadores param a cada toque, ao trocar de track e ao desmontar; `settle` (início
+ * da pinça) aplica na hora o contínuo pendente, para o foco não ficar travado no manual.
  */
 export function useCameraFocus(track: MediaStreamTrack | null) {
     const restartTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -52,19 +56,23 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
             const restart = focusRestartConstraints(controls)
             /**
              * Volta ao contínuo. Se a volta com o ponto falhar, tenta o contínuo sem ponto; depois do `manual`, se ainda
-             * falhar, tenta mais uma vez em seguida: a lente não pode ficar parada na distância manual.
+             * falhar, continua tentando (150 ms, 300 ms… até `FOCUS_RETRY_MAX_MS` entre tentativas) até ser aceito, o
+             * track acabar ou outro toque recomeçar: a lente não pode ficar parada na distância manual.
              */
             const resumeNow = () => {
                 if (restartTimer.current) clearTimeout(restartTimer.current)
                 restartTimer.current = null
                 pending.current = null
-                const plain = async () => {
+                const plain = async (attempt = 0): Promise<void> => {
                     if (!cycle || !live()) return
-                    if ((await applyTrackConstraints(track, cycle)) || !live() || !restart) return
-                    restartTimer.current = setTimeout(() => {
-                        restartTimer.current = null
-                        if (live()) void applyTrackConstraints(track, cycle)
-                    }, FOCUS_RESTART_MS)
+                    if ((await applyTrackConstraints(track, cycle)) || !live() || !restart || track.readyState === "ended") return
+                    restartTimer.current = setTimeout(
+                        () => {
+                            restartTimer.current = null
+                            void plain(attempt + 1)
+                        },
+                        Math.min(FOCUS_RESTART_MS * 2 ** attempt, FOCUS_RETRY_MAX_MS),
+                    )
                 }
                 if (!atPoint) {
                     void plain()
