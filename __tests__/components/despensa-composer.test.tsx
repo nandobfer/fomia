@@ -13,7 +13,7 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/
 const { SubmissionComposer, draftHasContent } = await import("@/features/despensa/components/SubmissionComposer")
 const { draftSummary } = await import("@/features/despensa/components/ComposerCompact")
 
-const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg" }
+const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: null }
 const jpg = (name: string) => new File([new Uint8Array(4)], name, { type: "image/jpeg" })
 const renderComposer = (submission: PantrySubmissionDto | null) => render(withQuery(<SubmissionComposer submission={submission} available />))
 const field = () => screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement

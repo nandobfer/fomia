@@ -25,10 +25,10 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/
 const { ReviewPanel, reviewDisplayOrder, reviewSummary } = await import("@/features/despensa/components/ReviewPanel")
 
 const FOTOS = [
-    { id: "n1", tipo: "nota" as const, nome: "nota.jpg", mediaType: "image/jpeg" },
-    { id: "e1", tipo: "embalagem" as const, nome: "verso.jpg", mediaType: "image/jpeg" },
-    { id: "e2", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg" },
-    { id: "e3", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg" },
+    { id: "n1", tipo: "nota" as const, nome: "nota.jpg", mediaType: "image/jpeg", papel: null },
+    { id: "e1", tipo: "embalagem" as const, nome: "verso.jpg", mediaType: "image/jpeg", papel: null },
+    { id: "e2", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: null },
+    { id: "e3", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg", papel: null },
 ]
 const renderPanel = (propostas = [reviewItem()], existing = [pantryItem({ nome: "Arroz", quantidade: 2, embalagem: "pacote", conteudoValor: 500, conteudoUnidade: "g" })]) =>
     render(withQuery(<ReviewPanel submission={submissionDto({ status: "conferencia", propostas, fotos: FOTOS })} existing={existing} categories={["Grãos"]} />))
