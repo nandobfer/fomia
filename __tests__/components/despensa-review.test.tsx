@@ -9,7 +9,7 @@ import { fakeApi, fakeApiState, pantryItem, resetFakeApi, reviewItem, submission
 vi.mock("framer-motion", () => framerMotionMock())
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
 
-const { ReviewPanel } = await import("@/features/despensa/components/ReviewPanel")
+const { ReviewPanel, reviewDisplayOrder, reviewSummary } = await import("@/features/despensa/components/ReviewPanel")
 
 const FOTOS = [
     { id: "n1", tipo: "nota" as const, nome: "nota.jpg", mediaType: "image/jpeg" },
@@ -19,6 +19,12 @@ const FOTOS = [
 ]
 const renderPanel = (propostas = [reviewItem()], existing = [pantryItem({ nome: "Arroz", quantidade: 5, unidade: "kg" })]) =>
     render(withQuery(<ReviewPanel submission={submissionDto({ status: "conferencia", propostas, fotos: FOTOS })} existing={existing} categories={["Grãos"]} />))
+/** Abre a edição completa do item (cartão → painel) e devolve o painel. */
+const openEditor = async (nome: string) => {
+    fireEvent.click(screen.getByRole("button", { name: `Editar ${nome}` }))
+    return screen.findByRole("dialog")
+}
+const cardNames = () => screen.getAllByRole("button", { name: /^Editar / }).map((card) => card.getAttribute("aria-label"))
 const savedBody = () => fakeApiState.calls.find((call) => call.url === "/despensa/envio/salvar")?.body as { id: string; revisao: number; itens: { nome: string; quantidade: number; fotos: string[] }[] } | undefined
 
 describe("Conferência", () => {
@@ -36,27 +42,60 @@ describe("Conferência", () => {
         expect(screen.getByText("Será somado a Leite (1 L)")).toBeTruthy()
     })
 
-    it("item incompleto fica destacado e impede salvar", () => {
+    it("item incompleto fica destacado e impede salvar (edição vale na hora)", async () => {
         renderPanel()
-        const card = screen.getByRole("region", { name: "Arroz" })
-        fireEvent.change(within(card).getByLabelText("Nome"), { target: { value: "" } })
+        expect(screen.getByTestId("review-summary").textContent).toBe("1 item")
+        const panel = await openEditor("Arroz")
+        fireEvent.change(within(panel).getByLabelText("Nome"), { target: { value: "" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         const save = screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement
         expect(save.disabled).toBe(true)
         expect(screen.getByText("Complete os itens destacados para salvar.")).toBeTruthy()
-        expect(screen.getByRole("region", { name: "Item sem nome" }).getAttribute("data-invalid")).toBe("true")
+        expect(screen.getByTestId("review-summary").textContent).toBe("1 item · 1 incompleto")
+        expect(screen.getByRole("button", { name: "Editar Item sem nome" }).getAttribute("data-invalid")).toBe("true")
     })
 
-    it("quantidade zero também impede salvar", () => {
+    it("quantidade zero também impede salvar", async () => {
         renderPanel()
-        fireEvent.change(screen.getByLabelText("Quantidade"), { target: { value: "0" } })
+        const panel = await openEditor("Arroz")
+        fireEvent.change(within(panel).getByLabelText("Quantidade"), { target: { value: "0" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it("incompletos primeiro, ordem calculada só na abertura; o salvar segue a ordem da IA", async () => {
+        const propostas = [reviewItem({ nome: "Arroz" }), reviewItem({ nome: "Leite", quantidade: 0, unidade: "l" }), reviewItem({ nome: "Feijão", quantidade: 1, unidade: "kg" }), reviewItem({ nome: "", quantidade: 2, unidade: "unidade" })]
+        renderPanel(propostas, [])
+        expect(screen.getByTestId("review-summary").textContent).toBe("4 itens · 2 incompletos")
+        expect(cardNames()).toEqual(["Editar Leite", "Editar Item sem nome", "Editar Arroz", "Editar Feijão"])
+        // Completar os dois não reordena nada.
+        let panel = await openEditor("Leite")
+        fireEvent.change(within(panel).getByLabelText("Quantidade"), { target: { value: "1" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        panel = await openEditor("Item sem nome")
+        fireEvent.change(within(panel).getByLabelText("Nome"), { target: { value: "Ovos" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(screen.getByTestId("review-summary").textContent).toBe("4 itens")
+        expect(cardNames()).toEqual(["Editar Leite", "Editar Ovos", "Editar Arroz", "Editar Feijão"])
+        fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
+        await waitFor(() => expect(savedBody()).toBeTruthy())
+        expect(savedBody()!.itens.map((item) => item.nome)).toEqual(["Arroz", "Leite", "Feijão", "Ovos"])
     })
 
     it("remove um item da conferência e salva o resto (decimais com vírgula)", async () => {
         renderPanel([reviewItem(), reviewItem({ nome: "Feijão", quantidade: 1, unidade: "kg" })])
-        fireEvent.click(screen.getByRole("button", { name: "Remover Arroz da conferência" }))
-        expect(screen.queryByRole("region", { name: "Arroz" })).toBeNull()
-        fireEvent.change(screen.getByLabelText("Quantidade"), { target: { value: "1,5" } })
+        let panel = await openEditor("Arroz")
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover da conferência" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(screen.queryByRole("button", { name: "Editar Arroz" })).toBeNull()
+        panel = await openEditor("Feijão")
+        fireEvent.change(within(panel).getByLabelText("Quantidade"), { target: { value: "1,5" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
         await waitFor(() => expect(savedBody()).toBeTruthy())
         const body = savedBody()!
@@ -66,13 +105,34 @@ describe("Conferência", () => {
 
     it("corrige as fotos do item: tira a errada, usa outra e escolhe a capa", async () => {
         renderPanel([reviewItem({ fotos: ["e1", "e3"] })], [])
+        await openEditor("Arroz")
         expect(screen.queryByRole("button", { name: "Usar nota.jpg neste item" })).toBeNull()
         fireEvent.click(screen.getByRole("button", { name: "Tirar cafe.jpg deste item" }))
         fireEvent.click(screen.getByRole("button", { name: "Usar frente.jpg neste item" }))
         fireEvent.click(screen.getByRole("button", { name: "Usar frente.jpg como capa" }))
+        fireEvent.click(screen.getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
         await waitFor(() => expect(savedBody()).toBeTruthy())
         expect(savedBody()!.itens[0]!.fotos).toEqual(["e2", "e1"])
+    })
+
+    it("resumo e ordem: funções puras", () => {
+        expect(reviewSummary(1, 0)).toBe("1 item")
+        expect(reviewSummary(3, 1)).toBe("3 itens · 1 incompleto")
+        expect(reviewSummary(3, 2)).toBe("3 itens · 2 incompletos")
+        const ok = reviewItem({ chave: "a" })
+        const bad = reviewItem({ chave: "b", unidade: "x" as "g" })
+        expect(reviewDisplayOrder([ok, bad])).toEqual(["b", "a"])
+    })
+
+    it("barra de ações presa à base", () => {
+        renderPanel()
+        const bar = screen.getByTestId("review-action-bar")
+        expect(bar.className).toContain("sticky")
+        expect(bar.className).toContain("bottom-0")
+        expect(within(bar).getByRole("button", { name: "Cancelar" }).className).toContain("h-11")
+        expect(within(bar).getByRole("button", { name: "Salvar na despensa" }).className).toContain("h-11")
     })
 
     it("cancelar descarta a conferência mostrada (id e revisão)", async () => {

@@ -24,15 +24,18 @@ describe("Minha despensa", () => {
         fakeApiState.available = false
         renderScreen()
         expect(await screen.findByText("O cadastro por IA ainda não foi configurado. Fale com o administrador.")).toBeTruthy()
-        expect((screen.getByRole("button", { name: /Ler com IA/ }) as HTMLButtonElement).disabled).toBe(true)
-        expect((screen.getAllByRole("button", { name: /Galeria/ })[0] as HTMLButtonElement).disabled).toBe(true)
+        // Sem rascunho, o envio fica compacto: campo e atalhos de foto desabilitados.
+        expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).disabled).toBe(true)
+        expect((screen.getByRole("button", { name: "Nota fiscal" }) as HTMLButtonElement).disabled).toBe(true)
+        expect((screen.getByRole("button", { name: "Embalagem" }) as HTMLButtonElement).disabled).toBe(true)
+        expect(screen.queryByRole("button", { name: /Ler com IA/ })).toBeNull()
     })
 
     it("falha de leitura: mensagem e Tentar novamente, sem perder o texto", async () => {
         fakeApiState.submission = submissionDto({ status: "erro", texto: "comprei arroz", erro: "Não foi possível ler o envio." })
         renderScreen()
         expect(await screen.findByText("Não foi possível ler o envio.")).toBeTruthy()
-        expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("comprei arroz")
+        expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).value).toBe("comprei arroz")
         await waitFor(() => expect((screen.getByRole("button", { name: /Tentar novamente/ }) as HTMLButtonElement).disabled).toBe(false))
         fireEvent.click(screen.getByRole("button", { name: /Tentar novamente/ }))
         await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/ler")?.body).toEqual({ texto: "comprei arroz", id: "s1", revisao: 3 }))
@@ -42,7 +45,7 @@ describe("Minha despensa", () => {
         fakeApiState.submission = submissionDto({ semItens: true, texto: "um gato" })
         renderScreen()
         expect(await screen.findByText("Nenhum item identificado. Tente outra foto ou descreva o item.")).toBeTruthy()
-        expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("um gato")
+        expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).value).toBe("um gato")
     })
 
     it("lendo: estado de carregamento", async () => {
@@ -55,7 +58,13 @@ describe("Minha despensa", () => {
         fakeApiState.submission = submissionDto({ status: "conferencia", propostas: [] })
         renderScreen()
         expect(await screen.findByText("Conferência")).toBeTruthy()
+        // A conferência ocupa a tela: sem cabeçalho da página, sem envio e sem lista.
         expect(screen.queryByRole("button", { name: /Ler com IA/ })).toBeNull()
+        expect(screen.queryByLabelText("O que você comprou?")).toBeNull()
+        expect(screen.queryByText("Minha despensa")).toBeNull()
+        expect(screen.queryByLabelText("Buscar na despensa")).toBeNull()
+        expect(screen.getByText("Nenhum item na conferência. Cancele para fazer um novo envio.")).toBeTruthy()
+        expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
     })
 
     it("não descarta com fotos subindo; depois descarta o envio mostrado", async () => {
@@ -87,13 +96,13 @@ describe("Minha despensa", () => {
         fakeApiState.submission = submissionDto({ texto: "" })
         const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
         render(withQuery(<MinhaDespensaScreen userId="u1" />, qc))
-        const texto = (await screen.findByLabelText("Texto")) as HTMLTextAreaElement
+        const texto = (await screen.findByLabelText("O que você comprou?")) as HTMLTextAreaElement
         fireEvent.change(texto, { target: { value: "comprei 2 kg de arroz" } })
         fakeApiState.failSubmission = true
         await qc.refetchQueries({ queryKey: pantryKeys.submission })
         expect(await screen.findByText("Não foi possível atualizar o envio. O que você digitou continua aqui.")).toBeTruthy()
         expect(screen.queryByText("Não foi possível carregar o envio")).toBeNull()
-        expect((screen.getByLabelText("Texto") as HTMLTextAreaElement).value).toBe("comprei 2 kg de arroz")
+        expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).value).toBe("comprei 2 kg de arroz")
         // Com a atualização em erro, a leitura não começa (o envio mostrado pode não ser mais o aberto).
         expect((screen.getByRole("button", { name: /Ler com IA/ }) as HTMLButtonElement).disabled).toBe(true)
         expect(screen.getByText("Atualize o envio para ler com IA.")).toBeTruthy()
@@ -114,7 +123,9 @@ describe("Minha despensa", () => {
         renderScreen()
         expect(await screen.findByText("Em falta")).toBeTruthy()
         expect(screen.getByText("0 kg · Tio")).toBeTruthy()
-        fireEvent.click(screen.getByRole("button", { name: "Remover Arroz" }))
+        fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
+        const panel = await screen.findByRole("dialog")
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))
         const dialog = await screen.findByRole("alertdialog")
         expect(within(dialog).getByText("Remover Arroz da sua despensa?")).toBeTruthy()
         expect(within(dialog).getByRole("button", { name: "Cancelar" })).toBeTruthy()

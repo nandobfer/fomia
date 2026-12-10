@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { adjustQuantitySchema, EMPTY_NUTRITION, reviewItemSchema } from "@/features/despensa/schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "@/features/despensa/normalize"
-import { addQuantity, convertQuantity, formatAmount, isStorableQuantity, roundQuantity } from "@/features/despensa/units"
+import { addQuantity, convertQuantity, formatAmount, isStorableQuantity, QUANTITY_STEPS, roundQuantity, stepQuantity } from "@/features/despensa/units"
 import { pantryListFilter } from "@/features/despensa/server/items"
 
 /** Unidades, normalização, schemas e o filtro da lista. */
@@ -19,6 +19,30 @@ const review = (overrides: Record<string, unknown> = {}) => ({
     fotos: [],
     foraDaNota: false,
     ...overrides,
+})
+
+describe("passo do − / + no painel do item", () => {
+    it("1 para unidade, 100 para g e ml, 0,5 para kg e L", () => {
+        expect(QUANTITY_STEPS).toEqual({ unidade: 1, g: 100, ml: 100, kg: 0.5, l: 0.5 })
+        expect(stepQuantity(2, "unidade", 1)).toBe(3)
+        expect(stepQuantity(250, "g", 1)).toBe(350)
+        expect(stepQuantity(250, "ml", -1)).toBe(150)
+        expect(stepQuantity(1, "kg", 1)).toBe(1.5)
+        expect(stepQuantity(2, "l", -1)).toBe(1.5)
+    })
+
+    it("o − para em 0", () => {
+        expect(stepQuantity(0.3, "kg", -1)).toBe(0)
+        expect(stepQuantity(50, "g", -1)).toBe(0)
+        expect(stepQuantity(0, "unidade", -1)).toBe(0)
+    })
+
+    it("tira o ruído de ponto flutuante e mantém o valor quando a soma não é finita", () => {
+        expect(stepQuantity(0.1, "kg", 1)).toBe(0.6)
+        expect(stepQuantity(0.7, "l", -1)).toBe(0.2)
+        expect(stepQuantity(Number.MAX_VALUE, "g", 1)).toBe(Number.MAX_VALUE)
+        expect(stepQuantity(Number.POSITIVE_INFINITY, "g", -1)).toBe(Number.POSITIVE_INFINITY)
+    })
 })
 
 describe("unidades", () => {
