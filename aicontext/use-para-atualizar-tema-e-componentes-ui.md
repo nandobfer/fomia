@@ -24,6 +24,10 @@
 - Base: Shadcn/Radix em `src/components/ui`, mais `list`, `motion`, `feedback`, `form-page` e `wizard`; crie
   wrappers por composição.
 - Casca com rail lateral em `src/features/layout`; itens do menu em `src/features/layout/navigation.ts` (`APP_NAV`).
+- Telas cheias sem a casca (ex.: o escaneador da despensa) ficam no grupo de rotas `src/app/(tela-cheia)`. As guardas da
+  área logada (sessão, aceite dos termos, permissões e tempo real) ficam em `AppAreaGate`
+  (`src/features/layout/components/AppAreaGate.tsx`), usado pelos layouts `(app)` e `(tela-cheia)`: toda guarda nova
+  entra nele, senão a tela cheia fica sem ela. Cada tela cheia compensa a área segura no próprio elemento.
 - Componentes com responsabilidade única, até ~200 linhas. Ícones só de lucide-react; toasts só de sonner.
 - Componente de lib sem `"use client"` entra por um wrapper cliente, nunca direto num Server Component.
 - Controle deslizante (planejado para a geração de receitas): use o `@radix-ui/react-slider` já instalado.
@@ -32,7 +36,8 @@
 - `ResponsivePanel` (`src/components/ui/responsive-panel.tsx`): painel que abre de baixo (`mobile="sheet"`) ou em tela
   cheia (`mobile="fullscreen"`) no celular e vira janela central a partir de `md`, só por classes responsivas (sem
   medir a tela em JS). Cabeçalho e rodapé fixos, corpo que rola, "Fechar" de 44 px e área segura. Use-o para detalhes
-  e edição de um item no celular.
+  e edição de um item no celular. `initialFocus` (ref opcional) escolhe quem recebe o foco ao abrir (ex.: o campo do
+  "Digitar código"); sem ela, vale o padrão do Radix.
 - `ConfirmDialog` com `touch`: botões de 44 px e largura toda no celular (sem a prop, nada muda).
 - Lacuna registrada: o comentário do `sheet.tsx` cita a seção "Qual padrão usar para cada tipo de conteúdo" deste
   guia, que ainda não existe.

@@ -40,7 +40,7 @@ interface ScannedUnknownSheetProps {
     onSwitch: (codigo: string) => void
 }
 
-type Confirm = null | "fotos" | "conferencia"
+type Confirm = { kind: "fotos" | "conferencia"; target: { id: string; revisao: number }; stayOpen?: boolean }
 
 /**
  * Produto desconhecido (escaneador): fotos "Embalagem" e "Rótulo" (Galeria ou Câmera, pela mesma fila do envio), leitura
@@ -56,7 +56,7 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
     const read = useReadPantrySubmission()
     const cancel = useCancelPantrySubmission()
     const discard = useDiscardScannedProduct()
-    const [confirm, setConfirm] = useState<Confirm>(null)
+    const [confirm, setConfirm] = useState<Confirm | null>(null)
 
     const scanned = flow === "retomar" ? (submission?.fotos ?? []).filter((foto) => foto.papel) : []
     const has = (papel: PantryScanPhotoRole) => scanned.some((foto) => foto.papel === papel)
@@ -88,13 +88,13 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
 
     /** Fechar: nada enviado fecha; fotos não lidas pedem o descarte delas; leitura ou conferência, o do envio. */
     const requestClose = () => {
-        if (uploading || cancel.isPending || discard.isPending) return
-        if (flow !== "retomar") return onClose("closed")
-        if (step === "lendo" || step === "conferencia") return setConfirm("conferencia")
-        if (scanned.length > 0) return setConfirm("fotos")
+        if (uploading || read.isPending || cancel.isPending || discard.isPending) return
+        if (flow !== "retomar" || !submission) return onClose("closed")
+        const target = { id: submission.id, revisao: submission.revisao }
+        if (step === "lendo" || step === "conferencia") return setConfirm({ kind: "conferencia", target })
+        if (scanned.length > 0) return setConfirm({ kind: "fotos", target })
         // Envio com o código mas sem fotos (todas removidas): limpa o código sem perguntar.
-        if (submission) discard.mutate({ id: submission.id, revisao: submission.revisao }, { onSuccess: () => onClose("closed") })
-        else onClose("closed")
+        discard.mutate(target, { onSuccess: () => onClose("closed") })
     }
 
     const notice = (text: string, extra?: ReactNode) => (
@@ -117,13 +117,20 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
             </Button>,
         )
     else if (flow === "indisponivel") body = notice(`${PANTRY_MESSAGES.agentUnavailable} Só produtos já cadastrados podem ser adicionados.`)
-    else if (flow === "outro-pendente") {
-        const pendente = submission?.escaneado?.codigo ?? ""
+    else if (flow === "outro-pendente" && submission?.escaneado) {
+        const pendente = submission.escaneado.codigo
         body = notice(
             `Termine o produto ${pendente} antes de escanear outro desconhecido.`,
-            <Button type="button" className={ACTION} onClick={() => onSwitch(pendente)}>
-                Continuar o produto {pendente}
-            </Button>,
+            <>
+                <Button type="button" className={ACTION} onClick={() => onSwitch(pendente)}>
+                    Continuar o produto {pendente}
+                </Button>
+                {(submission.status === "rascunho" || submission.status === "erro") && (
+                    <Button type="button" variant="outline" className={ACTION} onClick={() => setConfirm({ kind: "fotos", target: { id: submission.id, revisao: submission.revisao }, stayOpen: true })}>
+                        Descartar as fotos do produto {pendente}
+                    </Button>
+                )}
+            </>,
         )
     } else if (step === "conferencia" && submission)
         body = <ReviewPanel key={`${submission.id}-${submission.revisao}`} submission={submission} existing={existing} categories={categories} saveLabel="Adicionar" successToast={addedReviewMessage} onSaved={() => onClose("saved")} onCanceled={() => onClose("closed")} inPanel hideHeader />
@@ -167,7 +174,7 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
                 </div>
             </ResponsivePanel>
             <ConfirmDialog
-                open={confirm === "fotos"}
+                open={confirm?.kind === "fotos"}
                 onOpenChange={(next) => !next && setConfirm(null)}
                 title="Descartar as fotos deste produto?"
                 description="Só as fotos deste produto saem do envio; o resto fica."
@@ -177,12 +184,12 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
                 touch
                 pending={discard.isPending}
                 onConfirm={() => {
-                    if (!submission) return
-                    discard.mutate({ id: submission.id, revisao: submission.revisao }, { onSuccess: () => onClose("closed"), onSettled: () => setConfirm(null) })
+                    if (confirm?.kind !== "fotos") return
+                    discard.mutate(confirm.target, { onSuccess: () => { if (!confirm.stayOpen) onClose("closed") }, onSettled: () => setConfirm(null) })
                 }}
             />
             <ConfirmDialog
-                open={confirm === "conferencia"}
+                open={confirm?.kind === "conferencia"}
                 onOpenChange={(next) => !next && setConfirm(null)}
                 title="Descartar a conferência?"
                 description="Nada será gravado e as fotos do envio serão apagadas."
@@ -192,8 +199,8 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
                 touch
                 pending={cancel.isPending}
                 onConfirm={() => {
-                    if (!submission) return
-                    cancel.mutate({ id: submission.id, revisao: submission.revisao }, { onSuccess: () => onClose("closed"), onSettled: () => setConfirm(null) })
+                    if (confirm?.kind !== "conferencia") return
+                    cancel.mutate(confirm.target, { onSuccess: () => onClose("closed"), onSettled: () => setConfirm(null) })
                 }}
             />
         </>

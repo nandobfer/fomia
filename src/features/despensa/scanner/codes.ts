@@ -11,8 +11,7 @@ export function scannedCode(raw: string): string | null {
     return codigo && codigo.length <= PANTRY_BARCODE_MAX_LENGTH ? codigo : null
 }
 
-/** Código digitado: só dígitos, de 8 a 14 (EAN-8 a GTIN-14). Espaços e traços são ignorados; letras recusam. */
+/** Código digitado: só dígitos, de 8 a 14 (EAN-8 a GTIN-14). */
 export function typedCode(raw: string): string | null {
-    const clean = raw.replace(/[\s-]/g, "")
-    return /^\d{8,14}$/.test(clean) ? clean : null
+    return /^\d{8,14}$/.test(raw) ? scannedCode(raw) : null
 }

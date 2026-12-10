@@ -12,14 +12,14 @@ import { AppRealtime } from "./AppRealtime"
  * (`usePermissions`/`Can`) e as assinaturas de tempo real. Toda guarda nova da área logada entra AQUI, para as duas.
  * `children` recebe as permissões (a casca filtra o menu por elas).
  */
-export async function AppAreaGate({ children }: { children: (context: { permissions: string[]; userName: string }) => ReactNode }) {
+export async function AppAreaGate({ children }: { children: (context: { permissions: string[]; userName: string }) => ReactNode | Promise<ReactNode> }) {
     const auth = await requirePageAuth()
     if (await isTermsAcceptancePending(auth.user.aceiteTermosVersao)) return <TermsAcceptanceScreen />
     const permissions = permissionList(auth)
     return (
         <AppPermissionsProvider permissions={permissions} roles={auth.roles}>
             <AppRealtime />
-            {children({ permissions, userName: auth.user.nome })}
+            {await children({ permissions, userName: auth.user.nome })}
         </AppPermissionsProvider>
     )
 }

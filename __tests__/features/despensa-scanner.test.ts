@@ -25,7 +25,7 @@ describe("códigos do escaneador", () => {
 
     it("digitado: só dígitos, de 8 a 14", () => {
         expect(typedCode("7891000100103")).toBe("7891000100103")
-        expect(typedCode("7891 0001-00103")).toBe("7891000100103")
+        expect(typedCode("7891 0001-00103")).toBeNull()
         expect(typedCode("12345678")).toBe("12345678")
         expect(typedCode("12345678901234")).toBe("12345678901234")
         expect(typedCode("1234567")).toBeNull()

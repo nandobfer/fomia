@@ -76,14 +76,17 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
         let stream: MediaStream | null = null
         let timer: ReturnType<typeof setTimeout> | null = null
         const stop = () => {
+            if (stopped) return
             stopped = true
             if (timer) clearTimeout(timer)
             stream?.getTracks().forEach((track) => track.stop())
-            stream = null
             const video = videoRef.current
-            if (video) video.srcObject = null
+            if (video && video.srcObject === stream) video.srcObject = null
             setRunning(false)
         }
+        const stopIfHidden = () => { if (document.visibilityState === "hidden") stop() }
+        document.addEventListener("visibilitychange", stopIfHidden)
+        window.addEventListener("pagehide", stop)
         void (async () => {
             try {
                 const opened = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
@@ -95,11 +98,13 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
                 const video = videoRef.current
                 if (video) {
                     video.srcObject = opened
-                    await video.play().catch(() => undefined)
+                    await video.play()
                 }
+                if (stopped) return
+                const detector = await createCodeDetector()
+                if (stopped) return
                 setError(null)
                 setRunning(true)
-                const detector = await createCodeDetector()
                 const loop = async () => {
                     if (stopped) return
                     const current = videoRef.current
@@ -119,7 +124,11 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
                 stop()
             }
         })()
-        return stop
+        return () => {
+            document.removeEventListener("visibilitychange", stopIfHidden)
+            window.removeEventListener("pagehide", stop)
+            stop()
+        }
     }, [active, visible, videoRef])
 
     return { error: unsupported ?? error, running: running && active && visible && !unsupported }

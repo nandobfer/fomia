@@ -29,6 +29,7 @@ vi.mock("@/features/despensa/scanner/detector", () => ({
 }))
 
 const { PantryScannerScreen } = await import("@/features/despensa/components/PantryScannerScreen")
+const { ScannedUnknownSheet } = await import("@/features/despensa/components/ScannedUnknownSheet")
 
 const CODIGO = "7891000100103"
 let tracks: { stop: ReturnType<typeof vi.fn> }[] = []
@@ -165,6 +166,21 @@ describe("Escaneador", () => {
         await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/envio/escaneado?id=s1&revisao=4")).toBe(true))
     })
 
+    it("outro produto pendente: oferece continuar ou descartar as fotos com confirmação", async () => {
+        const submission = submissionDto({ escaneado: { codigo: CODIGO }, revisao: 4 })
+        const onClose = vi.fn()
+        const onSwitch = vi.fn()
+        render(withQuery(<ScannedUnknownSheet codigo="12345678" open submission={submission} available stale={false} existing={[]} categories={[]} onClose={onClose} onSwitch={onSwitch} />))
+        fireEvent.click(screen.getByRole("button", { name: `Continuar o produto ${CODIGO}` }))
+        expect(onSwitch).toHaveBeenCalledWith(CODIGO)
+        fireEvent.click(screen.getByRole("button", { name: `Descartar as fotos do produto ${CODIGO}` }))
+        expect(fakeApiState.calls).toEqual([])
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Descartar" }))
+        await waitFor(() => expect(fakeApiState.calls).toContainEqual({ method: "delete", url: "/despensa/envio/escaneado?id=s1&revisao=4" }))
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(onClose).not.toHaveBeenCalled()
+    })
+
     it("conferência do produto no painel: Adicionar salva com o aviso do escaneador", async () => {
         const cafe = reviewItem({ nome: "Café", codigoBarras: CODIGO })
         fakeApiState.submission = submissionDto({ status: "conferencia", escaneado: { codigo: CODIGO }, propostas: [cafe] })
@@ -182,6 +198,10 @@ describe("Escaneador", () => {
         act(() => setVisibility("hidden"))
         await waitFor(() => expect(activeTracks()).toBe(0))
         act(() => setVisibility("visible"))
+        await waitFor(() => expect(activeTracks()).toBe(1))
+        act(() => window.dispatchEvent(new Event("pagehide")))
+        expect(activeTracks()).toBe(0)
+        act(() => window.dispatchEvent(new Event("pageshow")))
         await waitFor(() => expect(activeTracks()).toBe(1))
         view.unmount()
         expect(activeTracks()).toBe(0)
@@ -218,7 +238,7 @@ describe("Escaneador", () => {
         fireEvent.click(screen.getByRole("button", { name: "Buscar" }))
         expect(screen.getByText("Código inválido")).toBeTruthy()
         expect(lookups()).toEqual([])
-        fireEvent.change(field, { target: { value: "1234 5678" } })
+        fireEvent.change(field, { target: { value: "12345678" } })
         fireEvent.click(screen.getByRole("button", { name: "Buscar" }))
         await screen.findByTestId("scanned-item-sheet")
         expect(lookups().map((call) => call.url)).toEqual(["/despensa/itens?codigo=12345678"])

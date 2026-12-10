@@ -70,7 +70,7 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
         if (codigo) void resolve(codigo)
     }
 
-    const camera = useBarcodeScanner({ videoRef, active: panel === null, onFrame })
+    const camera = useBarcodeScanner({ videoRef, active: panel === null && !submission.isPending, onFrame })
 
     /** Fecha o painel do código e bloqueia a repetição dele; a câmera volta a ler. */
     const finish = (codigo: string | null) => {
@@ -85,7 +85,7 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
             <ScannerOverlay
                 error={camera.error ? CAMERA_ERROR_MESSAGES[camera.error] : null}
                 running={camera.running}
-                announcement={announcement}
+                announcement={panel?.kind === "desconhecido" && !opened ? "Câmera pausada" : announcement}
                 typeOpen={panel?.kind === "digitando"}
                 onType={() => setPanel({ kind: "digitando" })}
             />

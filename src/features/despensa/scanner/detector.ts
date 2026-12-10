@@ -45,7 +45,10 @@ export function createCodeDetector(): Promise<CodeDetector> {
         const native = await nativeDetector()
         if (native) return native
         const { BarcodeDetector, prepareZXingModule } = await import("barcode-detector/ponyfill")
-        prepareZXingModule({ overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? withBasePath(ZXING_WASM_PATH) : prefix + path) } })
+        await prepareZXingModule({
+            overrides: { locateFile: (path: string, prefix: string) => path.endsWith(".wasm") ? withBasePath(ZXING_WASM_PATH) : prefix + path },
+            fireImmediately: true,
+        })
         return new BarcodeDetector({ formats: [...PANTRY_BARCODE_FORMATS] })
     })().catch((error: unknown) => {
         pending = null
