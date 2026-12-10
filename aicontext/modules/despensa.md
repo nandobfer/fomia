@@ -182,7 +182,14 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
 - **Barra de ações** (`ReviewActionBar`): "Cancelar" (confirmação "Descartar a conferência?") e "Salvar na despensa"
   ("Salvando…"), presa à base da área que rola (`sticky bottom-0`, depois do último cartão, então não o cobre).
   Salvar só libera sem incompletos; com pendências, a barra mostra "Complete os itens destacados para salvar.". A área
-  segura já vem do padding da casca (`SAFE_AREA_PADDING` do `AppShell`) e não é somada de novo.
+  segura já vem do padding da casca (`SAFE_AREA_PADDING` do `AppShell`) e não é somada de novo. A conferência
+  preenche a altura útil (`min-h-full` + `flex-1`) e a barra tem `mt-auto`: com poucos itens ela fica na base da tela.
+- **Pendências de um item** (`reviewDraftIssues`, fonte única do destaque do cartão, do editor, do resumo e do
+  salvar): nome, quantidade maior que zero, unidade e qualquer outro campo que o schema do salvar recusa, com a
+  mensagem do campo (ex.: "Revise as categorias (até 20, com até 40 caracteres cada)").
+- **Foco:** fechar a edição (Concluir, Fechar, Esc) devolve o foco ao cartão que a abriu; se ele foi removido, o foco
+  vai para a conferência. Os campos da edição (texto, números, unidade, categorias e o "X" das categorias) têm 44 px
+  no celular (`ChipInput` com `touch`).
 - Sem itens: "Nenhum item na conferência. Cancele para fazer um novo envio." e salvar desabilitado.
 
 ### Lista (`PantryList`)
@@ -196,14 +203,17 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
   alfabética; "Sem categoria" no fim; grupos e itens em ordem alfabética, "Em falta" no fim do grupo, esmaecidos e com
   o selo. Filtrar por uma categoria que não é a primeira acha o item, mas ele aparece no grupo da primeira.
 - **Recolhíveis:** título "Grãos · 4"; o estado vale só enquanto a tela está aberta. Com busca ou filtro, todos
-  abrem. O conteúdo de um grupo fechado não é montado e as miniaturas carregam sob demanda. Em `lg`, duas colunas.
+  abrem; o que a pessoa fechar com o filtro ativo vale até o filtro mudar (aplicar, limpar ou reaplicar abre de novo).
+  Abrir e fechar só animam sem movimento reduzido (`motion-safe:`). O conteúdo de um grupo fechado não é montado e as miniaturas carregam sob demanda. Em `lg`, duas colunas.
 - **Linha:** a linha inteira é o alvo de toque ("Abrir <nome>"), com miniatura, nome, quantidade e marca.
 - **Painel do item** (`PantryItemSheet`): painel inferior no celular, janela a partir de `md`. Detalhes só de leitura
   (capa, marca, categorias, código de barras e "Informações nutricionais" recolhidas, só quando há dados), a
   quantidade com − / + (passo 1 para unidade, 100 para g e ml, 0,5 para kg e L; o − para em 0, o campo aceita
   qualquer valor ≥ 0), "Salvar" (habilitado só com valor válido e diferente do atual) e "Remover" com a confirmação
   "Remover <nome> da sua despensa?". Cada abertura monta um painel novo: fechar sem salvar descarta a mudança. Resposta
-  404 (item removido em outra aba) fecha o painel e relê a lista.
+  404 (item removido em outra aba) fecha o painel e relê a lista. O selo "Em falta" do painel acompanha a quantidade
+  em edição. O passo nunca inverte o sentido (como `addQuantity`: se o arredondamento levaria o + a um valor menor ou
+  igual, fica o resultado exato). Fechar devolve o foco à linha; se o item sumiu, ao título "Itens".
 - Estados: skeleton com o formato de grupos e linhas, "Não foi possível carregar a sua despensa" com tentar de novo,
   "Sua despensa está vazia" e "Nenhum item encontrado" (com busca ou filtro).
 
@@ -213,7 +223,8 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
 
 - ausência de rolagem horizontal e elementos cortados em 360, 390 e 430 px, e conferir em ~768 px e ≥ 1024 px;
 - busca e chips presos logo abaixo do cabeçalho móvel, sem cobrir nem ficar por baixo dele;
-- barra da conferência encostada na base, acima da barra de gestos no app instalado, sem cobrir o último cartão;
+- barra da conferência encostada na base, acima da barra de gestos no app instalado, sem cobrir o último cartão,
+  com lista curta (1 item ou nenhum) e longa;
 - modos Claro e Escuro e movimento reduzido;
 - menu Galeria/Câmera abrindo o seletor de arquivos no Safari do iOS (chamada dentro do gesto, no `onSelect`).
 
