@@ -29,14 +29,20 @@ interface ConfirmDialogProps {
     pending?: boolean
     onConfirm: () => void
     children?: ReactNode
+    /** Botões com 44 px de altura e largura toda no celular (telas mobile first). Sem ela, nada muda. */
+    touch?: boolean
 }
+
+/** Botões do `ConfirmDialog` com `touch`: alvo de 44 px no celular, tamanho padrão a partir de `md`. */
+export const CONFIRM_TOUCH_BUTTON_CLASS = "h-11 w-full sm:w-auto md:h-9"
 
 /**
  * Confirmação explícita de ação crítica, composta sobre o `AlertDialog` (copiada do
  * crm-marketing-campanhas): título, descrição, itens afetados, botão principal com carregamento e
  * "Voltar". Enquanto `pending`, nada fecha o diálogo.
  */
-export function ConfirmDialog({ open, onOpenChange, title, description, items, confirmLabel, cancelLabel = "Voltar", variant = "default", pending = false, onConfirm, children }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, title, description, items, confirmLabel, cancelLabel = "Voltar", variant = "default", pending = false, onConfirm, children, touch = false }: ConfirmDialogProps) {
+    const buttonClass = touch ? CONFIRM_TOUCH_BUTTON_CLASS : undefined
     return (
         <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
             <AlertDialogContent>
@@ -57,8 +63,8 @@ export function ConfirmDialog({ open, onOpenChange, title, description, items, c
                 </AnimatePresence>
                 {children}
                 <AlertDialogFooter>
-                    <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
-                    <Button variant={variant === "destructive" ? "destructive" : "default"} onClick={onConfirm} disabled={pending}>
+                    <AlertDialogCancel className={buttonClass} disabled={pending}>{cancelLabel}</AlertDialogCancel>
+                    <Button variant={variant === "destructive" ? "destructive" : "default"} className={buttonClass} onClick={onConfirm} disabled={pending}>
                         {pending && <Loader2 className="animate-spin" aria-hidden />} {confirmLabel}
                     </Button>
                 </AlertDialogFooter>

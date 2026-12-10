@@ -1,0 +1,80 @@
+"use client"
+
+import { useState } from "react"
+import { AlertTriangle, ChevronRight, Info, Package } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { withBasePath } from "@/lib/base-path"
+import { cn } from "@/lib/utils"
+import { PANTRY_MESSAGES, willMergeMessage } from "../constants"
+import type { MergeTarget } from "../merge"
+import type { PantrySubmissionPhotoDto } from "../types"
+import { formatQuantity, unitLabel } from "../units"
+import { reviewDraftIssues, type ReviewDraft } from "./ReviewItemEditor"
+
+const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
+
+function Cover({ photo }: { photo: PantrySubmissionPhotoDto | undefined }) {
+    const [broken, setBroken] = useState(false)
+    if (!photo || broken || !browserShows(photo.mediaType))
+        return (
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
+                <Package className="h-5 w-5" aria-hidden />
+            </span>
+        )
+    // eslint-disable-next-line @next/next/no-img-element -- foto privada, servida pela API com a sessão da dona
+    return <img src={withBasePath(`/api/despensa/envio/fotos/${photo.id}`)} alt="" className="h-14 w-14 shrink-0 rounded-md border object-cover" loading="lazy" onError={() => setBroken(true)} />
+}
+
+interface ReviewItemCardProps {
+    item: ReviewDraft
+    photos: readonly PantrySubmissionPhotoDto[]
+    mergeTarget: MergeTarget | null
+    disabled?: boolean
+    onOpen: () => void
+}
+
+/** Cartão resumido de um item da conferência; tocar abre a edição completa. */
+export function ReviewItemCard({ item, photos, mergeTarget, disabled, onOpen }: ReviewItemCardProps) {
+    const issues = reviewDraftIssues(item)
+    const title = item.nome.trim() || "Item sem nome"
+    const cover = item.fotos.map((fotoId) => photos.find((photo) => photo.id === fotoId)).find(Boolean)
+    const amount = item.quantidade !== null ? `${formatQuantity(item.quantidade)} ${unitLabel(item.unidade)}` : `— ${unitLabel(item.unidade)}`
+    return (
+        <button
+            type="button"
+            disabled={disabled}
+            onClick={onOpen}
+            aria-label={`Editar ${title}`}
+            data-invalid={issues.length > 0 || undefined}
+            className={cn(
+                "flex min-h-11 w-full min-w-0 items-start gap-3 rounded-lg border bg-card p-3 text-left shadow-sm transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+                issues.length > 0 && "border-destructive bg-destructive/5",
+            )}
+        >
+            <Cover photo={cover} />
+            <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="min-w-0 truncate font-medium">{title}</span>
+                    {item.foraDaNota && <Badge variant="warning">{PANTRY_MESSAGES.notOnReceipt}</Badge>}
+                </span>
+                <span className="text-sm text-muted-foreground">
+                    {amount}
+                    {item.marca ? ` · ${item.marca}` : ""}
+                </span>
+                {mergeTarget && (
+                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        {willMergeMessage(mergeTarget.nome, formatQuantity(mergeTarget.quantidade), unitLabel(mergeTarget.unidade))}
+                    </span>
+                )}
+                {issues.length > 0 && (
+                    <span className="flex items-center gap-1.5 text-xs text-destructive">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        {issues.join(". ")}.
+                    </span>
+                )}
+            </span>
+            <ChevronRight className="mt-4 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        </button>
+    )
+}

@@ -1,0 +1,38 @@
+"use client"
+
+import { Button } from "@/components/ui/button"
+import { CONTENT_BLEED_X } from "@/features/layout/content-padding"
+import { cn } from "@/lib/utils"
+
+interface ReviewActionBarProps {
+    ready: boolean
+    busy: boolean
+    saving: boolean
+    /** Há itens e algum está incompleto. */
+    pendingIssues: boolean
+    onCancel: () => void
+    onSave: () => void
+}
+
+/**
+ * Barra presa à base da área que rola (`sticky`): fica depois do último cartão, então nunca o cobre. A área segura do
+ * aparelho já está no padding da casca (`SAFE_AREA_PADDING` do `AppShell`), por isso não é somada de novo aqui.
+ * `-mb-6` encosta a barra na base, por cima do `py-6` do conteúdo.
+ */
+export const REVIEW_ACTION_BAR_CLASS = cn("sticky bottom-0 z-10 -mb-6 border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80", CONTENT_BLEED_X)
+
+export function ReviewActionBar({ ready, busy, saving, pendingIssues, onCancel, onSave }: ReviewActionBarProps) {
+    return (
+        <div className={REVIEW_ACTION_BAR_CLASS} data-testid="review-action-bar">
+            {pendingIssues && <p className="mb-2 text-center text-xs text-destructive sm:text-right">Complete os itens destacados para salvar.</p>}
+            <div className="flex gap-2 sm:justify-end">
+                <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none md:h-9" disabled={busy} onClick={onCancel}>
+                    Cancelar
+                </Button>
+                <Button type="button" className="h-11 flex-[2] sm:flex-none md:h-9" disabled={!ready || busy} onClick={onSave}>
+                    {saving ? "Salvando…" : "Salvar na despensa"}
+                </Button>
+            </div>
+        </div>
+    )
+}

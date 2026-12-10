@@ -1,68 +1,90 @@
 "use client"
 
-import { useState } from "react"
-import { AnimatePresence, motion } from "framer-motion"
-import { Package, Pencil, Refrigerator, Tags, Trash2 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { useMemo, useState } from "react"
+import { Package, Refrigerator } from "lucide-react"
+import { Accordion } from "@/components/ui/accordion"
 import { Skeleton } from "@/components/ui/skeleton"
-import { CadastroMultiSelect } from "@/components/list/CadastroMultiSelect"
 import { SearchInput } from "@/components/list/SearchInput"
 import { EmptyState } from "@/components/feedback/EmptyState"
 import { ErrorState } from "@/components/feedback/ErrorState"
-import { listItem } from "@/components/motion/presets"
+import { CONTENT_BLEED_X } from "@/features/layout/content-padding"
 import { useDebouncedSearch } from "@/hooks/useDebouncedSearch"
-import { withBasePath } from "@/lib/base-path"
-import { PANTRY_MESSAGES, removeItemQuestion } from "../constants"
-import { useAdjustPantryQuantity, usePantryCategories, usePantryItems, useRemovePantryItem } from "../hooks/usePantry"
+import { cn } from "@/lib/utils"
+import { groupPantryItems } from "../grouping"
+import { usePantryCategories, usePantryItems } from "../hooks/usePantry"
 import type { PantryItemDto } from "../types"
-import { formatAmount } from "../units"
-import { AdjustQuantityDialog } from "./AdjustQuantityDialog"
+import { CategoryChips } from "./CategoryChips"
+import { PantryGroup } from "./PantryGroup"
+import { PantryItemSheet } from "./PantryItemSheet"
 
-function Thumbnail({ item }: { item: PantryItemDto }) {
-    const [broken, setBroken] = useState(false)
-    const first = item.fotos[0]
-    if (!first || broken)
-        return (
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
-                <Package className="h-5 w-5" aria-hidden />
-            </div>
-        )
-    // eslint-disable-next-line @next/next/no-img-element -- foto privada, servida pela API com a sessão da dona
-    return <img src={withBasePath(`/api/despensa/itens/${item.id}/fotos/${first}`)} alt="" className="h-12 w-12 shrink-0 rounded-md border object-cover" loading="lazy" onError={() => setBroken(true)} />
-}
+const ALL = { busca: "", categorias: [] }
 
-/** Lista da Minha despensa: ordem alfabética, busca por nome, filtro por categorias, ajustar quantidade e remover. */
+/**
+ * Busca e chips presos ao topo da área que rola. No celular e no tablet o cabeçalho da casca fica POR CIMA dessa área,
+ * com altura fixa (`MOBILE_HEADER_OFFSET_CLASS` = `pt-16`, 64 px): `top-16` deixa a barra logo abaixo dele. A partir de
+ * `lg` (1024 px, `BREAKPOINTS.desktop`) não há cabeçalho e ela encosta no topo. Se o cabeçalho mudar de altura, mude
+ * o deslocamento junto.
+ */
+export const PANTRY_STICKY_CLASS = cn("sticky top-16 z-10 border-b bg-background/95 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:top-0", CONTENT_BLEED_X)
+
+const plural = (count: number) => `${count} ${count === 1 ? "item" : "itens"}`
+
+/** Lista da Minha despensa: grupos por categoria (recolhíveis), busca fixa, chips de categoria e o painel do item. */
 export function PantryList() {
     const [busca, setBusca] = useState("")
     const [categorias, setCategorias] = useState<string[]>([])
     const [searchText, setSearchText] = useDebouncedSearch(busca, setBusca, 300)
     const items = usePantryItems({ busca, categorias })
+    const all = usePantryItems(ALL)
     const categories = usePantryCategories()
-    const adjust = useAdjustPantryQuantity()
-    const remove = useRemovePantryItem()
-    const [adjusting, setAdjusting] = useState<PantryItemDto | null>(null)
-    const [removing, setRemoving] = useState<PantryItemDto | null>(null)
     const filtered = busca.trim().length > 0 || categorias.length > 0
+    const filterKey = `${busca.trim()}|${[...categorias].sort().join("|")}`
+    const groups = useMemo(() => groupPantryItems(items.data ?? []), [items.data])
+    /** Grupos fechados pela pessoa (só nesta tela). Com busca ou filtro, todos abrem; o que ela fechar vale até o filtro mudar. */
+    const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+    const [closedFiltered, setClosedFiltered] = useState<{ key: string; closed: ReadonlySet<string> }>({ key: "", closed: new Set() })
+    const hidden = filtered ? (closedFiltered.key === filterKey ? closedFiltered.closed : new Set<string>()) : closed
+    const openGroups = groups.map((group) => group.key).filter((key) => !hidden.has(key))
+    const setOpenGroups = (open: string[]) => {
+        const next = new Set(groups.map((group) => group.key).filter((key) => !open.includes(key)))
+        if (filtered) setClosedFiltered({ key: filterKey, closed: next })
+        else setClosed(next)
+    }
+    /** Item do painel; `session` sobe a cada abertura (painel novo: fechar sem salvar descarta a mudança). */
+    const [panel, setPanel] = useState<{ item: PantryItemDto; open: boolean; session: number } | null>(null)
+    const openItem = (item: PantryItemDto) => setPanel((current) => ({ item, open: true, session: (current?.session ?? 0) + 1 }))
+    const total = all.data?.length
 
     return (
-        <Card>
-            <CardHeader className="gap-3">
-                <CardTitle className="text-base">Itens</CardTitle>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                    <SearchInput value={searchText} onChange={setSearchText} placeholder="Buscar por nome" label="Buscar na despensa" className="sm:max-w-xs" />
-                    {(categories.data?.length ?? 0) > 0 && (
-                        <CadastroMultiSelect options={(categories.data ?? []).map((value) => ({ value, label: value }))} selected={categorias} onSelect={setCategorias} placeholder="Categorias" icon={Tags} aria-label="Filtrar por categorias" searchable className="sm:w-56" />
-                    )}
+        <section aria-labelledby="despensa-itens" className="flex flex-col">
+            <div className={PANTRY_STICKY_CLASS}>
+                <div className="flex items-baseline justify-between gap-2 pb-2">
+                    <h2 id="despensa-itens" className="text-base font-semibold">
+                        Itens
+                    </h2>
+                    {total !== undefined && <span className="text-sm text-muted-foreground">{plural(total)}</span>}
                 </div>
-            </CardHeader>
-            <CardContent>
+                <div className="flex min-w-0 flex-col gap-2">
+                    <SearchInput value={searchText} onChange={setSearchText} placeholder="Buscar por nome" label="Buscar na despensa" className="[&_input]:h-11 md:[&_input]:h-9" />
+                    <CategoryChips categories={categories.data ?? []} selected={categorias} onChange={setCategorias} />
+                </div>
+            </div>
+            <div className="pt-2">
                 {items.isPending ? (
-                    <div className="flex flex-col gap-3" aria-label="Carregando a despensa">
-                        {Array.from({ length: 4 }, (_, index) => (
-                            <Skeleton key={index} className="h-16 w-full" />
+                    <div className="flex flex-col gap-4" aria-label="Carregando a despensa">
+                        {Array.from({ length: 2 }, (_, group) => (
+                            <div key={group} className="flex flex-col gap-2">
+                                <Skeleton className="h-5 w-32" />
+                                {Array.from({ length: 3 }, (_, row) => (
+                                    <div key={row} className="flex items-center gap-3 px-2 py-2">
+                                        <Skeleton className="h-12 w-12 shrink-0" />
+                                        <div className="flex flex-1 flex-col gap-2">
+                                            <Skeleton className="h-4 w-2/3" />
+                                            <Skeleton className="h-3 w-1/3" />
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
                         ))}
                     </div>
                 ) : items.isError ? (
@@ -74,61 +96,14 @@ export function PantryList() {
                         <EmptyState icon={Refrigerator} title="Sua despensa está vazia" description="Faça o primeiro envio acima: descreva os itens ou fotografe as embalagens e a nota fiscal." />
                     )
                 ) : (
-                    <ul className="flex flex-col divide-y">
-                        <AnimatePresence initial={false}>
-                            {items.data.map((item) => (
-                                <motion.li key={item.id} variants={listItem} initial="hidden" animate="visible" exit="exit" className="flex items-center gap-3 py-3">
-                                    <Thumbnail item={item} />
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <span className="truncate font-medium">{item.nome}</span>
-                                            {item.quantidade === 0 && <Badge variant="destructive">{PANTRY_MESSAGES.outOfStock}</Badge>}
-                                        </div>
-                                        <p className="text-sm text-muted-foreground">
-                                            {formatAmount(item.quantidade, item.unidade)}
-                                            {item.marca ? ` · ${item.marca}` : ""}
-                                        </p>
-                                        {item.categorias.length > 0 && (
-                                            <div className="mt-1 flex flex-wrap gap-1">
-                                                {item.categorias.map((categoria) => (
-                                                    <Badge key={categoria} variant="secondary">
-                                                        {categoria}
-                                                    </Badge>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div className="flex shrink-0 gap-1">
-                                        <Button type="button" size="icon" variant="ghost" aria-label={`Ajustar quantidade de ${item.nome}`} onClick={() => setAdjusting(item)}>
-                                            <Pencil className="h-4 w-4" aria-hidden />
-                                        </Button>
-                                        <Button type="button" size="icon" variant="ghost" aria-label={`Remover ${item.nome}`} onClick={() => setRemoving(item)}>
-                                            <Trash2 className="h-4 w-4" aria-hidden />
-                                        </Button>
-                                    </div>
-                                </motion.li>
-                            ))}
-                        </AnimatePresence>
-                    </ul>
+                    <Accordion type="multiple" value={openGroups} onValueChange={setOpenGroups} className="flex flex-col">
+                        {groups.map((group) => (
+                            <PantryGroup key={group.key} group={group} onOpenItem={openItem} />
+                        ))}
+                    </Accordion>
                 )}
-            </CardContent>
-            <AdjustQuantityDialog
-                item={adjusting}
-                pending={adjust.isPending}
-                onOpenChange={(open) => !open && setAdjusting(null)}
-                onSave={(quantidade) => adjusting && adjust.mutate({ id: adjusting.id, quantidade }, { onSuccess: () => setAdjusting(null) })}
-            />
-            <ConfirmDialog
-                open={removing !== null}
-                onOpenChange={(open) => !open && setRemoving(null)}
-                title={removing ? removeItemQuestion(removing.nome) : ""}
-                description="As fotos do item também serão apagadas."
-                confirmLabel="Remover"
-                cancelLabel="Cancelar"
-                variant="destructive"
-                pending={remove.isPending}
-                onConfirm={() => removing && remove.mutate(removing.id, { onSuccess: () => setRemoving(null) })}
-            />
-        </Card>
+            </div>
+            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
+        </section>
     )
 }

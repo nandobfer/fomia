@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import axios from "axios"
+import axios, { type AxiosProgressEvent } from "axios"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
@@ -157,13 +157,17 @@ function refreshOnConflict(queryClient: ReturnType<typeof useQueryClient>, error
 export function useAddPantryPhoto() {
     const queryClient = useQueryClient()
     return useMutation({
-        /** `envioId`: o rascunho que a tela começou (descartado no meio, o servidor recusa em vez de criar outro). */
-        mutationFn: async ({ file, tipo, envioId }: { file: File; tipo: PantryPhotoKind; envioId: string | null }) => {
+        /**
+         * `envioId`: o rascunho que a tela começou (descartado no meio, o servidor recusa em vez de criar outro).
+         * `onProgress`: fração já enviada (0 a 1), para o percentual da miniatura.
+         */
+        mutationFn: async ({ file, tipo, envioId, onProgress }: { file: File; tipo: PantryPhotoKind; envioId: string | null; onProgress?: (fraction: number) => void }) => {
             const form = new FormData()
             form.append("foto", file)
             form.append("tipo", tipo)
             if (envioId) form.append("envioId", envioId)
-            return unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/fotos", form)).data)
+            const config = onProgress ? { onUploadProgress: (event: AxiosProgressEvent) => onProgress(event.total ? event.loaded / event.total : (event.progress ?? 0)) } : undefined
+            return unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/fotos", form, config)).data)
         },
         onMutate: () => markSent(queryClient),
         onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
