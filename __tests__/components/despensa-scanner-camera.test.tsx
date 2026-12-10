@@ -458,6 +458,34 @@ describe("Câmera do escaneador", () => {
         expect(restore).toBeLessThan(automatic)
     })
 
+    it("com uma volta ao contínuo do toque ainda sem resposta do track, o automático espera; respondida, ele volta", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        supported = { pointsOfInterest: true }
+        fakeCanvas()
+        layoutPhone()
+        renderScanner()
+        await waitRunning()
+        // O track recusa o contínuo no ponto tocado; a volta ao contínuo sem ponto fica pendente até o teste responder.
+        let answer: (() => void) | null = null
+        tracks[0]!.applyConstraints.mockImplementation(async (wanted: { advanced?: { focusMode?: string; pointsOfInterest?: unknown }[] }) => {
+            const set = wanted.advanced?.[0]
+            if (set?.focusMode === "continuous" && set.pointsOfInterest) throw Object.assign(new Error("recusado"), { name: "OverconstrainedError" })
+            if (set?.focusMode === "continuous" && answer === null) await new Promise<void>((resolve) => (answer = resolve))
+        })
+        // Toque 250 ms depois da 6ª amostra (~2.050 ms): a amostra de ~5.100 ms (3.050 ms depois) já passaria pelo intervalo.
+        while (canvasImage.samples < 6) await act(() => vi.advanceTimersByTimeAsync(10))
+        await act(() => vi.advanceTimersByTimeAsync(250))
+        tap(100, 200)
+        await act(() => vi.advanceTimersByTimeAsync(3060))
+        expect(canvasImage.samples).toBe(17)
+        expect(answer).not.toBeNull()
+        expect(focusModeCalls("manual")).toBe(1)
+        await act(async () => answer!())
+        await act(() => vi.advanceTimersByTimeAsync(300))
+        expect(focusModeCalls("manual")).toBe(2)
+    })
+
     it("durante a pinça o refoco espera; uma leitura zera a contagem", async () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
         capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }

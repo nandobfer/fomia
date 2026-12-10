@@ -46,8 +46,11 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
     const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
     /** O contínuo que ainda vai voltar depois do `manual`. */
     const pending = useRef<(() => void) | null>(null)
-    /** Sequência do toque atual: resposta de um toque anterior (ou de outro track) não mexe na atual. */
-    const sequence = useRef<object | null>(null)
+    /**
+     * Sequência do toque atual: resposta de um toque anterior (ou de outro track) não mexe na atual. `inflight` conta
+     * os `applyConstraints` dela ainda sem resposta (a sequência continua ocupada enquanto espera o track).
+     */
+    const sequence = useRef<{ inflight: number } | null>(null)
 
     const cancel = () => {
         if (restartTimer.current) clearTimeout(restartTimer.current)
@@ -64,9 +67,16 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
         (point: FramePoint | null) => {
             cancel()
             if (!track) return
-            const token = {}
+            const token = { inflight: 0 }
             sequence.current = token
             const live = () => sequence.current === token
+            /** Cada pedido ao track conta como ocupado até a resposta. */
+            const tracked = <T,>(request: Promise<T>): Promise<T> => {
+                token.inflight++
+                return request.finally(() => {
+                    token.inflight--
+                })
+            }
             const controls = cameraControls(track)
             const atPoint = point ? focusAtConstraints(point, controls) : null
             const cycle = continuousFocusConstraints(controls)
@@ -82,7 +92,7 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
                 pending.current = null
                 const plain = async (attempt = 0): Promise<void> => {
                     if (!cycle || !live()) return
-                    if ((await applyFocus(track, cycle)) || !live() || !restart || track.readyState === "ended") return
+                    if ((await tracked(applyFocus(track, cycle))) || !live() || !restart || track.readyState === "ended") return
                     restartTimer.current = setTimeout(
                         () => {
                             restartTimer.current = null
@@ -99,9 +109,9 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
                 if (restore)
                     holdTimer.current = setTimeout(() => {
                         holdTimer.current = null
-                        void applyTrackConstraints(track, restore)
+                        void tracked(applyTrackConstraints(track, restore))
                     }, FOCUS_HOLD_MS)
-                void applyFocus(track, atPoint).then((ok) => {
+                void tracked(applyFocus(track, atPoint)).then((ok) => {
                     if (ok || !live()) return
                     if (holdTimer.current) clearTimeout(holdTimer.current)
                     holdTimer.current = null
@@ -112,7 +122,7 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
                 resumeNow()
                 return
             }
-            void applyTrackConstraints(track, restart)
+            void tracked(applyTrackConstraints(track, restart))
             pending.current = resumeNow
             restartTimer.current = setTimeout(resumeNow, FOCUS_RESTART_MS)
         },
@@ -122,10 +132,14 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
     const settle = useCallback(() => pending.current?.(), [])
 
     /**
-     * Uma sequência de foco ainda está em curso: reinício pendente, volta ao contínuo sendo repetida ou tempo no ponto
-     * antes da volta ao centro. Acaba quando a volta ao centro é aplicada, ou quando a sequência é cancelada.
+     * Uma sequência de foco ainda está em curso: reinício pendente, volta ao contínuo sendo repetida, tempo no ponto
+     * antes da volta ao centro ou algum pedido dela ao track ainda sem resposta (inclusive a própria volta ao centro e as
+     * retentativas). Acaba quando tudo isso termina, ou quando a sequência é cancelada (outro foco, outro track).
      */
-    const busy = useCallback(() => restartTimer.current !== null || holdTimer.current !== null || pending.current !== null, [])
+    const busy = useCallback(
+        () => sequence.current !== null && (restartTimer.current !== null || holdTimer.current !== null || pending.current !== null || sequence.current.inflight > 0),
+        [],
+    )
 
     return { focusAt, settle, busy }
 }

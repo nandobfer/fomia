@@ -704,7 +704,8 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
   sensor, e o mesmo `manual` → `continuous`, sem anel), no máximo um a cada 3 s e nunca durante a pinça. Cada
   leitura zera a contagem. O **toque tem prioridade**: tocar (`manualFocus`) zera a contagem, e o automático espera
   enquanto a sequência de foco estiver em curso (`useCameraFocus().busy`, exposto por `useTapToFocus`: reinício
-  pendente, volta ao contínuo sendo repetida ou tempo no ponto antes da volta ao centro). A espera acaba quando a
+  pendente, volta ao contínuo sendo repetida, tempo no ponto antes da volta ao centro ou qualquer pedido da sequência
+  ao track ainda sem resposta, inclusive a volta ao centro e as retentativas). A espera acaba quando a
   volta ao centro é aplicada ou a sequência é cancelada, não por um prazo fixo, então um reinício que o navegador
   roda atrasado não abre brecha para o automático cancelar o ponto escolhido; depois disso, se continuar borrada, ele
   volta.
