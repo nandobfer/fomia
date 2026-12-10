@@ -170,7 +170,8 @@ dentro do `dbConnect()`.
   - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada;
   - com **produto escaneado** no envio (ver "Escaneador"): o item dele mostra o selo "Produto escaneado" e o código
     escaneado, só de leitura ("Código escaneado (não editável)"). A marcação só é implícita quando a leitura trouxe
-    uma única proposta ligada às fotos escaneadas. Nos demais casos, "Qual destes é o produto escaneado (<código>)?"
+    uma única proposta ligada às fotos escaneadas e o envio não contém nota, texto nem outras fotos. Em envio misto,
+    o vínculo sugerido pela IA não confirma o produto. Nos demais casos, "Qual destes é o produto escaneado (<código>)?"
     bloqueia o salvamento até a confirmação, mesmo que reste só um item após uma remoção. Marcar leva o item a 1
     embalagem e ao código escaneado; trocar a marcação devolve ao anterior a quantidade independente e o código
     proposto pela IA. O provável produto aparece primeiro até a confirmação; depois, o cartão confirmado vai ao topo.
@@ -198,7 +199,7 @@ dentro do `dbConnect()`.
     gravou (até 3 vezes; depois, 409 `PANTRY_CHANGED`);
   - soma que passa do maior número finito (embalagens ou conteúdo a granel) não é gravada (400 `QUANTITY_OVERFLOW`);
    - envio com código escaneado: o corpo leva `escaneado` (a chave do item marcado). A marcação implícita é verificada
-     pelas propostas originais e pelas fotos gravadas. Sem marcação válida: 400 `SCANNED_ITEM_REQUIRED`; chave fora dos itens: 400
+     pelas propostas originais, pelo texto e pelas fotos gravadas. Sem marcação válida: 400 `SCANNED_ITEM_REQUIRED`; chave fora dos itens: 400
     `REVIEW_ITEM_UNKNOWN`. O item marcado recebe o código escaneado por cima do que veio (o OCR da foto não vale)
     antes da `planMerge`, então soma num item já salvo com o mesmo código;
   - audita `SALVAR_DESPENSA` (com `codigoEscaneado`, quando houver).
@@ -439,8 +440,9 @@ escaneador retoma o painel desse produto. A limpeza de 7 dias vale como hoje.
   `revisao` e registra as fotos em `pantry_storage_trash`. O resto do envio fica. Envio ausente ou alheio: 404. Outra revisão: 409
   `SUBMISSION_CHANGED`; lendo ou em conferência: 409 (ali o descarte é do envio inteiro).
 - **Leitura:** o prompt diz que as fotos do produto são de UM mesmo produto, com o código, para virem num item só.
-  A proposta única só vem com o código escaneado e 1 embalagem se usar uma das fotos desse produto. Sem esse vínculo,
-  a pessoa precisa confirmar na conferência. A leitura pela despensa também vale (só o escaneador exige as duas fotos).
+  A proposta única só vem com o código escaneado e 1 embalagem se usar uma das fotos desse produto e o envio contiver
+  apenas fotos escaneadas. Sem esse vínculo ou em envio misto, a pessoa precisa confirmar na conferência. A leitura pela
+  despensa também vale (só o escaneador exige as duas fotos).
 
 ## Regras de soma (`planMerge`)
 

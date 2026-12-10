@@ -109,7 +109,7 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
     const scanCode = submission.escaneado?.codigo ?? null
     const [drafts, setDrafts] = useState<ReviewDraft[]>(() => submission.propostas.map((item) => ({ ...item })))
     const [order] = useState(() => reviewDisplayOrder(submission.propostas, scannedCandidate(submission.propostas, submission)))
-    const implicitKey = scanCode ? implicitScannedKey(submission.propostas, submission.fotos) : null
+    const implicitKey = scanCode ? implicitScannedKey(submission.propostas, submission) : null
     const [markedKey, setMarkedKey] = useState<string | null>(implicitKey)
     // Editar a quantidade escaneada não altera a quantidade independente do rascunho.
     const [scannedQuantity, setScannedQuantity] = useState<number | null>(1)

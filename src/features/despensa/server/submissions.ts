@@ -252,11 +252,11 @@ export async function startSubmissionReading(userId: string, texto: string, show
 }
 
 /**
- * Só atribui o código e 1 embalagem quando a proposta única veio das fotos do produto escaneado.
+ * Só atribui o código e 1 embalagem se a proposta única estiver vinculada a um envio exclusivo do produto escaneado.
  */
-function withScannedSingleItem(itens: ReviewItem[], codigoEscaneado: string | null, fotos: readonly IPantrySubmissionPhoto[]): ReviewItem[] {
-    if (!codigoEscaneado || !implicitScannedKey(itens, fotos)) return itens
-    return [{ ...itens[0]!, codigoBarras: codigoEscaneado, quantidade: 1 }]
+function withScannedSingleItem(itens: ReviewItem[], doc: IPantrySubmission): ReviewItem[] {
+    if (!doc.codigoEscaneado || !implicitScannedKey(itens, doc)) return itens
+    return [{ ...itens[0]!, codigoBarras: doc.codigoEscaneado, quantidade: 1 }]
 }
 
 /**
@@ -291,7 +291,7 @@ export async function processSubmission(userId: string, submissionId: string, te
     const base = { processandoDesde: null, tentativa: null }
     const set =
         result.kind === "itens"
-            ? { ...base, status: "conferencia", propostas: withScannedSingleItem(result.itens, doc.codigoEscaneado ?? null, doc.fotos), semItens: false, erro: null }
+            ? { ...base, status: "conferencia", propostas: withScannedSingleItem(result.itens, doc), semItens: false, erro: null }
             : result.kind === "vazio"
               ? { ...base, status: "rascunho", propostas: [], semItens: true, erro: null }
               : { ...base, status: "erro", propostas: [], semItens: false, erro: PANTRY_MESSAGES.readFailed }
@@ -415,7 +415,7 @@ function assertProposedKeys(doc: IPantrySubmission, itens: readonly ReviewItem[]
 function withScannedCode(doc: IPantrySubmission, itens: readonly ReviewItem[], escaneado: string | null): readonly ReviewItem[] {
     const codigo = doc.codigoEscaneado ?? null
     if (!codigo) return itens
-    const marcada = escaneado ?? implicitScannedKey(toSubmissionDto(doc).propostas, doc.fotos)
+    const marcada = escaneado ?? implicitScannedKey(toSubmissionDto(doc).propostas, doc)
     if (!marcada) throw new DomainError(400, PANTRY_MESSAGES.scannedItemRequired, "SCANNED_ITEM_REQUIRED")
     if (!itens.some((item) => item.chave === marcada)) throw new DomainError(400, "O produto escaneado marcado não está entre os itens salvos.", "REVIEW_ITEM_UNKNOWN")
     return itens.map((item) => (item.chave === marcada ? { ...item, codigoBarras: codigo } : item))

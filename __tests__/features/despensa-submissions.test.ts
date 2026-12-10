@@ -79,9 +79,9 @@ const shownRef = () => {
 }
 
 /** Abre uma conferência com estas propostas (a revisão vem do envio). */
-async function openReview(propostas: ReviewItem[]) {
+async function openReview(propostas: ReviewItem[], texto = "comprei") {
     readPantrySubmission.mockResolvedValueOnce({ kind: "itens", itens: propostas })
-    await service.startSubmissionReading(userId, "comprei", shownRef())
+    await service.startSubmissionReading(userId, texto, shownRef())
     await runTasks()
     const open = (await service.getOpenSubmission(userId))!
     expect(open.status).toBe("conferencia")
@@ -564,9 +564,19 @@ describe("produto escaneado no envio (escaneador)", () => {
 
     it("leitura com um único item já traz o código escaneado e 1 embalagem", async () => {
         const draft = await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
-        const open = await openReview([review({ quantidade: 4, codigoBarras: "999", fotos: [draft.fotos[0]!.id] })])
+        const open = await openReview([review({ quantidade: 4, codigoBarras: "999", fotos: [draft.fotos[0]!.id] })], "  ")
         expect(open.propostas[0]).toMatchObject({ codigoBarras: "7891000100103", quantidade: 1 })
         expect(readPantrySubmission).toHaveBeenCalledWith(expect.objectContaining({ codigoEscaneado: "7891000100103" }))
+    })
+
+    it.each(["nota", "embalagem", "texto"] as const)("exige confirmação ao misturar fotos escaneadas com %s, mesmo se a IA anexar a foto à proposta única", async (origem) => {
+        if (origem !== "texto") await service.addSubmissionPhoto(userId, photo("arroz.jpg"), origem)
+        const draft = await service.addSubmissionPhoto(userId, photo("cafe.jpg"), "embalagem", null, scan("embalagem"))
+        const fotoEscaneada = draft.fotos.find((foto) => foto.papel)!
+        const open = await openReview([review({ nome: "Arroz", quantidade: 4, codigoBarras: "999", fotos: [fotoEscaneada.id] })], origem === "texto" ? "comprei quatro pacotes de arroz" : "")
+        expect(open.propostas[0]).toMatchObject({ nome: "Arroz", quantidade: 4, codigoBarras: "999" })
+        await expect(service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })).rejects.toMatchObject({ status: 400, code: "SCANNED_ITEM_REQUIRED" })
+        expect(items.docs).toHaveLength(0)
     })
 
     it("preserva a proposta única da nota quando as fotos do produto não foram reconhecidas", async () => {
@@ -609,7 +619,7 @@ describe("produto escaneado no envio (escaneador)", () => {
     it("com um único item a marcação é implícita, e o mesmo código já salvo soma no item existente", async () => {
         const existente = seedItem({ codigoBarras: "7891000100103", quantidade: 2 })
         const draft = await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem", null, scan("embalagem"))
-        const open = await openReview([review({ nome: "Arroz tipo 1", codigoBarras: null, fotos: [draft.fotos[0]!.id] })])
+        const open = await openReview([review({ nome: "Arroz tipo 1", codigoBarras: null, fotos: [draft.fotos[0]!.id] })], "")
         await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: [{ ...open.propostas[0]!, codigoBarras: "outro" }] })
         expect(items.docs).toHaveLength(1)
         expect(items.docs[0]).toMatchObject({ _id: existente._id, quantidade: 3, codigoBarras: "7891000100103" })

@@ -119,7 +119,7 @@ export const barcodeSchema = z
 
 /**
  * Salvar a conferência. `escaneado`: chave do item que é o produto escaneado (só vale quando o envio tem código
- * escaneado; o servidor só aceita marcação implícita para uma proposta única vinculada às fotos escaneadas).
+ * escaneado; a marcação implícita só vale para proposta única vinculada às fotos de um envio exclusivamente escaneado).
  */
 export const saveReviewSchema = submissionRefSchema.extend({ itens: z.array(reviewItemSchema).min(1).max(500), escaneado: z.string().min(1).max(64).nullable().default(null) })
 export type SaveReviewInput = z.infer<typeof saveReviewSchema>
