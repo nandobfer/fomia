@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { PANTRY_PHOTO_KINDS, PANTRY_TEXT_MAX_LENGTH, PANTRY_UNITS } from "./constants"
+import { PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, PANTRY_PHOTO_KINDS, PANTRY_TEXT_MAX_LENGTH } from "./constants"
 
 /**
  * Formatos da Minha despensa (módulo PURO). O item da conferência é a fonte de todos os tipos; a resposta do agente é
@@ -60,7 +60,10 @@ export const nutritionExtraSchema = z.object({
 })
 export type NutritionExtra = z.infer<typeof nutritionExtraSchema>
 
-export const pantryUnitSchema = z.enum(PANTRY_UNITS)
+export const pantryPackageTypeSchema = z.enum(PANTRY_PACKAGE_TYPES)
+export const pantryContentUnitSchema = z.enum(PANTRY_CONTENT_UNITS)
+
+export const CONTENT_INCOMPLETE_MESSAGE = "Informe o valor e a unidade do conteúdo"
 const nullableText = (max: number) =>
     z
         .string()
@@ -69,21 +72,30 @@ const nullableText = (max: number) =>
         .nullable()
         .transform((value) => (value ? value : null))
 
-/** Item da conferência (o que a pessoa salva). Quantidade maior que zero. */
-export const reviewItemSchema = z.object({
-    chave: z.string().min(1).max(64),
-    nome: z.string().trim().min(1, "Informe o nome").max(120),
-    quantidade: z.number().finite().positive("Informe uma quantidade maior que zero"),
-    unidade: pantryUnitSchema,
-    categorias: z.array(z.string().trim().min(1).max(40)).max(20),
-    marca: nullableText(80),
-    codigoBarras: nullableText(40),
-    nutricional: nutritionSchema,
-    nutricionalExtra: z.array(nutritionExtraSchema).max(40),
-    /** Ids das fotos de embalagem do envio (a primeira é a capa). Sem teto: o envio não limita a quantidade de fotos. */
-    fotos: z.array(z.string().min(1).max(64)),
-    foraDaNota: z.boolean(),
-})
+/**
+ * Item da conferência (o que a pessoa salva). `quantidade` = número de embalagens, maior que zero; o conteúdo é o de
+ * UMA embalagem, com valor e unidade juntos (ou os dois vazios).
+ */
+export const reviewItemSchema = z
+    .object({
+        chave: z.string().min(1).max(64),
+        nome: z.string().trim().min(1, "Informe o nome").max(120),
+        quantidade: z.number().finite().positive("Informe uma quantidade maior que zero"),
+        embalagem: pantryPackageTypeSchema,
+        conteudoValor: z.number().finite().positive("O conteúdo precisa ser maior que zero").nullable(),
+        conteudoUnidade: pantryContentUnitSchema.nullable(),
+        categorias: z.array(z.string().trim().min(1).max(40)).max(20),
+        marca: nullableText(80),
+        codigoBarras: nullableText(40),
+        nutricional: nutritionSchema,
+        nutricionalExtra: z.array(nutritionExtraSchema).max(40),
+        /** Ids das fotos de embalagem do envio (a primeira é a capa). Sem teto: o envio não limita a quantidade de fotos. */
+        fotos: z.array(z.string().min(1).max(64)),
+        foraDaNota: z.boolean(),
+    })
+    .superRefine((item, ctx) => {
+        if ((item.conteudoValor === null) !== (item.conteudoUnidade === null)) ctx.addIssue({ code: "custom", path: [item.conteudoValor === null ? "conteudoValor" : "conteudoUnidade"], message: CONTENT_INCOMPLETE_MESSAGE })
+    })
 export type ReviewItem = z.infer<typeof reviewItemSchema>
 
 /** Envio que a tela mostrou: salvar e cancelar só valem sobre ele e sobre essa revisão. */
@@ -93,8 +105,16 @@ export type SubmissionRef = z.infer<typeof submissionRefSchema>
 export const saveReviewSchema = submissionRefSchema.extend({ itens: z.array(reviewItemSchema).min(1).max(500) })
 export type SaveReviewInput = z.infer<typeof saveReviewSchema>
 
-/** Ajuste de quantidade de um item salvo: aceita zero (em falta), nunca negativo. */
-export const adjustQuantitySchema = z.object({ quantidade: z.number().finite().nonnegative("A quantidade não pode ser negativa") })
+/** Ajuste da quantidade de embalagens de um item salvo: aceita zero (em falta), nunca negativo. */
+export const adjustQuantitySchema = z.object({
+    quantidadeEmbalagens: z.number().finite().nonnegative("A quantidade não pode ser negativa").optional(),
+    /**
+     * Campo do contrato antigo (antes da FOM-3 era peso/volume ou contagem): uma aba aberta antes do deploy ainda o manda.
+     * É aceito no formato só para ser recusado com a instrução de recarregar (`adjustPantryQuantity`), nunca gravado.
+     */
+    quantidade: z.unknown().optional(),
+})
+export type AdjustQuantityInput = z.infer<typeof adjustQuantitySchema>
 
 /** Pedido de leitura: o texto e o envio que a tela mostrava (`id`/`revisao` nulos = tela sem envio). */
 export const readSubmissionSchema = z.object({
@@ -117,8 +137,12 @@ const looseText = z.string().nullish()
 
 export const agentItemSchema = z.object({
     nome: z.string().trim().min(1).max(120),
+    /** Número de embalagens. */
     quantidade: z.number().finite().positive(),
-    unidade: pantryUnitSchema,
+    embalagem: pantryPackageTypeSchema,
+    /** Conteúdo de UMA embalagem; só metade preenchida vira os dois `null` na leitura. */
+    conteudoValor: z.number().finite().positive().nullish(),
+    conteudoUnidade: pantryContentUnitSchema.nullish(),
     categorias: z.array(z.string().trim().min(1).max(40)).nullish(),
     marca: looseText,
     codigoBarras: looseText,

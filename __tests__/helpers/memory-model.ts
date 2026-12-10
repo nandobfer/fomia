@@ -2,7 +2,7 @@ import { Types } from "mongoose"
 
 /**
  * Modelo Mongoose em memória para os testes de serviço (sem banco): só os filtros e as atualizações que os serviços
- * usam (`$in`, `$lt`, `$ne`, `$regex`; `$set`, `$setOnInsert`, `$push`, `$pull`, `$addToSet`; `upsert`).
+ * usam (`$in`, `$lt`, `$ne`, `$exists`, `$regex`; `$set`, `$unset`, `$setOnInsert`, `$push`, `$pull`, `$addToSet`; `upsert`).
  */
 
 type Doc = Record<string, unknown> & { _id: Types.ObjectId }
@@ -17,6 +17,7 @@ function matchValue(actual: unknown, expected: unknown): boolean {
             const list = ops.$in as unknown[]
             return Array.isArray(actual) ? actual.some((value) => list.some((item) => same(value, item))) : list.some((item) => same(actual, item))
         }
+        if ("$exists" in ops) return (actual !== undefined) === Boolean(ops.$exists)
         if ("$ne" in ops) return Array.isArray(actual) ? !actual.some((value) => same(value, ops.$ne)) : !same(actual, ops.$ne)
         if ("$lt" in ops) return actual instanceof Date && actual.getTime() < (ops.$lt as Date).getTime()
         if ("$regex" in ops) return typeof actual === "string" && new RegExp(String(ops.$regex)).test(actual)
@@ -27,7 +28,19 @@ function matchValue(actual: unknown, expected: unknown): boolean {
     return same(actual, expected)
 }
 
-export const matches = (doc: Doc, filter: Filter) => Object.entries(filter).every(([key, value]) => matchValue(doc[key], value))
+/** Caminho com ponto ("resultado.migrados"), como no MongoDB. */
+const getPath = (doc: Record<string, unknown>, path: string): unknown => path.split(".").reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined), doc)
+function setPath(doc: Record<string, unknown>, path: string, value: unknown) {
+    const keys = path.split(".")
+    let target = doc
+    for (const key of keys.slice(0, -1)) {
+        if (!target[key] || typeof target[key] !== "object") target[key] = {}
+        target = target[key] as Record<string, unknown>
+    }
+    target[keys[keys.length - 1]!] = value
+}
+
+export const matches = (doc: Doc, filter: Filter) => Object.entries(filter).every(([key, value]) => matchValue(getPath(doc, key), value))
 
 /** Cópia profunda que preserva `ObjectId` e `Date` (o `structuredClone` perde o protótipo). */
 function deepClone<T>(value: T): T {
@@ -39,10 +52,11 @@ function deepClone<T>(value: T): T {
 }
 
 function apply(doc: Doc, update: Record<string, Record<string, unknown>>, inserting: boolean) {
-    for (const [key, value] of Object.entries(update.$set ?? {})) doc[key] = deepClone(value)
-    if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) doc[key] = deepClone(value)
+    for (const [key, value] of Object.entries(update.$set ?? {})) setPath(doc, key, deepClone(value))
+    for (const key of Object.keys(update.$unset ?? {})) delete doc[key]
+    if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) setPath(doc, key, deepClone(value))
     for (const [key, value] of Object.entries(update.$push ?? {})) doc[key] = [...((doc[key] as unknown[]) ?? []), deepClone(value)]
-    for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = ((doc[key] as number | undefined) ?? 0) + (value as number)
+    for (const [key, value] of Object.entries(update.$inc ?? {})) setPath(doc, key, ((getPath(doc, key) as number | undefined) ?? 0) + (value as number))
     for (const [key, value] of Object.entries(update.$addToSet ?? {})) {
         const list = (doc[key] as unknown[]) ?? []
         doc[key] = list.some((item) => same(item, value)) ? list : [...list, value]
@@ -56,8 +70,28 @@ function apply(doc: Doc, update: Record<string, Record<string, unknown>>, insert
 const clone = <T>(value: T): T => deepClone(value)
 const lean = <T>(value: T) => ({ lean: async () => clone(value), sort: () => ({ lean: async () => clone(value) }), exec: async () => clone(value) })
 
-export function memoryModel() {
+/** Chave de um índice único (parcial): `null` = o documento fica fora do índice. */
+export type UniqueKey = (doc: Record<string, unknown>) => string | null
+
+const duplicateKey = () => Object.assign(new Error("E11000 duplicate key error"), { code: 11000 })
+
+/** `unique`: índices únicos simulados; inserir ou gravar um documento que repete a chave de outro lança E11000. */
+export function memoryModel(options: { unique?: UniqueKey[] } = {}) {
     const docs: Doc[] = []
+    const assertUnique = (candidate: Doc, others: readonly Doc[]) => {
+        for (const key of options.unique ?? []) {
+            const value = key(candidate)
+            if (value !== null && others.some((row) => String(row._id) !== String(candidate._id) && key(row) === value)) throw duplicateKey()
+        }
+    }
+    /** Aplica a atualização numa cópia, confere os índices únicos e só então grava (como o banco). */
+    const applyChecked = (doc: Doc, update: Record<string, Record<string, unknown>>, inserting: boolean) => {
+        const next = deepClone(doc)
+        apply(next, update, inserting)
+        assertUnique(next, docs)
+        for (const key of Object.keys(doc)) if (!(key in next)) delete doc[key]
+        Object.assign(doc, next)
+    }
     const model = {
         docs,
         reset: () => void docs.splice(0),
@@ -71,6 +105,7 @@ export function memoryModel() {
             return { lean: async () => clone(rows), sort: () => ({ lean: async () => clone(rows) }) }
         },
         findOne: (filter: Filter) => lean(docs.find((doc) => matches(doc, filter)) ?? null),
+        countDocuments: async (filter: Filter = {}) => docs.filter((doc) => matches(doc, filter)).length,
         exists: async (filter: Filter) => (docs.some((doc) => matches(doc, filter)) ? { _id: new Types.ObjectId() } : null),
         distinct: async (field: string, filter: Filter) => [...new Set(docs.filter((doc) => matches(doc, filter)).flatMap((doc) => (Array.isArray(doc[field]) ? (doc[field] as unknown[]) : [doc[field]])))],
         findOneAndUpdate: (filter: Filter, update: Record<string, Record<string, unknown>>, options: { upsert?: boolean; new?: boolean } = {}) => {
@@ -78,12 +113,12 @@ export function memoryModel() {
             const before = clone(doc ?? null)
             if (!doc && options.upsert) {
                 doc = { _id: new Types.ObjectId(), createdAt: new Date() } as Doc
-                apply(doc, update, true)
+                applyChecked(doc, update, true)
                 docs.push(doc)
                 return lean(doc)
             }
             if (!doc) return lean(null)
-            apply(doc, update, false)
+            applyChecked(doc, update, false)
             return lean(options.new ? doc : before)
         },
         updateOne: async (filter: Filter, update: Record<string, Record<string, unknown>>, options: { upsert?: boolean } = {}) => {
@@ -91,11 +126,11 @@ export function memoryModel() {
             if (!doc) {
                 if (!options.upsert) return { matchedCount: 0, modifiedCount: 0 }
                 const created = { _id: new Types.ObjectId(), createdAt: new Date() } as Doc
-                apply(created, update, true)
+                applyChecked(created, update, true)
                 docs.push(created)
                 return { matchedCount: 0, modifiedCount: 0, upsertedCount: 1 }
             }
-            apply(doc, update, false)
+            applyChecked(doc, update, false)
             return { matchedCount: 1, modifiedCount: 1 }
         },
         updateMany: async (filter: Filter, update: Record<string, Record<string, unknown>>) => {
@@ -113,8 +148,17 @@ export function memoryModel() {
             if (index >= 0) docs.splice(index, 1)
             return { deletedCount: index >= 0 ? 1 : 0 }
         },
-        create: async (doc: Record<string, unknown>) => model.seed(doc),
-        insertMany: async (rows: Record<string, unknown>[]) => rows.map((row) => model.seed(deepClone(row))),
+        create: async (doc: Record<string, unknown>) => {
+            // `_id` é sempre único (como no banco); os demais índices vêm de `unique`.
+            if (doc._id !== undefined && docs.some((row) => String(row._id) === String(doc._id))) throw duplicateKey()
+            assertUnique({ _id: new Types.ObjectId(), ...doc } as Doc, docs)
+            return model.seed(doc)
+        },
+        insertMany: async (rows: Record<string, unknown>[]) => {
+            const created = rows.map((row) => ({ _id: new Types.ObjectId(), createdAt: new Date(), updatedAt: new Date(), ...deepClone(row) }) as Doc)
+            created.forEach((row, index) => assertUnique(row, [...docs, ...created.slice(0, index)]))
+            return created.map((row) => model.seed(row))
+        },
         deleteMany: async (filter: Filter) => {
             const before = docs.length
             const keep = docs.filter((row) => !matches(row, filter))

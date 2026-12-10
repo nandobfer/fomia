@@ -42,7 +42,7 @@ const photoRoute = await import("@/app/api/despensa/itens/[id]/fotos/[fotoId]/ro
 const submissionPhotoRoute = await import("@/app/api/despensa/envio/fotos/[fotoId]/route")
 
 const seed = (userId: string, nome: string, categorias: string[] = []) =>
-    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, unidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
+    items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
 const params = <T>(value: T) => ({ params: Promise.resolve(value) })
 const request = (url: string, init?: RequestInit) => new NextRequest(new URL(url, "http://localhost"), init as ConstructorParameters<typeof NextRequest>[1])
 
@@ -66,7 +66,7 @@ describe("privacidade da despensa", () => {
     it("ajustar, remover e ver a foto de item de outra pessoa respondem 404, sem mudar nada", async () => {
         const other = seed(bia, "Feijão")
         const id = String(other._id)
-        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 9 }) }), params({ id }))
+        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidadeEmbalagens: 9 }) }), params({ id }))
         expect(patch.status).toBe(404)
         const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
         expect(del.status).toBe(404)
@@ -88,15 +88,32 @@ describe("privacidade da despensa", () => {
     it("a dona ajusta (zero vale) e remove com as fotos, com auditoria", async () => {
         const own = seed(ana, "Arroz")
         const id = String(own._id)
-        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 0 }) }), params({ id }))
+        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidadeEmbalagens: 0 }) }), params({ id }))
         expect(patch.status).toBe(200)
-        expect(items.docs[0]).toMatchObject({ quantidade: 0 })
-        const negative = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: -1 }) }), params({ id }))
+        expect(items.docs[0]).toMatchObject({ quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" })
+        expect(((await patch.json()) as { data: unknown }).data).toMatchObject({ quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" })
+        const negative = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidadeEmbalagens: -1 }) }), params({ id }))
         expect(negative.status).toBe(400)
         const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
         expect(del.status).toBe(200)
         expect(deleteFile).toHaveBeenCalledWith(`despensa/${ana}/itens/x/f1.jpg`)
         expect(recordAudit.mock.calls.map((call) => (call as unknown as [{ acao: string }])[0].acao)).toEqual(["AJUSTAR_QUANTIDADE_DESPENSA", "REMOVER_ITEM_DESPENSA"])
+        const packaging = { embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" }
+        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: 1, ...packaging }, depois: { quantidade: 0, ...packaging } }))
+        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: 0, ...packaging, fotos: 1 } }))
+    })
+
+    it("aba aberta antes da FOM-3 (payload antigo { quantidade }) é recusada e o saldo migrado não muda", async () => {
+        // Item migrado: 96 g virou 1 unidade de 96 g. A aba antiga ajusta "para 90 g".
+        const migrated = items.seed({ ...seed(ana, "Macarrão"), _id: undefined, quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g" })
+        const id = String(migrated._id)
+        for (const body of [{ quantidade: 90 }, { quantidade: 90, quantidadeEmbalagens: 90 }, {}]) {
+            const response = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify(body) }), params({ id }))
+            expect(response.status).toBe(409)
+            expect(await response.json()).toMatchObject({ error: "A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.", code: "PANTRY_CLIENT_OUTDATED" })
+        }
+        expect(items.docs.find((doc) => String(doc._id) === id)).toMatchObject({ quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g", versao: 0 })
+        expect(recordAudit).not.toHaveBeenCalled()
     })
 
     it("sem a permissão da despensa: 403", async () => {
@@ -128,6 +145,6 @@ describe("privacidade da despensa", () => {
     })
 
     it("id inválido responde 404", async () => {
-        await expect(service.adjustPantryQuantity(ana, "nao-e-id", 1)).rejects.toMatchObject({ status: 404 })
+        await expect(service.adjustPantryQuantity(ana, "nao-e-id", { quantidadeEmbalagens: 1 })).rejects.toMatchObject({ status: 404 })
     })
 })

@@ -12,10 +12,10 @@ vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/
 const { PantryList, PANTRY_STICKY_CLASS } = await import("@/features/despensa/components/PantryList")
 
 const ITEMS = [
-    pantryItem({ id: "a", nome: "Arroz", quantidade: 2, unidade: "kg", categorias: ["Grãos"], marca: "Tio" }),
-    pantryItem({ id: "f", nome: "Feijão", quantidade: 0, unidade: "kg", categorias: ["graos"] }),
-    pantryItem({ id: "l", nome: "Leite", quantidade: 1, unidade: "l", categorias: ["Laticínios", "Grãos"] }),
-    pantryItem({ id: "v", nome: "Vela", quantidade: 3, unidade: "unidade", categorias: [] }),
+    pantryItem({ id: "a", nome: "Arroz", quantidade: 2, embalagem: "pacote", conteudoValor: 5, conteudoUnidade: "kg", categorias: ["Grãos"], marca: "Tio" }),
+    pantryItem({ id: "f", nome: "Feijão", quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg", categorias: ["graos"] }),
+    pantryItem({ id: "l", nome: "Leite", quantidade: 1, embalagem: "caixa", conteudoValor: 1, conteudoUnidade: "l", categorias: ["Laticínios", "Grãos"] }),
+    pantryItem({ id: "v", nome: "Vela", quantidade: 3, embalagem: "unidade", conteudoValor: null, conteudoUnidade: null, categorias: [] }),
 ]
 const renderList = () => render(withQuery(<PantryList />))
 const groupTrigger = (name: RegExp) => screen.getByRole("button", { name })
@@ -42,6 +42,10 @@ describe("Lista da despensa", () => {
         expect(feijao.className).toContain("opacity-60")
         expect(within(feijao).getByText("Em falta")).toBeTruthy()
         expect(feijao.className).toContain("min-h-11")
+        // Embalagens × conteúdo, sem achatar no total.
+        expect(within(screen.getByRole("button", { name: "Abrir Arroz" })).getByText("2 pacotes de 5 kg · Tio")).toBeTruthy()
+        expect(within(screen.getByRole("button", { name: "Abrir Leite" })).getByText("1 caixa de 1 L")).toBeTruthy()
+        expect(within(screen.getByRole("button", { name: "Abrir Vela" })).getByText("3 unidades")).toBeTruthy()
     })
 
     it("grupos recolhem e expandem; com filtro todos abrem", async () => {
@@ -88,22 +92,23 @@ describe("Lista da despensa", () => {
         expect(screen.getByText("Mude a busca ou as categorias escolhidas.")).toBeTruthy()
     })
 
-    it("painel do item: detalhes, − / + com o passo da unidade, piso em 0 e salvar", async () => {
+    it("painel do item: embalagem, − / + de 1 embalagem, piso em 0 e salvar", async () => {
         renderList()
         fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
         const panel = await screen.findByRole("dialog", { name: "Arroz" })
         expect(within(panel).getByText("Tio")).toBeTruthy()
-        const quantity = within(panel).getByLabelText("Quantidade (kg)") as HTMLInputElement
+        expect(within(panel).getByText("pacote de 5 kg")).toBeTruthy()
+        const quantity = within(panel).getByLabelText("Quantidade (pacotes)") as HTMLInputElement
         const save = within(panel).getByRole("button", { name: "Salvar" }) as HTMLButtonElement
         expect(save.disabled).toBe(true)
-        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (kg)" }))
-        expect(quantity.value).toBe("2,5")
-        for (let i = 0; i < 6; i += 1) fireEvent.click(within(panel).getByRole("button", { name: "Diminuir (kg)" }))
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
+        expect(quantity.value).toBe("3")
+        for (let i = 0; i < 4; i += 1) fireEvent.click(within(panel).getByRole("button", { name: "Diminuir (pacotes)" }))
         expect(quantity.value).toBe("0")
-        expect((within(panel).getByRole("button", { name: "Diminuir (kg)" }) as HTMLButtonElement).disabled).toBe(true)
-        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (kg)" }))
+        expect((within(panel).getByRole("button", { name: "Diminuir (pacotes)" }) as HTMLButtonElement).disabled).toBe(true)
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
         fireEvent.click(save)
-        await waitFor(() => expect(fakeApiState.calls.find((call) => call.method === "patch")).toEqual({ method: "patch", url: "/despensa/itens/a", body: { quantidade: 0.5 } }))
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.method === "patch")).toEqual({ method: "patch", url: "/despensa/itens/a", body: { quantidadeEmbalagens: 1 } }))
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     })
 
@@ -111,12 +116,12 @@ describe("Lista da despensa", () => {
         renderList()
         fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
         let panel = await screen.findByRole("dialog", { name: "Arroz" })
-        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (kg)" }))
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
         fireEvent.click(within(panel).getByRole("button", { name: "Fechar" }))
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
         panel = await screen.findByRole("dialog", { name: "Arroz" })
-        expect((within(panel).getByLabelText("Quantidade (kg)") as HTMLInputElement).value).toBe("2")
+        expect((within(panel).getByLabelText("Quantidade (pacotes)") as HTMLInputElement).value).toBe("2")
         expect(fakeApiState.calls.some((call) => call.method === "patch")).toBe(false)
     })
 
@@ -147,19 +152,19 @@ describe("Lista da despensa", () => {
     })
 
     it("o selo Em falta acompanha a quantidade em edição", async () => {
-        fakeApiState.items = [pantryItem({ id: "m", nome: "Macarrão", quantidade: 0.5, unidade: "kg" }), pantryItem({ id: "o", nome: "Óleo", quantidade: 0, unidade: "l" })]
+        fakeApiState.items = [pantryItem({ id: "m", nome: "Macarrão", quantidade: 0.5, embalagem: "pacote", conteudoValor: 500, conteudoUnidade: "g" }), pantryItem({ id: "o", nome: "Óleo", quantidade: 0, embalagem: "garrafa", conteudoValor: 900, conteudoUnidade: "ml" })]
         renderList()
         fireEvent.click(await screen.findByRole("button", { name: "Abrir Macarrão" }))
         let panel = await screen.findByRole("dialog", { name: "Macarrão" })
         expect(within(panel).queryByText("Em falta")).toBeNull()
-        fireEvent.click(within(panel).getByRole("button", { name: "Diminuir (kg)" }))
+        fireEvent.click(within(panel).getByRole("button", { name: "Diminuir (pacotes)" }))
         expect(within(panel).getByText("Em falta")).toBeTruthy()
         fireEvent.click(within(panel).getByRole("button", { name: "Fechar" }))
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         fireEvent.click(screen.getByRole("button", { name: "Abrir Óleo" }))
         panel = await screen.findByRole("dialog", { name: "Óleo" })
         expect(within(panel).getByText("Em falta")).toBeTruthy()
-        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (L)" }))
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (garrafas)" }))
         expect(within(panel).queryByText("Em falta")).toBeNull()
     })
 
@@ -223,7 +228,7 @@ describe("Lista da despensa", () => {
             return { data: { success: true, data: url.startsWith("/despensa/categorias") ? fakeApiState.categories : null } }
         })
         try {
-            fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (kg)" }))
+            fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
             fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))
             await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
             await waitFor(() => expect(itemUrls().length).toBeGreaterThan(before))

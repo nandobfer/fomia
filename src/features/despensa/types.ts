@@ -1,12 +1,16 @@
-import type { PantryPhotoKind, PantryUnit } from "./constants"
+import type { PantryContentUnit, PantryPackageType, PantryPhotoKind } from "./constants"
 import type { Nutrition, NutritionExtra, ReviewItem } from "./schemas"
 
 /** Item salvo, como a tela recebe (sem as chaves do Storage: as fotos vêm pela rota própria). */
 export interface PantryItemDto {
     id: string
     nome: string
+    /** Número de embalagens (0 = em falta). */
     quantidade: number
-    unidade: PantryUnit
+    embalagem: PantryPackageType
+    /** Conteúdo de UMA embalagem (valor e unidade juntos, ou os dois `null`). */
+    conteudoValor: number | null
+    conteudoUnidade: PantryContentUnit | null
     categorias: string[]
     marca: string | null
     codigoBarras: string | null

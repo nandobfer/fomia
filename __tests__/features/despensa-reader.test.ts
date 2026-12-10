@@ -44,7 +44,7 @@ describe("leitura do envio", () => {
     })
 
     it("manda as fotos como arquivos, com o usuário final normalizado e a origem do consumo", async () => {
-        answers.push(text('{"itens":[{"nome":"Arroz","quantidade":10,"unidade":"kg","fotos":["F2","F1"]}]}'))
+        answers.push(text('{"itens":[{"nome":"Arroz","quantidade":2,"embalagem":"pacote","conteudoValor":5,"conteudoUnidade":"kg","fotos":["F2","F1"]}]}'))
         const result = await readPantrySubmission(input)
         expect(result).toMatchObject({ kind: "itens", itens: [expect.objectContaining({ nome: "Arroz", fotos: ["F2"] })] })
         expect(calls[0]).toMatchObject({ provider: "gemini", model: "principal", endUser: "507f1f77bcf86cd799439011", consumption: { origin: "agente-de-despensa", subject: "s1" } })
@@ -58,7 +58,7 @@ describe("leitura do envio", () => {
     })
 
     it("a reserva assume quando o principal falha", async () => {
-        answers.push([{ type: "error", message: "HTTP 500" }], text('{"itens":[{"nome":"Leite","quantidade":1,"unidade":"l"}]}'))
+        answers.push([{ type: "error", message: "HTTP 500" }], text('{"itens":[{"nome":"Leite","quantidade":1,"embalagem":"caixa","conteudoValor":1,"conteudoUnidade":"l"}]}'))
         const result = await readPantrySubmission(input)
         expect(calls.map((call) => call.model)).toEqual(["principal", "reserva"])
         expect(result).toMatchObject({ kind: "itens" })
@@ -70,7 +70,7 @@ describe("leitura do envio", () => {
     })
 
     it("resposta fora do formato é falha de leitura", async () => {
-        answers.push(text('{"itens":[{"nome":"Arroz","quantidade":2,"unidade":"pacote"}]}'))
+        answers.push(text('{"itens":[{"nome":"Arroz","quantidade":2,"unidade":"kg"}]}'))
         expect(await readPantrySubmission(input)).toMatchObject({ kind: "erro" })
     })
 

@@ -27,6 +27,8 @@ export const ACOES_AUDITORIA = [
     "SALVAR_DESPENSA",
     "AJUSTAR_QUANTIDADE_DESPENSA",
     "REMOVER_ITEM_DESPENSA",
+    "MIGRAR_EMBALAGEM_DESPENSA",
+    "MESCLAR_CODIGO_DESPENSA",
 ] as const
 
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number]
@@ -63,6 +65,8 @@ const AuditLogSchema = new Schema<IAuditLog>(
 )
 
 AuditLogSchema.index({ timestamp: -1 })
+/** Ordem e cursor da listagem (`listAudit`): `timestamp` com o `_id` de desempate, entregue pelo índice sem ordenar em memória. */
+AuditLogSchema.index({ timestamp: -1, _id: -1 }, { name: "audit_logs_timestamp_id" })
 AuditLogSchema.index({ entidade: 1, entidadeId: 1, timestamp: -1 })
 AuditLogSchema.index({ userId: 1, timestamp: -1 })
 

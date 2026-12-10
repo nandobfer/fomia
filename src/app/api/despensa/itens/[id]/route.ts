@@ -7,12 +7,12 @@ import { adjustPantryQuantity, removePantryItem } from "@/features/despensa/serv
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
-/** PATCH /api/despensa/itens/{id} — ajusta a quantidade (zero = em falta). Item de outra pessoa: 404. */
+/** PATCH /api/despensa/itens/{id} — ajusta a quantidade de embalagens (`{ quantidadeEmbalagens }`, zero = em falta; payload antigo: 409). Item de outra pessoa: 404. */
 export const PATCH = withAuthRoute<{ id: string }>(
     async ({ req, params, auth }) => {
         const body = await parseBody(req, adjustQuantitySchema)
         if (!body.ok) return body.response
-        return ok(await adjustPantryQuantity(auth.userId, params.id, body.data.quantidade))
+        return ok(await adjustPantryQuantity(auth.userId, params.id, body.data))
     },
     { permission: "pantry.use" },
 )

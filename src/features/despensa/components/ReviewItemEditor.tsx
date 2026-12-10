@@ -10,12 +10,19 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { withBasePath } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
-import { PANTRY_MESSAGES, PANTRY_UNITS, PANTRY_UNIT_LABELS, willMergeMessage, type PantryUnit } from "../constants"
+import { PANTRY_CONTENT_UNITS, PANTRY_CONTENT_UNIT_LABELS, PANTRY_MESSAGES, PANTRY_PACKAGE_LABELS, PANTRY_PACKAGE_TYPES, divergentPackagingMessage, willMergeMessage, type PantryContentUnit, type PantryPackageType } from "../constants"
 import type { MergeTarget } from "../merge"
-import { NUTRITION_FIELDS, reviewItemSchema, type ReviewItem } from "../schemas"
+import { CONTENT_INCOMPLETE_MESSAGE, NUTRITION_FIELDS, reviewItemSchema, type ReviewItem } from "../schemas"
 import type { PantrySubmissionPhotoDto } from "../types"
-import { formatQuantity, unitLabel } from "../units"
+import { formatPackaging, formatPackagingUnit } from "../units"
 import { DecimalInput } from "./DecimalInput"
+
+/** Avisos de soma de um item da conferência: "Será somado a…" e, com o mesmo código e outra embalagem, a divergência. */
+export function mergeTargetMessages(target: MergeTarget): string[] {
+    const messages = [willMergeMessage(target.nome, formatPackaging(target))]
+    if (target.divergente) messages.push(divergentPackagingMessage(target.nome, formatPackagingUnit(target)))
+    return messages
+}
 
 /** Item da conferência em edição: a quantidade pode ficar vazia enquanto a pessoa digita. */
 export type ReviewDraft = Omit<ReviewItem, "quantidade"> & { quantidade: number | null }
@@ -23,7 +30,7 @@ export type ReviewDraft = Omit<ReviewItem, "quantidade"> & { quantidade: number 
 /** O que vai ao servidor: as linhas extras sem nome saem. */
 export const reviewDraftPayload = (draft: ReviewDraft) => ({ ...draft, nutricionalExtra: draft.nutricionalExtra.filter((row) => row.nome.trim()) })
 
-/** Mensagem de cada campo que falha no schema (além de nome, quantidade e unidade, que têm a própria mensagem). */
+/** Mensagem de cada campo que falha no schema (além de nome, quantidade, embalagem e conteúdo, que têm a própria mensagem). */
 const SCHEMA_FIELD_MESSAGES: Record<string, string> = {
     nome: "Revise o nome (até 120 caracteres)",
     categorias: "Revise as categorias (até 20, com até 40 caracteres cada)",
@@ -33,17 +40,21 @@ const SCHEMA_FIELD_MESSAGES: Record<string, string> = {
     nutricionalExtra: "Revise os outros dados da embalagem",
     fotos: "Revise as fotos do item",
 }
-const BASIC_FIELDS = new Set(["quantidade", "unidade"])
+const BASIC_FIELDS = new Set(["quantidade", "embalagem", "conteudoValor", "conteudoUnidade"])
+/** Valor do Select de unidade do conteúdo para "Sem conteúdo" (o Radix não aceita valor vazio). */
+const NO_CONTENT = "sem-conteudo"
 
 /**
- * Problemas que impedem salvar: nome, quantidade maior que zero, unidade da lista e qualquer outro campo que o schema
+ * Problemas que impedem salvar: nome, embalagens maior que zero, tipo da lista, conteúdo completo e qualquer outro campo que o schema
  * do salvar recusa. Fonte única: o destaque do cartão, o editor, o resumo e o botão de salvar usam esta lista.
  */
 export function reviewDraftIssues(item: ReviewDraft): string[] {
     const issues: string[] = []
     if (!item.nome.trim()) issues.push("Informe o nome")
     if (item.quantidade === null || !(item.quantidade > 0)) issues.push("Informe uma quantidade maior que zero")
-    if (!(PANTRY_UNITS as readonly string[]).includes(item.unidade)) issues.push("Escolha a unidade")
+    if (!(PANTRY_PACKAGE_TYPES as readonly string[]).includes(item.embalagem)) issues.push("Escolha o tipo de embalagem")
+    if ((item.conteudoValor === null) !== (item.conteudoUnidade === null)) issues.push(CONTENT_INCOMPLETE_MESSAGE)
+    else if (item.conteudoValor !== null && !(item.conteudoValor > 0)) issues.push("O conteúdo precisa ser maior que zero")
     const parsed = reviewItemSchema.safeParse(reviewDraftPayload(item))
     if (parsed.success) return issues
     for (const issue of parsed.error.issues) {
@@ -103,7 +114,13 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
             {mergeTarget && (
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    {willMergeMessage(mergeTarget.nome, formatQuantity(mergeTarget.quantidade), unitLabel(mergeTarget.unidade))}
+                    {mergeTargetMessages(mergeTarget)[0]}
+                </p>
+            )}
+            {mergeTarget?.divergente && (
+                <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-foreground" data-divergent>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {mergeTargetMessages(mergeTarget)[1]}
                 </p>
             )}
             {issues.length > 0 && (
@@ -119,19 +136,48 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                     <Input className={TOUCH_FIELD} id={`${id}-nome`} value={item.nome} maxLength={120} disabled={disabled} aria-invalid={!item.nome.trim()} onChange={(event) => set("nome", event.target.value)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
-                    <Label htmlFor={`${id}-qtd`}>Quantidade</Label>
+                    <Label htmlFor={`${id}-qtd`}>Embalagens</Label>
                     <DecimalInput className={TOUCH_FIELD} id={`${id}-qtd`} value={item.quantidade} disabled={disabled} aria-invalid={item.quantidade === null || !(item.quantidade > 0)} onValueChange={(value) => set("quantidade", value)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
-                    <Label htmlFor={`${id}-un`}>Unidade</Label>
-                    <Select value={item.unidade} disabled={disabled} onValueChange={(value) => set("unidade", value as PantryUnit)}>
-                        <SelectTrigger id={`${id}-un`} className={cn("w-full", TOUCH_FIELD)}>
-                            <SelectValue placeholder="Unidade" />
+                    <Label htmlFor={`${id}-emb`}>Tipo de embalagem</Label>
+                    <Select value={item.embalagem} disabled={disabled} onValueChange={(value) => set("embalagem", value as PantryPackageType)}>
+                        <SelectTrigger id={`${id}-emb`} className={cn("w-full", TOUCH_FIELD)}>
+                            <SelectValue placeholder="Tipo de embalagem" />
                         </SelectTrigger>
                         <SelectContent>
-                            {PANTRY_UNITS.map((unit) => (
+                            {PANTRY_PACKAGE_TYPES.map((tipo) => (
+                                <SelectItem key={tipo} value={tipo} className={TOUCH_OPTION}>
+                                    {PANTRY_PACKAGE_LABELS[tipo].singular}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label htmlFor={`${id}-cont`}>Conteúdo de cada embalagem</Label>
+                    <DecimalInput
+                        className={TOUCH_FIELD}
+                        id={`${id}-cont`}
+                        value={item.conteudoValor}
+                        disabled={disabled}
+                        aria-invalid={(item.conteudoValor === null) !== (item.conteudoUnidade === null) || (item.conteudoValor !== null && !(item.conteudoValor > 0))}
+                        onValueChange={(value) => set("conteudoValor", value)}
+                    />
+                </div>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label htmlFor={`${id}-cont-un`}>Unidade do conteúdo</Label>
+                    <Select value={item.conteudoUnidade ?? NO_CONTENT} disabled={disabled} onValueChange={(value) => onChange(value === NO_CONTENT ? { ...item, conteudoUnidade: null, conteudoValor: null } : { ...item, conteudoUnidade: value as PantryContentUnit })}>
+                        <SelectTrigger id={`${id}-cont-un`} className={cn("w-full", TOUCH_FIELD)}>
+                            <SelectValue placeholder="Unidade do conteúdo" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value={NO_CONTENT} className={TOUCH_OPTION}>
+                                Sem conteúdo
+                            </SelectItem>
+                            {PANTRY_CONTENT_UNITS.map((unit) => (
                                 <SelectItem key={unit} value={unit} className={TOUCH_OPTION}>
-                                    {PANTRY_UNIT_LABELS[unit]}
+                                    {PANTRY_CONTENT_UNIT_LABELS[unit]}
                                 </SelectItem>
                             ))}
                         </SelectContent>

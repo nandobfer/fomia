@@ -18,6 +18,31 @@ describe("prompt do Agente de Despensa", () => {
         expect(text.trim().endsWith("Use categorias no plural.")).toBe(true)
     })
 
+    it("pede embalagens × conteúdo de uma embalagem, sem converter para a medida total", () => {
+        const text = buildPantryInstructions("")
+        expect(text).not.toContain("vira 10 kg")
+        expect(text).not.toContain("medida útil")
+        expect(text).toContain('"quantidade" = NÚMERO DE EMBALAGENS')
+        expect(text).toContain("unidade, pacote, caixa, lata, garrafa, pote, saco, sache, frasco, bandeja, granel")
+        expect(text).toContain("mg, g, kg, ml, l, unidade")
+        expect(text).toContain('"2 pacotes de arroz 5 kg" = quantidade 2, embalagem "pacote", conteúdo 5 kg')
+        expect(text).toContain('"1 caixa de 20 mg" = 1, "caixa", 20 mg')
+        expect(text).toContain('"embalagem": "pacote"')
+        expect(text).toContain('"conteudoUnidade": "kg" | null')
+    })
+
+    it("a despensa vai com a embalagem de cada item", () => {
+        const prompt = buildPantryPrompt({
+            texto: "",
+            fotos: [],
+            despensa: [
+                { nome: "Arroz branco", categorias: [], embalagem: { embalagem: "pacote", conteudoValor: 5, conteudoUnidade: "kg" }, updatedAt: new Date("2026-01-01") },
+                { nome: "Ovos", categorias: [], embalagem: null, updatedAt: new Date("2026-01-02") },
+            ],
+        })
+        expect(prompt).toContain("Itens que a pessoa já tem (para manter os mesmos nomes e embalagens): Arroz branco (pacote de 5 kg), Ovos")
+    })
+
     it("rotula as fotos pela ordem dos arquivos e avisa quando não há nota", () => {
         const prompt = buildPantryPrompt({ texto: "comprei 3 destes", fotos: [{ id: "F1", tipo: "embalagem" }], despensa: [] })
         expect(prompt).toContain("1º arquivo = F1 (embalagem)")
@@ -45,22 +70,34 @@ describe("prompt do Agente de Despensa", () => {
 
 describe("resposta do agente", () => {
     it("lê o JSON (com cercas) e vira itens da conferência só com fotos de embalagem do envio", () => {
-        const text = '```json\n{"itens":[{"nome":"Arroz","quantidade":10,"unidade":"kg","marca":"","codigoBarras":"789 1","fotos":["F2","F9","F2"],"nutricional":{"proteinasG":7}}]}\n```'
+        const text = '```json\n{"itens":[{"nome":"Arroz","quantidade":2,"embalagem":"pacote","conteudoValor":5,"conteudoUnidade":"kg","marca":"","codigoBarras":"789 1","fotos":["F2","F9","F2"],"nutricional":{"proteinasG":7}}]}\n```'
         const [item] = readAgentAnswer(text, ["F2"], key)
-        expect(item).toMatchObject({ nome: "Arroz", quantidade: 10, unidade: "kg", marca: null, codigoBarras: "7891", fotos: ["F2"], foraDaNota: false, categorias: [] })
+        expect(item).toMatchObject({ nome: "Arroz", quantidade: 2, embalagem: "pacote", conteudoValor: 5, conteudoUnidade: "kg", marca: null, codigoBarras: "7891", fotos: ["F2"], foraDaNota: false, categorias: [] })
         expect(item!.nutricional.proteinasG).toBe(7)
         expect(item!.nutricional.sodioMg).toBeNull()
     })
 
     it("item com mais de 50 fotos válidas abre a conferência com todas", () => {
         const ids = Array.from({ length: 60 }, (_, i) => `F${i}`)
-        const [item] = readAgentAnswer(JSON.stringify({ itens: [{ nome: "Café", quantidade: 1, unidade: "unidade", fotos: ids }] }), ids, key)
+        const [item] = readAgentAnswer(JSON.stringify({ itens: [{ nome: "Café", quantidade: 1, embalagem: "unidade", fotos: ids }] }), ids, key)
         expect(item!.fotos).toHaveLength(60)
     })
 
     it("quantidade pequena positiva não vira zero", () => {
-        const [item] = readAgentAnswer('{"itens":[{"nome":"Sal","quantidade":0.0004,"unidade":"kg"}]}', [], key)
+        const [item] = readAgentAnswer('{"itens":[{"nome":"Sal","quantidade":0.0004,"embalagem":"pacote","conteudoValor":0.0004,"conteudoUnidade":"kg"}]}', [], key)
         expect(item!.quantidade).toBe(0.0004)
+        expect(item!.conteudoValor).toBe(0.0004)
+    })
+
+    it("1 caixa de 20 mg fica 1 caixa de 20 mg (sem achatar)", () => {
+        const [item] = readAgentAnswer('{"itens":[{"nome":"Vitamina C","quantidade":1,"embalagem":"caixa","conteudoValor":20,"conteudoUnidade":"mg"}]}', [], key)
+        expect(item).toMatchObject({ quantidade: 1, embalagem: "caixa", conteudoValor: 20, conteudoUnidade: "mg" })
+    })
+
+    it("conteúdo pela metade vira vazio (a pessoa completa na conferência)", () => {
+        const [semUnidade, semValor] = readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":1,"embalagem":"pacote","conteudoValor":5},{"nome":"Feijão","quantidade":1,"embalagem":"pacote","conteudoUnidade":"kg","conteudoValor":null}]}', [], key)
+        expect(semUnidade).toMatchObject({ conteudoValor: null, conteudoUnidade: null })
+        expect(semValor).toMatchObject({ conteudoValor: null, conteudoUnidade: null })
     })
 
     it("lista vazia é 'nenhum item'", () => {
@@ -69,8 +106,11 @@ describe("resposta do agente", () => {
 
     it("fora do formato é falha de leitura", () => {
         expect(() => readAgentAnswer("não sei", [], key)).toThrow(InvalidAgentAnswerError)
-        expect(() => readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":1,"unidade":"pacote"}]}', [], key)).toThrow(InvalidAgentAnswerError)
-        expect(() => readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":0,"unidade":"kg"}]}', [], key)).toThrow(InvalidAgentAnswerError)
+        // Formato antigo (unidade no lugar da embalagem) e tipo fora da lista.
+        expect(() => readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":10,"unidade":"kg"}]}', [], key)).toThrow(InvalidAgentAnswerError)
+        expect(() => readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":1,"embalagem":"kg"}]}', [], key)).toThrow(InvalidAgentAnswerError)
+        expect(() => readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":0,"embalagem":"pacote"}]}', [], key)).toThrow(InvalidAgentAnswerError)
+        expect(() => readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":1,"embalagem":"pacote","conteudoValor":1,"conteudoUnidade":"lb"}]}', [], key)).toThrow(InvalidAgentAnswerError)
     })
 })
 

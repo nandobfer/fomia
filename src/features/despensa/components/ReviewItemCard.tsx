@@ -5,11 +5,11 @@ import { AlertTriangle, ChevronRight, Info, Package } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { withBasePath } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
-import { PANTRY_MESSAGES, willMergeMessage } from "../constants"
+import { PANTRY_MESSAGES } from "../constants"
 import type { MergeTarget } from "../merge"
 import type { PantrySubmissionPhotoDto } from "../types"
-import { formatQuantity, unitLabel } from "../units"
-import { reviewDraftIssues, type ReviewDraft } from "./ReviewItemEditor"
+import { formatPackaging, formatPackagingUnit } from "../units"
+import { mergeTargetMessages, reviewDraftIssues, type ReviewDraft } from "./ReviewItemEditor"
 
 const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
 
@@ -39,7 +39,7 @@ export function ReviewItemCard({ item, photos, mergeTarget, disabled, onOpen }: 
     const issues = reviewDraftIssues(item)
     const title = item.nome.trim() || "Item sem nome"
     const cover = item.fotos.map((fotoId) => photos.find((photo) => photo.id === fotoId)).find(Boolean)
-    const amount = item.quantidade !== null ? `${formatQuantity(item.quantidade)} ${unitLabel(item.unidade)}` : `— ${unitLabel(item.unidade)}`
+    const amount = item.quantidade !== null ? formatPackaging({ ...item, quantidade: item.quantidade }) : `— ${formatPackagingUnit(item)}`
     return (
         <button
             type="button"
@@ -62,12 +62,13 @@ export function ReviewItemCard({ item, photos, mergeTarget, disabled, onOpen }: 
                     {amount}
                     {item.marca ? ` · ${item.marca}` : ""}
                 </span>
-                {mergeTarget && (
-                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                        {willMergeMessage(mergeTarget.nome, formatQuantity(mergeTarget.quantidade), unitLabel(mergeTarget.unidade))}
-                    </span>
-                )}
+                {mergeTarget &&
+                    mergeTargetMessages(mergeTarget).map((message, index) => (
+                        <span key={index} className={cn("flex items-center gap-1.5 text-xs", index === 0 ? "text-muted-foreground" : "font-medium text-foreground")}>
+                            {index === 0 ? <Info className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                            {message}
+                        </span>
+                    ))}
                 {issues.length > 0 && (
                     <span className="flex items-center gap-1.5 text-xs text-destructive">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />

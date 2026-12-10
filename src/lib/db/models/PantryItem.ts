@@ -1,4 +1,13 @@
 import mongoose, { Schema, type Model, type Types } from "mongoose"
+import { PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, type PantryContentUnit, type PantryPackageType } from "@/features/despensa/constants"
+
+/**
+ * Índice único do código de barras por pessoa (só quando o código existe): mesmo código = mesmo produto, mesma
+ * embalagem. Nome fixo para a migração encontrá-lo (`migrate-pantry-packaging`).
+ */
+export const PANTRY_BARCODE_UNIQUE_INDEX = "pantry_items_user_barcode_unique"
+export const PANTRY_BARCODE_INDEX_KEYS = { userId: 1, codigoBarras: 1 } as const
+export const PANTRY_BARCODE_INDEX_FILTER = { codigoBarras: { $type: "string" } } as const
 
 /**
  * Item da Minha despensa (`pantry_items`). Privado da dona (`userId`): toda leitura e escrita filtra por ele.
@@ -31,8 +40,12 @@ export interface IPantryItem {
     userId: Types.ObjectId
     nome: string
     nomeNormalizado: string
+    /** Número de embalagens (0 = em falta). */
     quantidade: number
-    unidade: "unidade" | "g" | "kg" | "ml" | "l"
+    embalagem: PantryPackageType
+    /** Conteúdo de UMA embalagem (valor e unidade juntos, ou os dois `null`). */
+    conteudoValor: number | null
+    conteudoUnidade: PantryContentUnit | null
     categorias: string[]
     /** Categorias sem acento nem caixa (filtro: "Grãos" e "graos" são a mesma opção). */
     categoriasNormalizadas: string[]
@@ -74,7 +87,9 @@ const PantryItemSchema = new Schema<IPantryItem>(
         nome: { type: String, required: true, trim: true },
         nomeNormalizado: { type: String, required: true },
         quantidade: { type: Number, required: true, min: 0 },
-        unidade: { type: String, required: true, enum: ["unidade", "g", "kg", "ml", "l"] },
+        embalagem: { type: String, required: true, enum: PANTRY_PACKAGE_TYPES },
+        conteudoValor: { type: Number, default: null },
+        conteudoUnidade: { type: String, default: null, enum: [...PANTRY_CONTENT_UNITS, null] },
         categorias: { type: [String], default: [] },
         categoriasNormalizadas: { type: [String], default: [] },
         marca: { type: String, default: null },
@@ -88,7 +103,7 @@ const PantryItemSchema = new Schema<IPantryItem>(
 )
 
 PantryItemSchema.index({ userId: 1, nomeNormalizado: 1 })
-PantryItemSchema.index({ userId: 1, codigoBarras: 1 })
+PantryItemSchema.index(PANTRY_BARCODE_INDEX_KEYS, { name: PANTRY_BARCODE_UNIQUE_INDEX, unique: true, partialFilterExpression: PANTRY_BARCODE_INDEX_FILTER })
 PantryItemSchema.index({ userId: 1, categoriasNormalizadas: 1 })
 
 export const PantryItem: Model<IPantryItem> = (mongoose.models.PantryItem as Model<IPantryItem>) ?? mongoose.model<IPantryItem>("PantryItem", PantryItemSchema)

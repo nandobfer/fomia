@@ -1,23 +1,25 @@
-import type { PantryUnit } from "./constants"
 import { normalizeBarcode, normalizeName, uniqueCategories } from "./normalize"
 import type { Nutrition, NutritionExtra } from "./schemas"
-import { addQuantity, convertQuantity } from "./units"
+import { addQuantity, contentOf, contentUnitsCompatible, convertContent, roundQuantity, samePackaging, type Packaging } from "./units"
 
 /**
  * Regras de soma da despensa (módulo PURO, ponto ÚNICO): a conferência usa para o aviso "Será somado a…" e o servidor
- * para gravar. Os itens novos são processados em ordem; repetidos no mesmo envio somam entre si.
+ * para gravar. A `quantidade` é o número de embalagens; o conteúdo é o de UMA embalagem. Os itens novos são processados
+ * em ordem; repetidos no mesmo envio somam entre si.
  *
- * 1. Mesmo produto: mesmo nome (sem caixa nem acento), de qualquer marca, OU mesmo código de barras.
- * 2. Códigos de barras diferentes nos dois itens: não soma.
- * 3. Só um com código: soma e o resultado fica com o código.
- * 4. g↔kg e ml↔L convertem para a unidade do item de destino; unidades que não convertem criam outro item.
+ * 1. Mesmo código de barras nos dois: mesmo produto, de qualquer nome. Soma as embalagens e vale a embalagem do destino
+ *    (só um conteúdo vazio é preenchido); tipo ou conteúdo diferentes marcam `divergente`.
+ * 2. Códigos diferentes nos dois: não soma.
+ * 3. Sem código em algum dos lados: soma só com o mesmo nome (sem caixa nem acento) E a mesma embalagem (`samePackaging`:
+ *    tipo igual e conteúdo igual depois da conversão, 1000 g = 1 kg). O resultado fica com o código de quem tiver.
+ * 4. Granel: soma o conteúdo total (convertido para a unidade do destino) numa porção só.
  * 5. Os dados do destino ficam; só os vazios são preenchidos; categorias e fotos novas são acrescentadas.
  */
 
-export interface MergeableItem<F> {
+export interface MergeableItem<F> extends Packaging {
     nome: string
+    /** Número de embalagens. */
     quantidade: number
-    unidade: PantryUnit
     categorias: string[]
     marca: string | null
     codigoBarras: string | null
@@ -26,10 +28,13 @@ export interface MergeableItem<F> {
     fotos: F[]
 }
 
-export type MergeTarget = { tipo: "existente"; id: string; nome: string; quantidade: number; unidade: PantryUnit } | { tipo: "conferencia"; indice: number; nome: string; quantidade: number; unidade: PantryUnit }
+/** Estado do destino ANTES desta soma (para o aviso da conferência). */
+type TargetState = Packaging & { nome: string; quantidade: number; divergente: boolean }
+
+export type MergeTarget = ({ tipo: "existente"; id: string } | { tipo: "conferencia"; indice: number }) & TargetState
 
 export interface MergePlan<F> {
-    /** Uma decisão por item novo, na ordem: `null` = vira item próprio. `quantidade` é a do destino ANTES desta soma. */
+    /** Uma decisão por item novo, na ordem: `null` = vira item próprio. */
     destinos: (MergeTarget | null)[]
     /** Estado final dos itens existentes que receberam soma. */
     atualizacoes: { id: string; dados: MergeableItem<F> }[]
@@ -44,31 +49,57 @@ interface PoolEntry<F> {
     origens: number[]
 }
 
+/** Os dois a granel com conteúdo da mesma família: somam o conteúdo. */
+function bulkContents(target: Packaging, source: Packaging): boolean {
+    if (target.embalagem !== "granel" || source.embalagem !== "granel") return false
+    const a = contentOf(target)
+    const b = contentOf(source)
+    return Boolean(a && b && contentUnitsCompatible(a.unidade, b.unidade))
+}
+
+/** Embalagem que soma sem código de barras: a mesma (`samePackaging`) ou granel com conteúdo da mesma família. */
+const packagingMatches = (a: Packaging, b: Packaging) => samePackaging(a, b) || bulkContents(a, b)
+
 const sameProduct = <F>(entry: PoolEntry<F>, item: MergeableItem<F>): "codigo" | "nome" | null => {
     const a = normalizeBarcode(entry.dados.codigoBarras)
     const b = normalizeBarcode(item.codigoBarras)
     if (a && b) return a === b ? "codigo" : null
-    return normalizeName(entry.dados.nome) === normalizeName(item.nome) ? "nome" : null
+    return normalizeName(entry.dados.nome) === normalizeName(item.nome) && packagingMatches(entry.dados, item) ? "nome" : null
 }
 
-/** Destino da soma: código de barras igual tem prioridade sobre o nome; unidades que não convertem ficam de fora. */
-function findTarget<F>(pool: readonly PoolEntry<F>[], item: MergeableItem<F>): PoolEntry<F> | null {
+/** Destino da soma: código de barras igual tem prioridade sobre o nome. */
+function findTarget<F>(pool: readonly PoolEntry<F>[], item: MergeableItem<F>): { entry: PoolEntry<F>; match: "codigo" | "nome" } | null {
     let byName: PoolEntry<F> | null = null
     for (const entry of pool) {
         const match = sameProduct(entry, item)
-        if (!match || convertQuantity(item.quantidade, item.unidade, entry.dados.unidade) === null) continue
-        if (match === "codigo") return entry
-        byName ??= entry
+        if (match === "codigo") return { entry, match }
+        if (match) byName ??= entry
     }
-    return byName
+    return byName ? { entry: byName, match: "nome" } : null
 }
 
 const isEmpty = (value: unknown) => value === null || value === undefined || value === ""
 
-/** Junta `source` em `target`: soma a quantidade convertida e só preenche o que está vazio. */
+/** Embalagens e conteúdo do resultado: granel soma o conteúdo total; os demais somam as embalagens. */
+function mergePackaging<F>(target: MergeableItem<F>, source: MergeableItem<F>): Pick<MergeableItem<F>, "quantidade" | "embalagem" | "conteudoValor" | "conteudoUnidade"> {
+    const targetContent = contentOf(target)
+    const sourceContent = contentOf(source)
+    if (bulkContents(target, source) && targetContent && sourceContent) {
+        const converted = convertContent(sourceContent.valor, sourceContent.unidade, targetContent.unidade) ?? 0
+        const total = addQuantity(roundQuantity(target.quantidade * targetContent.valor), roundQuantity(source.quantidade * converted))
+        return { quantidade: 1, embalagem: "granel", conteudoValor: total, conteudoUnidade: targetContent.unidade }
+    }
+    return {
+        quantidade: addQuantity(target.quantidade, source.quantidade),
+        embalagem: target.embalagem,
+        // A embalagem do destino prevalece; só um conteúdo vazio é preenchido.
+        conteudoValor: targetContent ? targetContent.valor : (sourceContent?.valor ?? null),
+        conteudoUnidade: targetContent ? targetContent.unidade : (sourceContent?.unidade ?? null),
+    }
+}
+
+/** Junta `source` em `target`: soma as embalagens e só preenche o que está vazio. */
 export function mergeInto<F>(target: MergeableItem<F>, source: MergeableItem<F>): MergeableItem<F> {
-    const converted = convertQuantity(source.quantidade, source.unidade, target.unidade)
-    if (converted === null) throw new Error("Unidades que não se convertem não somam")
     const nutricional = { ...target.nutricional }
     for (const key of Object.keys(nutricional) as (keyof Nutrition)[]) {
         if (isEmpty(nutricional[key]) && !isEmpty(source.nutricional[key])) (nutricional as Record<string, unknown>)[key] = source.nutricional[key]
@@ -76,7 +107,7 @@ export function mergeInto<F>(target: MergeableItem<F>, source: MergeableItem<F>)
     const extraNames = new Set(target.nutricionalExtra.map((row) => normalizeName(row.nome)))
     return {
         ...target,
-        quantidade: addQuantity(target.quantidade, converted),
+        ...mergePackaging(target, source),
         marca: target.marca ?? source.marca,
         codigoBarras: normalizeBarcode(target.codigoBarras) ? target.codigoBarras : source.codigoBarras,
         categorias: uniqueCategories([...target.categorias, ...source.categorias]),
@@ -90,13 +121,21 @@ export function planMerge<F>(existentes: readonly (MergeableItem<F> & { id: stri
     const pool: PoolEntry<F>[] = existentes.map(({ id, ...dados }) => ({ ref: { tipo: "existente", id }, dados: dados as MergeableItem<F>, alterado: false, origens: [] }))
     const destinos: (MergeTarget | null)[] = []
     novos.forEach((item, indice) => {
-        const entry = findTarget(pool, item)
-        if (!entry) {
+        const found = findTarget(pool, item)
+        if (!found) {
             destinos.push(null)
             pool.push({ ref: { tipo: "conferencia", indice }, dados: { ...item, categorias: uniqueCategories(item.categorias) }, alterado: true, origens: [indice] })
             return
         }
-        const before = { nome: entry.dados.nome, quantidade: entry.dados.quantidade, unidade: entry.dados.unidade }
+        const { entry, match } = found
+        const before: TargetState = {
+            nome: entry.dados.nome,
+            quantidade: entry.dados.quantidade,
+            embalagem: entry.dados.embalagem,
+            conteudoValor: entry.dados.conteudoValor,
+            conteudoUnidade: entry.dados.conteudoUnidade,
+            divergente: match === "codigo" && !packagingMatches(entry.dados, item),
+        }
         destinos.push(entry.ref.tipo === "existente" ? { tipo: "existente", id: entry.ref.id, ...before } : { tipo: "conferencia", indice: entry.ref.indice, ...before })
         entry.dados = mergeInto(entry.dados, item)
         entry.alterado = true
