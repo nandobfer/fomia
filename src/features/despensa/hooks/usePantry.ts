@@ -42,6 +42,8 @@ export async function fetchItemByBarcode(queryClient: QueryClient, codigo: strin
     const rows = await queryClient.fetchQuery({
         queryKey: ["despensa", "codigo", codigo],
         staleTime: 0,
+        // Nunca pausa esperando a rede: o escaneador avisa a falta de conexão e volta a ler (FOM-9).
+        networkMode: "always",
         queryFn: async () => unwrapApi((await api.get<ApiResponse<PantryItemDto[]>>(`/despensa/itens?${new URLSearchParams({ codigo })}`)).data),
     })
     return rows[0] ?? null

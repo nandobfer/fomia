@@ -13,6 +13,12 @@
   um placeholder.
 - `.env*`, `.git`, `__tests__`, caches e `worktrees` ficam fora do contexto (`.dockerignore`).
 - Segredos de runtime vêm do `.env` via Compose, nunca de build args.
+- `APP_BUILD_ID` (versão do service worker do app instalável, `modules/pwa.md`) é fixado no `next build`: o
+  `SOURCE_COMMIT` quando existir no ambiente do build, senão o instante do build. Cada imagem nova muda o service
+  worker, e o app instalado passa para a versão nova.
+- `sharp` (ícones do app instalado e logos da página offline) é dependência direta com binário nativo para o Alpine;
+  fica fora do bundle (`serverExternalPackages`) e `public/brand/*` é rastreado para as rotas que o leem.
+- O app só instala no celular em HTTPS: prévias em `http://IP:porta` funcionam no navegador, sem instalar.
 
 ## Compose
 

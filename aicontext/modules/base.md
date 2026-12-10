@@ -31,6 +31,7 @@ fica em `modules/despensa.md`.
 | `GET` | `/termos`, `/privacidade` | Documentos legais públicos |
 | `GET` | `/api/health` | Saúde do processo |
 | `GET` | `/api/openapi.json`, `/api/docs` | Especificação e documentação da API interna |
+| `GET` | `/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/sw-shell.json`, `/api/tema/pwa-icon/{variante}` | App instalável, públicas (`modules/pwa.md`) |
 
 ## Health check
 
@@ -43,6 +44,13 @@ fica em `modules/despensa.md`.
   receitas com IA, preferências); vale enquanto nenhuma versão for publicada na integração Landing Page.
 - Textos, ordem e visibilidade das seções são editados na central e publicados em versões imutáveis
   (`landing_versions`).
+- O topo tem "Instalar app" quando o navegador pode instalar (`modules/pwa.md`).
+
+## Casca do app
+
+- O logo (menu lateral e cabeçalho do celular) leva à página de apresentação (`/`), decisão do dono na FOM-9 (antes ia
+  para `/inicio`). "Voltar ao início" (não encontrada, sem acesso) e o destino depois da entrada continuam em `/inicio`.
+- O menu do usuário tem "Instalar app" quando o navegador pode instalar.
 
 ## Contas e acesso
 

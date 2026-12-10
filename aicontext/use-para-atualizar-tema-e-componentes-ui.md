@@ -18,6 +18,21 @@
   Claro) e `icone.svg` (favicon e menu recolhido). São provisórios: um "F" sobre quadrado laranja e o nome FomIA.
 - Logos enviados em `/integracoes` › Tema ficam no Storage S3 (`/api/tema/assets/{logo,logoClaro,icone}`) e valem no
   lugar dos de fábrica. Exiba sempre por `ThemeLogo`.
+- `icone.svg` é a fonte única dos ícones de fábrica do app instalado (`modules/pwa.md`): o maskable sai dele na
+  geração, com o fundo (primeiro `<rect>`) sem arredondamento. Mantenha o fundo como o primeiro `<rect>` do SVG.
+- O logo da casca (menu lateral e cabeçalho do celular) leva à página de apresentação (`/`); "Voltar ao início"
+  continua em `/inicio` (`HOME_HREF`).
+
+## App instalável e áreas seguras
+
+- O app roda instalado (PWA, `modules/pwa.md`) com `viewport-fit=cover`: o conteúdo vai até o notch e a barra de
+  gestos. Todo elemento que encosta na borda da tela usa as classes de `src/components/ui/safe-area.ts` (casca, gaveta,
+  folhas, toasts, barras flutuantes e as páginas fora da casca com `SAFE_AREA_PAGE_*` e `SAFE_AREA_FOOTER_PB_12`). O
+  respiro vira `max(<respiro>, env(safe-area-inset-*))`: no navegador comum o inset vale 0 e o visual não muda.
+- Menu ou painel preso ao topo limita a altura descontando o inset (ex.: `MOBILE_MENU_MAX_HEIGHT` da landing).
+- O topo fixo e o menu do celular da landing usam `LANDING_CONTAINER_SAFE` (respiro lateral ou o notch em paisagem).
+- "Instalar app": `InstallAppButton` (`src/features/pwa/install/`) com `render` no estilo de quem usa; só aparece
+  quando o navegador pode instalar. Sem banner nem aviso que se repete.
 
 ## Componentes
 

@@ -3,6 +3,7 @@
 import { ThemeModeToggle } from "@nandobfer/integracoes/tema/react"
 import { cn } from "@/lib/utils"
 import { LogoutButton } from "@/features/auth/components/LogoutButton"
+import { InstallAppButton } from "@/features/pwa/install/InstallAppButton"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SIDEBAR_FOCUS_RING } from "./sidebar-styles"
 
@@ -18,6 +19,28 @@ interface SidebarFooterProps {
     /** Nome da conta logada. */
     ownerName: string
     version?: string
+}
+
+/** "Instalar app" no mesmo estilo do "Sair" (só quando o navegador pode instalar, FOM-9). */
+function SidebarInstallItem({ className }: { className?: string }) {
+    return (
+        <InstallAppButton
+            render={({ onClick, label, icon }) => (
+                <button
+                    type="button"
+                    onClick={onClick}
+                    className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                        SIDEBAR_FOCUS_RING,
+                        className,
+                    )}
+                >
+                    {icon}
+                    <span>{label}</span>
+                </button>
+            )}
+        />
+    )
 }
 
 /**
@@ -48,6 +71,7 @@ export function SidebarFooter({ collapsed, ownerName, version }: SidebarFooterPr
                         <div className="px-2 py-1.5">
                             <p className="truncate text-sm font-semibold">{ownerName}</p>
                         </div>
+                        <SidebarInstallItem />
                         <LogoutButton />
                     </PopoverContent>
                 </Popover>
@@ -67,6 +91,7 @@ export function SidebarFooter({ collapsed, ownerName, version }: SidebarFooterPr
                 </span>
                 <ThemeModeToggle className="h-8 w-8 shrink-0 text-sidebar-foreground" />
             </div>
+            <SidebarInstallItem className="mt-1" />
             <LogoutButton className="mt-1" />
         </div>
     )

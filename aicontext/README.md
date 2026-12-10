@@ -43,6 +43,7 @@ Documentação planejada não prova que o código existe.
 | Arquivo | Módulo | Quando consultar |
 | --- | --- | --- |
 | `modules/base.md` | Base | Health check, apresentação, contas, permissões, central de integrações, configuração e logs |
+| `modules/pwa.md` | App instalável (PWA) | Manifest, ícones do Tema, service worker, página offline, "Instalar app" e áreas seguras |
 | `modules/despensa.md` | Minha despensa | Itens da pessoa, envio à IA (texto e fotos), conferência, regras de soma e o Agente de Despensa |
 
 ## Convenções
