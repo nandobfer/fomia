@@ -32,6 +32,20 @@ describe("Envio compacto", () => {
         expect(screen.queryByText(/^Rascunho:/)).toBeNull()
     })
 
+    it("o atalho Escaneador leva à página do escaneador, com 44 px, mesmo sem o agente", () => {
+        render(withQuery(<SubmissionComposer submission={null} available={false} />))
+        const link = screen.getByRole("link", { name: "Escaneador" })
+        expect(link.getAttribute("href")).toBe("/minha-despensa/escaneador")
+        expect(link.className).toContain("h-11")
+        expect(link.className).toContain("basis-full")
+    })
+
+    it("produto escaneado aguardando: avisa e leva ao escaneador", () => {
+        renderComposer(submissionDto({ escaneado: { codigo: "7891000100103" }, fotos: [{ ...FOTO, papel: "embalagem" }] }))
+        expect(screen.getByText(/Produto escaneado \(7891000100103\) aguardando fotos/)).toBeTruthy()
+        expect(screen.getByRole("link", { name: "continue no Escaneador" }).getAttribute("href")).toBe("/minha-despensa/escaneador")
+    })
+
     it("rascunho vazio (de outra aba) também fica fechado", () => {
         renderComposer(submissionDto())
         expect(readButton()).toBeNull()

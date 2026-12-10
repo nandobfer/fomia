@@ -263,3 +263,62 @@ describe("Conferência", () => {
         await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/envio?id=s1&revisao=3")).toBe(true))
     })
 })
+
+describe("Conferência com produto escaneado", () => {
+    beforeEach(resetFakeApi)
+    afterEach(cleanup)
+
+    const SCAN_FOTOS = [...FOTOS, { id: "s1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: "embalagem" as const }]
+    const renderScan = (propostas: ReturnType<typeof reviewItem>[], props: { saveLabel?: string } = {}) =>
+        render(withQuery(<ReviewPanel submission={submissionDto({ status: "conferencia", propostas, fotos: SCAN_FOTOS, escaneado: { codigo: "7891000100103" } })} existing={[]} categories={[]} {...props} />))
+
+    it("com vários itens, exige marcar o produto escaneado; o candidato aparece primeiro", async () => {
+        const cafe = reviewItem({ nome: "Café", codigoBarras: "123", quantidade: 3, fotos: ["s1"] })
+        renderScan([reviewItem({ nome: "Arroz" }), cafe], { saveLabel: "Adicionar" })
+        expect(cardNames()).toEqual(["Editar Café", "Editar Arroz"])
+        const save = screen.getByRole("button", { name: "Adicionar" }) as HTMLButtonElement
+        expect(save.disabled).toBe(true)
+        expect(screen.getByText("Marque qual item é o produto escaneado.")).toBeTruthy()
+        fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        await waitFor(() => expect(save.disabled).toBe(false))
+        expect(within(screen.getByRole("button", { name: "Editar Café" })).getByText("Produto escaneado")).toBeTruthy()
+        // Marcar = 1 embalagem e o código escaneado (o lido pelo agente é ignorado).
+        expect(within(screen.getByRole("button", { name: "Editar Café" })).getByText(/^1 pacote/)).toBeTruthy()
+        fireEvent.click(save)
+        await waitFor(() => expect(savedBody()).toBeTruthy())
+        const body = savedBody() as unknown as { escaneado: string; itens: { nome: string; codigoBarras: string | null; quantidade: number }[] }
+        expect(body.escaneado).toBe(cafe.chave)
+        expect(body.itens.find((item) => item.nome === "Café")).toMatchObject({ codigoBarras: "7891000100103", quantidade: 1 })
+        expect(body.itens.find((item) => item.nome === "Arroz")).toMatchObject({ codigoBarras: null })
+    })
+
+    it("trocar a marcação devolve ao item anterior o código que a IA propôs", async () => {
+        renderScan([reviewItem({ nome: "Arroz", codigoBarras: "111" }), reviewItem({ nome: "Café" })])
+        fireEvent.click(screen.getByRole("radio", { name: "Arroz" }))
+        fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
+        await waitFor(() => expect(savedBody()).toBeTruthy())
+        const body = savedBody() as unknown as { itens: { nome: string; codigoBarras: string | null }[] }
+        expect(body.itens.map((item) => [item.nome, item.codigoBarras])).toEqual([
+            ["Arroz", "111"],
+            ["Café", "7891000100103"],
+        ])
+    })
+
+    it("com um item, a marcação é implícita e o código escaneado não é editável", async () => {
+        renderScan([reviewItem({ nome: "Café", codigoBarras: "7891000100103" })])
+        expect(screen.queryByTestId("scanned-item-choice")).toBeNull()
+        const panel = await openEditor("Café")
+        const field = within(panel).getByLabelText("Código de barras") as HTMLInputElement
+        expect(field.readOnly).toBe(true)
+        expect(field.value).toBe("7891000100103")
+        expect(within(panel).getByText("Código escaneado (não editável)")).toBeTruthy()
+    })
+
+    it("sem produto escaneado, nada muda: campo editável e sem marcação", async () => {
+        renderPanel([reviewItem(), reviewItem({ nome: "Café" })])
+        expect(screen.queryByTestId("scanned-item-choice")).toBeNull()
+        const panel = await openEditor("Café")
+        expect((within(panel).getByLabelText("Código de barras") as HTMLInputElement).readOnly).toBe(false)
+    })
+})

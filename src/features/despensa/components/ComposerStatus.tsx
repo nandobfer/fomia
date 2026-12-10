@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { AlertTriangle, Loader2, RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PANTRY_MESSAGES } from "../constants"
@@ -32,8 +33,8 @@ export function ComposerReadError({ disabled, onRetry }: { disabled: boolean; on
     )
 }
 
-/** Aviso fixo no topo do envio (nenhum item identificado ou agente indisponível). */
-export function ComposerNotice({ children }: { children: string }) {
+/** Aviso fixo no topo do envio (nenhum item identificado, agente indisponível ou produto escaneado aguardando). */
+export function ComposerNotice({ children }: { children: ReactNode }) {
     return (
         <p role="status" className="border-b border-warning/40 bg-warning/10 px-4 py-3 text-sm">
             {children}

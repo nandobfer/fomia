@@ -30,6 +30,10 @@ export const fakeApi = {
             return ok(fakeApiState.submission)
         }
         if (url.startsWith("/despensa/agente/disponibilidade")) return ok({ disponivel: fakeApiState.available })
+        if (url.startsWith("/despensa/itens?codigo=")) {
+            const codigo = new URLSearchParams(url.split("?")[1]).get("codigo")
+            return ok(fakeApiState.items.filter((item) => item.codigoBarras === codigo))
+        }
         if (url.startsWith("/despensa/itens")) return ok(fakeApiState.items)
         if (url.startsWith("/despensa/categorias")) return ok(fakeApiState.categories)
         throw new Error(`GET ${url} sem resposta no teste`)
@@ -38,6 +42,15 @@ export const fakeApi = {
         fakeApiState.calls.push({ method: "post", url, body })
         if (url === "/despensa/envio/ler") return ok({ ...fakeApiState.submission, status: "processando" })
         if (url === "/despensa/envio/salvar") return ok({ criados: 1, somados: 0 })
+        if (url === "/despensa/envio") return ok(fakeApiState.submission ?? { id: "s1", revisao: 0, status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, escaneado: null })
+        if (url.endsWith("/adicionar")) {
+            const id = url.split("/")[3]
+            const item = fakeApiState.items.find((row) => row.id === id)
+            if (!item) throw Object.assign(new Error("404"), { isAxiosError: true, response: { status: 404, data: { success: false, error: "Item não encontrado" } } })
+            const { embalagens } = body as { embalagens: number }
+            item.quantidade += embalagens
+            return ok(item)
+        }
         if (url === "/despensa/envio/fotos") {
             await fakeApiState.uploadGate
             return ok(fakeApiState.submission)
@@ -96,4 +109,4 @@ export const pantryItem = (overrides: Partial<PantryItemDto> = {}): PantryItemDt
     ...overrides,
 })
 
-export const submissionDto = (overrides: Partial<PantrySubmissionDto> = {}): PantrySubmissionDto => ({ id: "s1", revisao: 3, status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, ...overrides })
+export const submissionDto = (overrides: Partial<PantrySubmissionDto> = {}): PantrySubmissionDto => ({ id: "s1", revisao: 3, status: "rascunho", texto: "", fotos: [], propostas: [], semItens: false, erro: null, escaneado: null, ...overrides })

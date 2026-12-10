@@ -13,6 +13,8 @@ interface ReviewItemSheetProps {
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
     categorySuggestions: readonly string[]
+    /** Código do produto escaneado quando este é o item marcado (o campo fica só de leitura). */
+    scannedCode?: string | null
     disabled?: boolean
     onChange: (next: ReviewDraft) => void
     onRemove: () => void
@@ -24,7 +26,7 @@ interface ReviewItemSheetProps {
 const FOOTER_BUTTON = "h-11 w-full sm:w-auto md:h-9"
 
 /** Edição completa de um item da conferência: tela cheia no celular, janela a partir de `md`. Cada mudança vale na hora. */
-export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, disabled, onChange, onRemove, onClose, returnFocus }: ReviewItemSheetProps) {
+export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, scannedCode = null, disabled, onChange, onRemove, onClose, returnFocus }: ReviewItemSheetProps) {
     return (
         <ResponsivePanel
             open={item !== null}
@@ -46,7 +48,7 @@ export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions
                 </>
             }
         >
-            {item && <ReviewItemEditor item={item} photos={photos} mergeTarget={mergeTarget} categorySuggestions={categorySuggestions} disabled={disabled} onChange={onChange} />}
+            {item && <ReviewItemEditor item={item} photos={photos} mergeTarget={mergeTarget} categorySuggestions={categorySuggestions} scannedCode={scannedCode} disabled={disabled} onChange={onChange} />}
         </ResponsivePanel>
     )
 }
