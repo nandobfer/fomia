@@ -192,7 +192,8 @@ describe("Escaneador", () => {
         fireEvent.click(screen.getByRole("button", { name: `Continuar o produto ${CODIGO}` }))
         expect(onSwitch).toHaveBeenCalledWith(CODIGO)
         fireEvent.click(screen.getByRole("button", { name: `Descartar as fotos do produto ${CODIGO}` }))
-        expect(fakeApiState.calls).toEqual([])
+        // Nada muda antes de confirmar (a leitura da configuração da câmera não conta).
+        expect(fakeApiState.calls.filter((call) => call.method !== "get")).toEqual([])
         fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Descartar" }))
         await waitFor(() => expect(fakeApiState.calls).toContainEqual({ method: "delete", url: "/despensa/envio/escaneado?id=s1&revisao=4" }))
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())

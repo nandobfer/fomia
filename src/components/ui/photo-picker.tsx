@@ -6,6 +6,7 @@ import { Camera, ImageIcon, ImagePlus, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CameraCapture } from "@/components/ui/camera-capture"
 import { cameraSupportError } from "@/lib/camera"
+import type { CameraSubject, CameraVisionConfig } from "@/lib/camera-vision/models"
 import { cn } from "@/lib/utils"
 
 /**
@@ -41,6 +42,10 @@ interface PhotoPickerProps {
     cameraLabel?: string
     removeLabel?: (name: string) => string
     className?: string
+    /** O que a câmera fotografa (a nota tenta endireitar). */
+    cameraSubject?: CameraSubject
+    /** Reconhecimento na câmera; sem ele, foto manual da área visível. */
+    cameraVision?: CameraVisionConfig | null
 }
 
 const EXTENSION_TYPES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif" }
@@ -77,6 +82,8 @@ interface PhotoInputsOptions {
     onReject?: (file: File, reason: PhotoRejection) => void
     galleryLabel?: string
     cameraLabel?: string
+    cameraSubject?: CameraSubject
+    cameraVision?: CameraVisionConfig | null
 }
 
 /**
@@ -87,7 +94,7 @@ interface PhotoInputsOptions {
  * não escolhe a lente no Android (o app de câmera reabre na última usada). Sem `getUserMedia` ou fora de HTTPS, e no
  * botão "Usar câmera do aparelho" da câmera própria, o input nativo continua sendo a reserva.
  */
-export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera" }: PhotoInputsOptions): { openGallery: () => void; openCamera: (returnFocus?: () => HTMLElement | null) => void; inputs: ReactNode } {
+export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera", cameraSubject = "produto", cameraVision = null }: PhotoInputsOptions): { openGallery: () => void; openCamera: (returnFocus?: () => HTMLElement | null) => void; inputs: ReactNode } {
     const gallery = useRef<HTMLInputElement>(null)
     const camera = useRef<HTMLInputElement>(null)
     const [cameraOpen, setCameraOpen] = useState(false)
@@ -132,6 +139,8 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
                     open={cameraOpen}
                     label={label}
                     maxBytes={maxBytes}
+                    subject={cameraSubject}
+                    vision={cameraVision}
                     onCapture={(file) => {
                         setCameraOpen(false)
                         deliver([file])
@@ -151,10 +160,10 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
 /** Altura de toque dos botões: 44 px no celular, compacta a partir de `md`. */
 export const PHOTO_PICKER_BUTTON_CLASS = "h-11 md:h-8"
 
-export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className }: PhotoPickerProps) {
+export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className, cameraSubject, cameraVision }: PhotoPickerProps) {
     const id = useId()
     const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
-    const { openGallery, openCamera, inputs } = usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel, cameraLabel })
+    const { openGallery, openCamera, inputs } = usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel, cameraLabel, cameraSubject, cameraVision })
 
     return (
         <div className={cn("flex flex-col gap-3", className)}>

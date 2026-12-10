@@ -13,6 +13,7 @@ import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/compon
 import { Textarea } from "@/components/ui/textarea"
 import { withBasePath } from "@/lib/base-path"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_TEXT_MAX_LENGTH, type PantryPhotoKind } from "../constants"
+import { useCameraVisionSettings } from "../hooks/useCameraVisionSettings"
 import { useCancelPantrySubmission, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
 import { browserShows, usePhotoUploadQueue } from "../hooks/usePhotoUploadQueue"
 import { PANTRY_SCANNER_HREF } from "../scanner/routes"
@@ -55,6 +56,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
     const removePhoto = useRemovePantryPhoto()
     const read = useReadPantrySubmission()
     const cancel = useCancelPantrySubmission()
+    const cameraVision = useCameraVisionSettings()
 
     const status = submission?.status ?? "rascunho"
     const processing = status === "processando" || read.isPending
@@ -91,6 +93,8 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
             maxBytes={PANTRY_PHOTO_MAX_BYTES}
             photos={pickerItems(tipo)}
             disabled={locked}
+            cameraSubject={tipo === "nota" ? "nota" : "produto"}
+            cameraVision={cameraVision}
             onAdd={(files) => upload(files, tipo)}
             onRemove={(photoId) => removePhoto.mutate(photoId)}
             onReject={rejectPhoto}
@@ -144,7 +148,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
                                 />
                             </div>
                             <Collapse show={!expanded} className="-mt-3 pt-3">
-                                <ComposerCompact summary={summary} disabled={locked} onAdd={upload} onReject={rejectPhoto} />
+                                <ComposerCompact summary={summary} disabled={locked} cameraVision={cameraVision} onAdd={upload} onReject={rejectPhoto} />
                             </Collapse>
                             {/* Expandir/recolher abre e fecha a altura; com movimento reduzido, troca na hora (`Collapse`). */}
                             <Collapse show={expanded} className="flex flex-col gap-5" testId="composer-expanded">

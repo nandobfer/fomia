@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Collapse } from "@/components/motion/Collapse"
 import { TextSwap } from "@/components/motion/PresenceSwap"
 import type { PhotoRejection } from "@/components/ui/photo-picker"
+import type { CameraVisionConfig } from "@/lib/camera-vision/models"
 import type { PantryPhotoKind } from "../constants"
 import { PANTRY_SCANNER_HREF } from "../scanner/routes"
 import { PhotoSourceMenu } from "./PhotoSourceMenu"
@@ -21,6 +22,8 @@ export function draftSummary({ photos, hasText, uploading }: { photos: number; h
 interface ComposerCompactProps {
     summary: string | null
     disabled: boolean
+    /** Reconhecimento da câmera (Integrações › Agentes › Câmera da foto); `null` desligado. */
+    cameraVision?: CameraVisionConfig | null
     onAdd: (files: File[], tipo: PantryPhotoKind) => void
     onReject: (file: File, reason: PhotoRejection) => void
 }
@@ -30,12 +33,12 @@ interface ComposerCompactProps {
  * o Escaneador fica numa linha própria (três botões em 360 px cortariam "Nota fiscal"); a partir de `sm`, na mesma
  * linha. Ele nunca fica desabilitado: produtos já cadastrados se adicionam mesmo sem o agente.
  */
-export function ComposerCompact({ summary, disabled, onAdd, onReject }: ComposerCompactProps) {
+export function ComposerCompact({ summary, disabled, cameraVision = null, onAdd, onReject }: ComposerCompactProps) {
     return (
         <div className="flex flex-col gap-2">
             <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-                <PhotoSourceMenu label="Nota fiscal" section="Nota fiscal" icon={<ReceiptText className="h-4 w-4" aria-hidden />} disabled={disabled} onAdd={(files) => onAdd(files, "nota")} onReject={onReject} />
-                <PhotoSourceMenu label="Embalagem" section="Embalagens" icon={<Package className="h-4 w-4" aria-hidden />} disabled={disabled} onAdd={(files) => onAdd(files, "embalagem")} onReject={onReject} />
+                <PhotoSourceMenu label="Nota fiscal" section="Nota fiscal" icon={<ReceiptText className="h-4 w-4" aria-hidden />} disabled={disabled} cameraSubject="nota" cameraVision={cameraVision} onAdd={(files) => onAdd(files, "nota")} onReject={onReject} />
+                <PhotoSourceMenu label="Embalagem" section="Embalagens" icon={<Package className="h-4 w-4" aria-hidden />} disabled={disabled} cameraSubject="produto" cameraVision={cameraVision} onAdd={(files) => onAdd(files, "embalagem")} onReject={onReject} />
                 <Button asChild variant="outline" className="h-11 basis-full sm:basis-auto sm:flex-1 md:h-9">
                     <Link href={PANTRY_SCANNER_HREF}>
                         <ScanBarcode className="h-4 w-4" aria-hidden />

@@ -2,7 +2,8 @@
 
 ## Estado
 
-**Implementado** (FOM-1; tela redesenhada mobile first no FOM-2; escaneador de código de barras no FOM-5). Cada pessoa
+**Implementado** (FOM-1; tela redesenhada mobile first no FOM-2; escaneador de código de barras no FOM-5; câmera da foto
+que reconhece o produto ou a nota e fotografa sozinha no FOM-8). Cada pessoa
 tem a própria lista de alimentos. Todo item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela
 **Conferência**. Não há cadastro manual. O **Escaneador** soma embalagens a um item já cadastrado pelo código de
 barras, ou leva um produto novo pelo mesmo envio e conferência.
@@ -37,6 +38,11 @@ barras, ou leva um produto novo pelo mesmo envio e conferência.
   foto (FOM-6, FOM-7), as funções de câmera compartilhadas com o escaneador (`cameraSupportError`, `cameraErrorOf`) e
   as da foto (`openCameraStream`, `cameraControls`, constraints de foco e zoom, geometria da prévia). Ver "Câmera da
   foto" abaixo.
+- `src/lib/camera-vision/` e `src/components/ui/camera/use-camera-vision.ts`, `use-auto-capture.ts`,
+  `camera-highlight.tsx`, `camera-shutter.tsx`: o reconhecimento no aparelho (FOM-8). Ver "Reconhecimento na câmera
+  da foto" abaixo. `public/vendor/mediapipe/`: WASM e modelos servidos pelo app.
+- `src/features/despensa/camera-vision.ts`, `server/camera-vision-settings.ts`, `components/CameraVisionTab.tsx` e
+  `hooks/useCameraVisionSettings.ts`: a configuração do reconhecimento (aba "Câmera da foto" do hub Agentes).
 - `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
   partir de `md`).
 - `src/lib/db/models/PantryItem.ts` (`pantry_items`) e `PantrySubmission.ts` (`pantry_submissions`).
@@ -389,7 +395,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   `ResponsivePanel`): o primeiro toque na tela de origem já chega ao controle.
 - **Resposta atrasada:** a câmera que responde depois de a abertura ter sido fechada é parada e nunca vai para o
   vídeo.
-- **Foto = tela:** a foto é o enquadramento da prévia: o recorte visível do quadro (`visibleFrameRect`: o cover
+- **Foto = tela:** sem objeto reconhecido (ou com o reconhecimento desligado; ver FOM-8 abaixo), a foto é o
+  enquadramento da prévia: o recorte visível do quadro (`visibleFrameRect`: o cover
   centralizado e, com zoom digital, a parte ampliada; o zoom do sensor já chega no quadro) desenhado em pixels
   nativos, sem ampliar, para manter a maior resolução possível daquele enquadramento. Esse recorte vira JPEG (qualidade 0,9; refeito em 0,75 se passar do limite de tamanho) chamado
   `camera-<timestamp>.jpg`, entra pela mesma triagem (`screenPhotos`) e pelo mesmo `onAdd` da Galeria, e o diálogo
@@ -402,6 +409,106 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   "Nenhuma câmera encontrada.", "Não foi possível abrir a câmera." ou, quando o stream abre mas o vídeo não
   reproduz, "Não foi possível mostrar a imagem da câmera."), os tracks param e aparecem **"Tentar novamente"** e
   **"Usar câmera do aparelho"** (fecha e abre o input nativo).
+
+### Reconhecimento na câmera da foto (FOM-8)
+
+- **O que faz:** com o reconhecimento ligado, a câmera da foto reconhece **no aparelho** o objeto sob a mira, o
+  destaca, tira a foto sozinha quando o enquadramento está bom e salva **só o objeto** com margem. Nada é enviado
+  antes da foto. O botão "Tirar foto" continua disponível. Continua uma foto por abertura: a câmera fecha depois da
+  foto (decisão D2).
+- **Modo da foto (`subject`):** `nota` na seção Nota fiscal (envio expandido e atalho do envio fechado); `produto` em
+  Embalagens e no produto desconhecido do escaneador (Embalagem e Rótulo; a tabela nutricional de perto entra como
+  foto de perto). O modo só muda o recorte: a nota tenta os 4 cantos para endireitar.
+- **Modelo:** MediaPipe Interactive Segmenter (`@mediapipe/tasks-vision` 1.3.0, Apache 2.0), com o centro da mira
+  como ponto: isola o objeto sem depender de classe (caixa, pacote, sachê, lata, nota). Dois modelos, escolhidos na
+  aba **"Câmera da foto"** de **Integrações › Agentes** (decisão D1):
+  - **MagicTouch clássico** (`magic-touch`, `InteractiveSegmenterLegacy` + `magic_touch.tflite`, 6,2 MB), o padrão:
+    um passo por quadro, máscara 0/1;
+  - **Interactive Segmenter** (`interactive-segmentation`, `InteractiveSegmenter` + `interactive_segmentation.task`,
+    30,5 MB): `setImage` + `segment` a cada quadro, bem mais lento; deixa o fundo em ~0,4–0,6 e o objeto em 1.
+  Os dois baixam também o WASM (`vision_wasm_module_internal`, 15 MB). Tudo fica em `public/vendor/mediapipe/`
+  (decisão D3), com cache `public, max-age=31536000, immutable` (`next.config.ts`): o WASM numa pasta com a versão e
+  cada modelo com o começo do SHA-256 no nome. Teste confere o WASM contra o pacote instalado e os modelos contra o
+  SHA-256 do catálogo (`src/lib/camera-vision/models.ts`). Atualizou o pacote: troque a pasta e os arquivos.
+- **Configuração:** `ai_feature_settings`, chave `camera-visao`, `{ enabled, model }` (padrão: ligado,
+  `magic-touch`), gravada pela central (`persistAgentSettings`: auditoria `FeatureIA` e o aviso ao app). Sem provedor
+  de IA e sem `defineAiAgent`: o modelo roda no aparelho. A aba usa a mesma escolha visual dos provedores
+  (`AiProviderTabs` com as opções dos modelos, nome e tamanho do download) e o interruptor **Ligado**. Sem
+  `integrations.edit` (a página abre com `integrations.view`), a aba fica **somente leitura**: campos desabilitados,
+  sem Desfazer/Salvar e o aviso "Somente leitura: alterar esta configuração exige a permissão de editar
+  integrações." (o `PUT` continua recusando com 403). A câmera lê
+  `GET /api/despensa/camera` (`pantry.use`, só `{ vision: { model } | null }`) pelo `useCameraVisionSettings`; sem
+  resposta, desligado ou falha, a câmera abre sem reconhecimento.
+- **Carga:** o motor entra por `import()` só quando a câmera abre, num **Web Worker** de módulo (a inferência fica
+  fora da thread da página; é do navegador, não um worker de servidor). O carregador do MediaPipe usa `self.import`
+  no worker de módulo e apaga a fábrica depois de cada tarefa, por isso cada worker roda **um** delegado: começa na
+  **GPU**; se ela falhar (inclusive a máscara toda zerada no aquecimento, visto no modelo novo com GPU emulada) ou se
+  os quadros reais passarem de 300 ms (mediana de 3, depois do primeiro; um quadro acima de 1,5 s já decide), um
+  worker novo na **CPU** assume e o antigo termina o quadro em análise. Tempo máximo de carga: 20 s (clássico) ou
+  60 s (novo). Um motor por modelo por sessão da página, reaproveitado entre aberturas, com **no máximo uma
+  análise em andamento** entre todas elas: fechar e reabrir com uma análise pendente descarta os quadros da nova
+  abertura (bitmap fechado, resposta `null`, sem contar como falha) até a pendente responder; nada se acumula no
+  worker.
+- **Laço** (`useCameraVision`): com a câmera mostrando quadros, a **área visível** (`visibleFrameRect`: cover e
+  zoom digital já descontados) é copiada em resolução cheia (`createImageBitmap`) e, dessa cópia, sai a reduzida
+  (lado maior de 320 px) que vai ao worker: o modelo e a foto veem o mesmo quadro. Uma análise por vez e no máximo
+  a cada 66 ms (`requestVideoFrameCallback`, senão `requestAnimationFrame`): quadros que chegam com outro em análise
+  são descartados. A cópia cheia acompanha o resultado (`frame.source`); ficam abertas só as das duas últimas
+  análises, e todas fecham ao fechar a câmera. Pausa na captura, na pinça (e até o fator de zoom sumir) e com a aba
+  oculta. O worker guarda os tons do quadro anterior e cada observação traz o **movimento do conteúdo**
+  (`frameMotion`, em meia resolução e **só nos pixels com detalhe** — contraste local ≥ 24 em um dos dois quadros —,
+  por menor que seja o detalhe, para o papel liso não diluir um traço ou poucas linhas de texto). Sempre busca o
+  deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando toda estrutura acima do
+  ruído (contraste local ≥ 6, inclusive transições suaves como as pontas graduais de um traço) e a vizinhança 3×3
+  dela pelo **erro quadrático médio descontada a variação uniforme de brilho** (a média da diferença com sinal, para a
+  exposição automática oscilando não favorecer nenhum deslocamento), que guarda toda diferença coerente mesmo
+  pequena, sobre o **mesmo conjunto de
+  amostras** em todos os deslocamentos (fora do quadro vale o pixel da borda mais próximo, a borda estendida), para
+  nenhum deslocamento ganhar por descartar amostras e o detalhe junto da borda continuar na decisão. Entre
+  alinhamentos equivalentes (erro até o melhor × (1 + 10% + 4/√N), com N amostras, pela
+  flutuação do ruído), vale o menor deslocamento, para que o tremor numa textura repetitiva (faixas) não vire um
+  deslocamento grande. Se esse deslocamento for de 2 px ou mais (4 px do quadro analisado), o movimento vale 255
+  (andou); senão (parado ou tremor), vale a diferença média dos tons (0–255) nos pixels com detalhe **depois de
+  alinhar** por ele, para o tremor numa textura de alto contraste não contar como movimento (uma mudança de exposição
+  de 14 tons dá 14, abaixo do limite). Sem nenhum pixel com detalhe, o movimento é inconclusivo e a foto de perto não
+  conta como parada.
+  Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
+- **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
+  centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
+  Cobertura ≥ 90% = **foto de perto** (vale a área visível inteira). Na nota: casca convexa reduzida a 4 cantos,
+  aceitos só com ângulos entre 45° e 135°, nenhum lado menor que 10% do maior e área até 10% diferente da do objeto;
+  senão, recorte retangular. Nitidez (variância do Laplaciano ≥ 40) e exposição (média entre 40 e 215, até 15% de
+  pixels estourados) medidas no recorte do objeto (`quality.ts`).
+- **Destaque** (`CameraHighlight`): borda `primary` com brilho e pulso sobre o retângulo (suavizado entre quadros,
+  média exponencial 0,5) e o resto escurecido e desfocado por quatro faixas (`bg-black/40` + `backdrop-blur-sm`), em
+  percentual da prévia. A borda anda por mola entre as análises; com movimento reduzido, vai direto e não pulsa. Não
+  intercepta toques. Leitor de tela: "Produto reconhecido", "Nota reconhecida" e "Foto em instantes".
+- **Disparo automático** (`autoCaptureStep`, puro; `useAutoCapture`): objeto parado (IoU ≥ 0,9 com a análise
+  anterior; na **foto de perto**, cujo retângulo é sempre a tela inteira, parado = movimento do conteúdo ≤ 20, para
+  não disparar deslizando pela nota comprida), retângulo entre 30% e 85% da área visível sem encostar na borda (ou
+  foto de perto), nítido e com exposição aceitável por **600 ms seguidos**: o anel de contagem em volta do disparo
+  enche nesse tempo (animação) e volta a zero se algo cair. A foto **só sai numa análise nova** que completa os
+  600 ms (o fim do anel sem resultado novo não dispara: o objeto pode ter saído depois da última análise), com
+  `navigator.vibrate(30)`, e é recortada **do próprio quadro analisado** (a cópia cheia), nunca do vídeo ao vivo:
+  o retângulo sempre corresponde à imagem salva. Análise que chega mais de 1 s depois de o quadro ser copiado não
+  conta para a janela nem dispara. Lacuna entre duas análises maior que 1 s recomeça a
+  janela (modelos mais lentos que isso não disparam sozinhos; o manual continua). A pinça (e o ajuste do zoom até
+  o fator sumir) e a captura suspendem o automático: a contagem some na hora e só recomeça, do zero, com duas
+  análises da nova escala. Depois de um disparo, o automático desarma até o objeto sumir da mira por 400 ms ou a mira
+  passar para outro objeto (IoU < 0,3): uma foto que falhou não é repetida em sequência.
+- **Botão manual:** discreto (menor e translúcido) enquanto há objeto reconhecido; volta ao destaque 4 s sem
+  reconhecimento ou sem modelo. Usa o objeto e o quadro da última análise se ela tiver até 500 ms **e reconheceu um
+  objeto**; senão (inclusive com análise recente sem objeto), a área visível do vídeo ao vivo no momento do toque.
+- **Recorte** (`captureTarget`, puro): sem objeto ou de perto, a área visível; com objeto, o retângulo com 6% de
+  margem de cada lado em pixels do quadro cheio; na nota com 4 cantos, os cantos (2% de margem) endireitados por
+  homografia e amostragem bilinear (`perspective.ts`) no tamanho do maior de cada par de lados. Mesmo JPEG, nome,
+  triagem e limite de tamanho da foto manual. Sem fundo transparente.
+- **Reserva:** sem Worker, `createImageBitmap` ou `OffscreenCanvas`, com falha ou demora na carga, a câmera funciona
+  como na FOM-7 (manual, área visível), sem mensagem de erro. Enquanto o modelo carrega, um aviso discreto acima do
+  disparo diz "Preparando reconhecimento…" e nada fica bloqueado.
+- **Medido no spike** (Chromium sem GPU, GPU emulada em software): clássico carrega em ~6 s e analisa um quadro em
+  ~110–170 ms na CPU (2,2 s na GPU emulada, trocada pela CPU sozinha); o modelo novo leva ~4,3 s por quadro na CPU e
+  devolve máscara zerada na GPU emulada. Tempos em celular real ficam na conferência visual abaixo.
 
 ### Conferência (`ReviewPanel`)
 
@@ -501,6 +608,11 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   movimento/zoom bloqueado e a câmera comum permitida; toque e pinça ao lado do disparo e o primeiro toque na
   despensa durante o fade de saída; pinça suave (zoom do sensor e digital), fator visível, duplo toque em 1× e a
   página sem zoom nem rolagem; a foto com o mesmo enquadramento da tela, inclusive com zoom; movimento reduzido.
+- (FOM-8, reconhecimento) **em aparelho real** (Chrome Android e iOS Safari): tempo de carga e por quadro dos dois
+  modelos e o delegado escolhido; destaque acompanhando a embalagem sem tremer; foto automática só com a embalagem e
+  margem; nota destacada, capturada e endireitada; tabela nutricional de perto; fruta/granel pelo botão manual;
+  limiares de nitidez e exposição com luz real; modelo sem suporte (WebView, iOS antigo) caindo na câmera da FOM-7;
+  um envio real com as fotos recortadas lido pelo Agente de Despensa; a aba "Câmera da foto" nos modos Claro e Escuro.
 
 ## Escaneador (FOM-5)
 
@@ -681,6 +793,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 | `DELETE` | `/api/despensa/envio/escaneado` | Descartar só as fotos do produto escaneado (`?id=&revisao=`) |
 | `GET` | `/api/despensa/agente/disponibilidade` | `{ disponivel }` para a tela |
 | `GET`, `PUT` | `/api/despensa/agente` | Configuração do agente |
+| `GET` | `/api/despensa/camera` | Reconhecimento da câmera para a tela (`pantry.use`): `{ vision: { model } \| null }` |
+| `GET`, `PUT` | `/api/despensa/camera/configuracao` | Configuração do reconhecimento (`integrations.view` / `integrations.edit`) |
 
 ## Testes
 
@@ -702,12 +816,34 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     divergente) e a busca por código;
   - `despensa-scanner.test.ts`: códigos lidos e digitados, bloqueio de repetição, situação e etapa do envio e o
     hash do `.wasm`;
-  - `despensa-permission.test.ts`: migração única e seed.
+  - `despensa-permission.test.ts`: migração única e seed;
+  - `despensa-camera-vision-settings.test.ts`: padrão, gravação pela central, desligado, modelo inválido e as
+    permissões das duas rotas.
 - `__tests__/lib/`:
   - `camera-frame.test.ts`: recorte visível (cover e zoom digital) e ponto tela → quadro;
   - `camera-controls.test.ts`: capacidades do track, constraints de foco (contínuo antes do single-shot, região
     padrão no centro) e zoom com e sem suporte, lente e pedido de zoom da foto, plataformas com e sem rotação
-    conhecida.
+    conhecida;
+  - `camera-vision-region.test.ts`: componente sob a mira, centro fora, cobertura, borda, foto de perto, cantos
+    (aceitos e recusados) e o limiar adaptativo;
+  - `camera-vision-quality.test.ts`: nitidez, exposição e movimento do conteúdo (inclusive texto esparso sobre papel
+    liso, um traço só abaixo de 0,5% do quadro, traço de pontas graduais com ruído, faixas paradas com a exposição
+    mudando num quadro pequeno e quadro sem detalhe inconclusivo);
+  - `camera-vision-framing.test.ts`: regras de enquadramento, IoU, suavização e o disparo automático (contagem,
+    queda, só com análise nova, análise velha, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
+  - `camera-vision-pipeline.test.ts`: da análise do worker (`analyzeFrame` com o quadro anterior, ruído do sensor
+    pseudoaleatório) à decisão, com uma nota de perto de texto esparso, um traço só (menos de 0,5% de detalhe), um
+    traço fino e comprido (84×1 px), um traço longo de baixo contraste (200×1 px, tom 140) e um traço longo de pontas
+    graduais, cada um deslizando (não dispara) e parado (dispara); embalagens com faixas regulares de médio e de alto
+    contraste com tremor de 2 px (dispara) e com deslocamento real (não dispara); e uma embalagem alta com faixas de
+    alto contraste e a exposição oscilando 14 tons, parada (dispara) e deslizando (não dispara); e o traço fino de
+    84×1 px junto à borda (linha y=3), parado (dispara) e deslizando (não dispara); e uma embalagem com detalhe só na
+    borda (linha na coluna x=3 e degradê no topo) e a exposição oscilando 14 tons, parada (dispara) e com a linha
+    andando (não dispara);
+  - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
+    lenta trocada pela CPU e GPU que falha ao carregar;
+  - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
+    delegado e o hash do WASM e dos modelos.
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);
   - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no
@@ -737,6 +873,16 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `motion-helpers.test.tsx`: `Collapse`, `PresenceSwap`, `TextSwap`, `AnimatedDetails`, `useShake` e `usePulse` nos
     dois modos de movimento;
   - `pantry-agent-tab.test.tsx`;
+  - `camera-vision.test.tsx` (segmentador mockado): destaque, foto automática recortada com vibração, sem repetir,
+    mal enquadrado sem disparo, manual com e sem objeto (na mesma abertura, depois de o destaque sumir com análises
+    recentes sem objeto, a foto sai do vídeo de agora), foto de perto (parada e deslizando), foto saída do próprio quadro
+    analisado, cópias cheias fechadas, análise que completaria a janela mas chega mais de 1 s depois do
+    quadro (cancela, sem vibração nem JPEG), análise atrasada além
+    do anel, pinça depois do anel, nota endireitada, pausa na captura e na pinça, movimento reduzido, carregando, sem
+    suporte, falhas seguidas e sem configuração;
+  - `camera-vision-tab.test.tsx`: aba "Câmera da foto" (modelos, salvar, desligado, erro e somente leitura);
+  - `despensa-camera-vision-wiring.test.tsx`: o modelo de `GET /despensa/camera` chegando ao motor pelos atalhos do
+    envio fechado, pelo envio expandido e pelo produto desconhecido; cantos só na Nota fiscal; desligado sem carga;
   - `despensa-scanner.test.tsx`: escaneador com câmera e decodificador simulados (overlay, cadastrado, 404,
     desconhecido, retomada, descarte, conferência no painel, repetição, câmera desligada, erros e "Digitar código").
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos
