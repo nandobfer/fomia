@@ -24,12 +24,24 @@ export function cameraSupportError(): CameraError | null {
 }
 
 /**
- * Constraints da foto: a câmera traseira (`exact` na primeira tentativa, `ideal` na reserva) e a maior resolução que o
- * aparelho suportar até 4K, para a nota fiscal ficar legível. Com `zoom`, pede também o acesso ao zoom do sensor: no
- * Chromium, sem esse pedido (permissão PTZ), o `getCapabilities()` não expõe o zoom.
+ * Resolução pedida: a foto quer o máximo até 4K (nota fiscal legível); o leitor de código de barras, 1080p (pixels
+ * suficientes por barra sem pesar no decodificador em WASM do iOS). Sem pedido, o Chrome entrega ~640×480.
  */
-export function photoConstraints(lens: "exact" | "ideal" = "exact", zoom = false): MediaStreamConstraints {
-    const video: MediaTrackConstraints & { zoom?: boolean } = { facingMode: { [lens]: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }
+export const CAMERA_RESOLUTION = {
+    photo: { width: 3840, height: 2160 },
+    scanner: { width: 1920, height: 1080 },
+} as const
+
+export type CameraResolution = keyof typeof CAMERA_RESOLUTION
+
+/**
+ * Constraints da câmera traseira (`exact` na primeira tentativa, `ideal` na reserva) na resolução pedida (padrão: a da
+ * foto). Com `zoom`, pede também o acesso ao zoom do sensor: no Chromium, sem esse pedido (permissão PTZ), o
+ * `getCapabilities()` não expõe o zoom.
+ */
+export function photoConstraints(lens: "exact" | "ideal" = "exact", zoom = false, resolution: CameraResolution = "photo"): MediaStreamConstraints {
+    const { width, height } = CAMERA_RESOLUTION[resolution]
+    const video: MediaTrackConstraints & { zoom?: boolean } = { facingMode: { [lens]: "environment" }, width: { ideal: width }, height: { ideal: height } }
     if (zoom) video.zoom = true
     return { video, audio: false }
 }
@@ -74,7 +86,7 @@ function zoomConstraintSupported(): boolean {
 const cancelled = () => new DOMException("A abertura da câmera foi cancelada.", "AbortError")
 
 /**
- * Abre a câmera traseira da foto. Primeiro exige a lente (`exact`): com `ideal`, o navegador pesa a lente junto com a
+ * Abre a câmera traseira (da foto ou, com `resolution: "scanner"`, do leitor de código de barras). Primeiro exige a lente (`exact`): com `ideal`, o navegador pesa a lente junto com a
  * resolução e pode entregar a frontal quando ela chega mais perto de 4K. Sem traseira (webcam do desktop, aparelho de
  * uma câmera só, navegador sem `facingMode`), relaxa para `ideal` e recebe a câmera que houver. Quando o navegador
  * conhece o `zoom`, cada tentativa pede também o acesso ao zoom do sensor; se esse pedido for recusado (inclusive o
@@ -82,18 +94,18 @@ const cancelled = () => new DOMException("A abertura da câmera foi cancelada.",
  * `stillWanted` é consultado antes de cada nova tentativa: se quem pediu já desistiu (fechou), não chama o
  * `getUserMedia` de novo (nem pedido de permissão, nem câmera acesa) e rejeita com `AbortError`.
  */
-export async function openCameraStream(stillWanted: () => boolean = () => true): Promise<MediaStream> {
+export async function openCameraStream(stillWanted: () => boolean = () => true, { resolution = "photo" }: { resolution?: CameraResolution } = {}): Promise<MediaStream> {
     const withZoom = zoomConstraintSupported()
     const open = async (lens: "exact" | "ideal") => {
         if (withZoom) {
             try {
-                return await navigator.mediaDevices.getUserMedia(photoConstraints(lens, true))
+                return await navigator.mediaDevices.getUserMedia(photoConstraints(lens, true, resolution))
             } catch (error) {
                 if (!(await retryWithoutZoom(error))) throw error
                 if (!stillWanted()) throw cancelled()
             }
         }
-        return navigator.mediaDevices.getUserMedia(photoConstraints(lens))
+        return navigator.mediaDevices.getUserMedia(photoConstraints(lens, false, resolution))
     }
     try {
         return await open("exact")
@@ -111,11 +123,19 @@ export interface ZoomRange {
     step: number
 }
 
-/** Controles que o track aceita: zoom do sensor, modos de foco e foco por ponto (`pointsOfInterest`). */
+/** Faixa da distância de foco manual (`getCapabilities().focusDistance`) e a distância atual, quando informada. */
+export interface FocusDistanceRange {
+    min: number
+    max: number
+    current: number | null
+}
+
+/** Controles que o track aceita: zoom do sensor, modos de foco, distância de foco e foco por ponto (`pointsOfInterest`). */
 export interface CameraControls {
     zoom: ZoomRange | null
     focusModes: string[]
     pointsOfInterest: boolean
+    focusDistance?: FocusDistanceRange | null
 }
 
 /** Ponto do quadro em coordenadas normalizadas (0–1), como o `pointsOfInterest` espera. */
@@ -125,9 +145,9 @@ export interface FramePoint {
 }
 
 /** Constraints da Image Capture que o `lib.dom` ainda não tipa. */
-type CameraConstraintSet = MediaTrackConstraintSet & { zoom?: number; focusMode?: string; pointsOfInterest?: FramePoint[] }
+type CameraConstraintSet = MediaTrackConstraintSet & { zoom?: number; focusMode?: string; focusDistance?: number; pointsOfInterest?: FramePoint[] }
 
-const NO_CONTROLS: CameraControls = { zoom: null, focusModes: [], pointsOfInterest: false }
+const NO_CONTROLS: CameraControls = { zoom: null, focusModes: [], pointsOfInterest: false, focusDistance: null }
 
 function safeRead<T extends object>(read: (() => T) | undefined): Record<string, unknown> {
     try {
@@ -152,7 +172,12 @@ export function cameraControls(track: MediaStreamTrack | null | undefined): Came
             : null
     const focusModes = Array.isArray(capabilities.focusMode) ? capabilities.focusMode.filter((mode): mode is string => typeof mode === "string") : []
     const pointsOfInterest = supported.pointsOfInterest === true || "pointsOfInterest" in settings
-    return { zoom, focusModes, pointsOfInterest }
+    const rawDistance = capabilities.focusDistance as { min?: unknown; max?: unknown } | undefined
+    const focusDistance =
+        rawDistance && isNumber(rawDistance.min) && isNumber(rawDistance.max) && rawDistance.max >= rawDistance.min
+            ? { min: rawDistance.min, max: rawDistance.max, current: isNumber(settings.focusDistance) ? settings.focusDistance : null }
+            : null
+    return { zoom, focusModes, pointsOfInterest, focusDistance }
 }
 
 /** Zoom dentro da faixa do sensor, arredondado pelo `step`. */
@@ -187,6 +212,22 @@ export function continuousFocusConstraints(controls: CameraControls): MediaTrack
     return controls.focusModes.includes("continuous") ? advanced({ focusMode: "continuous" }) : null
 }
 
+/**
+ * Reinício da busca de foco: o `manual` na distância atual (ou, sem ela, no máximo da faixa). No Android, o Chromium
+ * grava o contínuo sempre com o mesmo pedido ao Camera2 (reenviá-lo não faz nada) e não aplica o `single-shot` na
+ * prévia; trocar o modo de foco zera o algoritmo, então `manual` → `continuous` é o que de fato faz a câmera buscar o
+ * foco de novo. `null` sem `manual`, sem a faixa de distância ou sem contínuo para voltar.
+ */
+export function focusRestartConstraints(controls: CameraControls): MediaTrackConstraints | null {
+    const range = controls.focusDistance
+    if (!range || !controls.focusModes.includes("manual") || !controls.focusModes.includes("continuous")) return null
+    const distance = range.current !== null && range.current >= range.min && range.current <= range.max ? range.current : range.max
+    return advanced({ focusMode: "manual", focusDistance: distance })
+}
+
+/** Quanto tempo o `manual` fica antes de voltar ao contínuo: o bastante para chegar ao pedido repetido do sensor. */
+export const FOCUS_RESTART_MS = 150
+
 /** Ponto central do quadro: a região padrão de medição do foco contínuo. */
 export const CENTER_POINT: FramePoint = { x: 0.5, y: 0.5 }
 
@@ -202,23 +243,38 @@ export function defaultFocusRegionConstraints(controls: CameraControls): MediaTr
     return advanced({ focusMode: "continuous", pointsOfInterest: [{ ...CENTER_POINT }] })
 }
 
+/** Rotação (sentido horário) que leva o quadro do sensor ao quadro exibido. */
+export type SensorRotation = 0 | 90 | 180 | 270
+
 /**
- * Rotação entre o quadro exibido e o do sensor, quando dá para saber: o `pointsOfInterest` vai nos eixos do sensor (no
- * Android, o Chromium o passa direto para a região de medição do Camera2, sem girar). No Android e no ChromeOS o
- * quadro exibido já vem girado conforme a orientação do sensor (0°, 90°, 180° ou 270°), que a Web não expõe: um
- * quadro em pé serve tanto para 90° quanto para 270°, e o ponto poderia ir para o lado oposto. Nesses casos, `null`:
- * o toque só pede um novo ciclo do contínuo, sem prometer foco no ponto. Nas demais plataformas o quadro não é girado: 0.
+ * Rotação entre o quadro exibido e o do sensor: o `pointsOfInterest` vai nos eixos do sensor (no Android, o Chromium o
+ * passa direto para a região de medição do Camera2, sem girar). No Android o quadro exibido já vem girado pela
+ * orientação do sensor, que a Web não expõe: assume a traseira a 90° (quase todos os celulares; a 270° o ponto vai ao
+ * lado oposto, mas a busca de foco recomeça igual), descontando a rotação da tela. No ChromeOS não há orientação
+ * padrão confiável: `null` (o toque só reinicia a busca, sem ponto). Nas demais plataformas o quadro não é girado: 0.
  */
-export function knownSensorRotation({ platform, userAgent }: { platform: string; userAgent: string }): 0 | null {
-    if (/^(Android|Chrome OS|ChromeOS)$/i.test(platform) || /Android|CrOS/i.test(userAgent)) return null
-    return 0
+export function sensorRotation({ platform, userAgent, screenAngle }: { platform: string; userAgent: string; screenAngle: number }): SensorRotation | null {
+    if (/^(Chrome OS|ChromeOS)$/i.test(platform) || /CrOS/i.test(userAgent)) return null
+    if (!/^Android$/i.test(platform) && !/Android/i.test(userAgent)) return 0
+    const angle = Number.isFinite(screenAngle) ? Math.round(screenAngle / 90) * 90 : 0
+    return ((((90 - angle) % 360) + 360) % 360) as SensorRotation
 }
 
-/** `knownSensorRotation` do navegador atual. */
-export function deviceSensorRotation(): 0 | null {
+/** `sensorRotation` do navegador atual. */
+export function deviceSensorRotation(): SensorRotation | null {
     if (typeof navigator === "undefined") return null
     const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ""
-    return knownSensorRotation({ platform, userAgent: navigator.userAgent ?? "" })
+    const screenAngle = typeof screen === "undefined" ? 0 : (screen.orientation?.angle ?? 0)
+    return sensorRotation({ platform, userAgent: navigator.userAgent ?? "", screenAngle })
+}
+
+const unit = (value: number) => Math.min(1, Math.max(0, value))
+
+/** Ponto do quadro exibido nos eixos do sensor, desfazendo a rotação; limitado a [0,1]. */
+export function sensorPointOf(point: FramePoint, rotation: SensorRotation): FramePoint {
+    const { x, y } = point
+    const turned = rotation === 90 ? { x: y, y: 1 - x } : rotation === 180 ? { x: 1 - x, y: 1 - y } : rotation === 270 ? { x: 1 - y, y: x } : { x, y }
+    return { x: unit(turned.x), y: unit(turned.y) }
 }
 
 /** Aplica constraints sem deixar a falha subir: foco e zoom são melhorias, nunca impedem a foto. */

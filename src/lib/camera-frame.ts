@@ -42,6 +42,13 @@ export function visibleFrameRect({ videoWidth, videoHeight, viewWidth, viewHeigh
     return { x: (videoWidth - width) / 2, y: (videoHeight - height) / 2, width, height }
 }
 
+/** O centro de `box` (px do quadro) está dentro do retângulo visível. */
+export function frameRectContainsCenter(rect: FrameRect, box: FrameRect): boolean {
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    return cx >= rect.x && cx <= rect.x + rect.width && cy >= rect.y && cy <= rect.y + rect.height
+}
+
 const unit = (value: number) => Math.min(1, Math.max(0, value))
 
 /** Ponto tocado na prévia (px, relativo a ela) → ponto do quadro (0–1); `null` sem quadro. */

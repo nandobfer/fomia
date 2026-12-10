@@ -1,9 +1,15 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { CameraFocusRing } from "@/components/ui/camera/camera-focus-ring"
+import { CameraZoomBadge } from "@/components/ui/camera/camera-zoom-badge"
+import { useCameraGestures } from "@/components/ui/camera/use-camera-gestures"
+import { useCameraZoom } from "@/components/ui/camera/use-camera-zoom"
+import { useTapToFocus } from "@/components/ui/camera/use-tap-focus"
 import { isDeviceOffline, networkErrorMessage, OFFLINE_ERROR_MESSAGE } from "@/lib/api"
+import { visibleFrameRect } from "@/lib/camera-frame"
 import { CAMERA_ERROR_MESSAGES, useBarcodeScanner } from "../hooks/useBarcodeScanner"
 import { fetchItemByBarcode, usePantryAgentAvailability, usePantryCategories, usePantryItems, usePantrySubmission } from "../hooks/usePantry"
 import { scannedCode } from "../scanner/codes"
@@ -11,7 +17,7 @@ import { createScanGate } from "../scanner/scan-gate"
 import type { PantryItemDto } from "../types"
 import { ScannedItemSheet } from "./ScannedItemSheet"
 import { ScannedUnknownSheet } from "./ScannedUnknownSheet"
-import { ScannerOverlay } from "./ScannerOverlay"
+import { SCANNER_HINT_MS, ScannerOverlay } from "./ScannerOverlay"
 import { TypedBarcodeSheet } from "./TypedBarcodeSheet"
 
 /** Painel aberto sobre a câmera (com qualquer um deles a câmera fica desligada). */
@@ -19,11 +25,16 @@ export type ScannerPanel = { kind: "buscando"; codigo: string } | { kind: "cadas
 
 const ALL = { busca: "", categorias: [] }
 
+/** O leitor abre ampliado: a pessoa afasta o celular e o código sai da faixa abaixo da distância mínima de foco. */
+export const SCANNER_INITIAL_ZOOM = 2
+
 /**
  * Escaneador da Minha despensa (tela cheia, sem a casca): só a imagem da câmera com o overlay de leitor. Cada código
  * lido (ou digitado) é procurado na despensa da própria pessoa: cadastrado abre o painel de somar embalagens;
  * desconhecido abre o painel de fotos → leitura → conferência. Fechado o painel, a câmera volta a ler, e o mesmo código
  * só dispara de novo ao sair do quadro ou depois de 3 s. Um envio com produto escaneado pendente reabre o painel dele.
+ * Como na câmera da foto: tocar foca no ponto, a pinça aproxima (abre em 2×) e o duplo toque volta a 2×; sem leitura
+ * por alguns segundos, a instrução sugere afastar o celular e usar o zoom.
  */
 export function PantryScannerScreen({ userId }: { userId: string }) {
     const queryClient = useQueryClient()
@@ -32,11 +43,16 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
     const existing = usePantryItems(ALL)
     const categories = usePantryCategories()
     const videoRef = useRef<HTMLVideoElement>(null)
+    const previewRef = useRef<HTMLDivElement>(null)
+    /** Zoom digital da prévia, lido pelo laço de leitura a cada quadro. */
+    const digitalZoom = useRef(SCANNER_INITIAL_ZOOM)
     const gate = useRef(createScanGate())
     const [opened, setOpened] = useState<ScannerPanel | null>(null)
     const [announcement, setAnnouncement] = useState("")
     /** Produto escaneado pendente já resolvido nesta tela (não reabre sozinho). */
     const [settledPending, setSettledPending] = useState<string | null>(null)
+    /** Quadros com algum código: cada um adia a dica de distância. */
+    const [reads, setReads] = useState(0)
     const lookup = useRef(0)
     // Envio com produto escaneado pendente (saiu da página no meio): o painel dele reabre na etapa em que parou.
     const pending = submission.data?.escaneado?.codigo ?? null
@@ -78,7 +94,49 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
         if (codigo) void resolve(codigo)
     }
 
-    const camera = useBarcodeScanner({ videoRef, active: panel === null && !submission.isPending, onFrame })
+    /** Parte do quadro que a prévia mostra (cover e zoom digital): código fora dela não abre produto. */
+    const visibleRegion = () => {
+        const video = videoRef.current
+        const view = previewRef.current?.getBoundingClientRect()
+        if (!video || !view) return null
+        return visibleFrameRect({ videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: view.width, viewHeight: view.height, digitalZoom: digitalZoom.current })
+    }
+    const camera = useBarcodeScanner({
+        videoRef,
+        active: panel === null && !submission.isPending,
+        visibleRegion,
+        onFrame: (codes, now) => {
+            if (codes.length > 0) setReads((count) => count + 1)
+            onFrame(codes, now)
+        },
+    })
+    const zoom = useCameraZoom(camera.track, { initial: SCANNER_INITIAL_ZOOM })
+    useEffect(() => {
+        digitalZoom.current = zoom.digitalZoom
+    }, [zoom.digitalZoom])
+    const focus = useTapToFocus({ videoRef, track: camera.track, digitalZoom: zoom.digitalZoom })
+    const gestures = useCameraGestures({
+        onTap: (point) => camera.running && focus.onTap(point),
+        onDoubleTap: () => camera.running && zoom.reset(),
+        onPinchStart: () => {
+            if (!camera.running) return
+            focus.settle()
+            zoom.start()
+        },
+        onPinch: (scale) => camera.running && zoom.pinch(scale),
+        onPinchEnd: () => camera.running && zoom.end(),
+    })
+
+    // Dica de distância: câmera ligada e nenhum código no quadro por `SCANNER_HINT_MS`; cada leitura recomeça a espera.
+    const [hint, setHint] = useState(false)
+    useEffect(() => {
+        if (!camera.running) return
+        const timer = setTimeout(() => setHint(true), SCANNER_HINT_MS)
+        return () => {
+            clearTimeout(timer)
+            setHint(false)
+        }
+    }, [camera.running, reads])
 
     /** Fecha o painel do código e bloqueia a repetição dele; a câmera volta a ler. */
     const finish = (codigo: string | null) => {
@@ -89,14 +147,29 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
 
     return (
         <div className="fixed inset-0 h-dvh w-full overflow-hidden bg-black" data-testid="pantry-scanner">
-            <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" playsInline muted autoPlay aria-hidden />
+            <div ref={previewRef} className="absolute inset-0 touch-none select-none overflow-hidden" data-testid="scanner-preview" {...gestures}>
+                <video
+                    ref={videoRef}
+                    className="absolute inset-0 h-full w-full origin-center object-cover"
+                    style={zoom.digitalZoom > 1 ? { transform: `scale(${zoom.digitalZoom})` } : undefined}
+                    playsInline
+                    muted
+                    autoPlay
+                    aria-hidden
+                    data-testid="scanner-video"
+                />
+            </div>
             <ScannerOverlay
+                hint={hint && camera.running}
                 error={camera.error ? CAMERA_ERROR_MESSAGES[camera.error] : null}
                 running={camera.running}
                 announcement={panel?.kind === "desconhecido" && !opened ? "Câmera pausada" : announcement}
                 typeOpen={panel?.kind === "digitando"}
                 onType={() => setPanel({ kind: "digitando" })}
             />
+            {/* Acima da máscara do overlay; a prévia e o leitor ocupam a mesma área, então o ponto vale para os dois. */}
+            {camera.running && focus.ring && <CameraFocusRing key={focus.ring.id} x={focus.ring.x} y={focus.ring.y} />}
+            {camera.running && <CameraZoomBadge factor={zoom.factor} visible={zoom.badge} />}
             <TypedBarcodeSheet open={panel?.kind === "digitando"} onClose={() => finish(null)} onSubmit={(codigo) => void resolve(codigo)} />
             {panel?.kind === "cadastrado" && (
                 <ScannedItemSheet

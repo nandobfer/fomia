@@ -12,15 +12,14 @@ import { CameraShutter } from "@/components/ui/camera/camera-shutter"
 import { CameraZoomBadge } from "@/components/ui/camera/camera-zoom-badge"
 import { captureVideoFrame } from "@/components/ui/camera/capture-frame"
 import { useAutoCapture, useManualDiscreet } from "@/components/ui/camera/use-auto-capture"
-import { useCameraFocus } from "@/components/ui/camera/use-camera-focus"
-import { useCameraGestures, type GesturePoint } from "@/components/ui/camera/use-camera-gestures"
+import { useCameraGestures } from "@/components/ui/camera/use-camera-gestures"
 import { useCameraStream } from "@/components/ui/camera/use-camera-stream"
 import { useCameraVision, type VisionFrame } from "@/components/ui/camera/use-camera-vision"
 import { useCameraZoom } from "@/components/ui/camera/use-camera-zoom"
+import { useTapToFocus } from "@/components/ui/camera/use-tap-focus"
 import { usePortalContainer } from "@/components/ui/portal-container"
 import { CLOSING_STYLE, useReturnFocus } from "@/components/ui/responsive-panel"
-import { deviceSensorRotation } from "@/lib/camera"
-import { viewPointToFrame, visibleFrameRect } from "@/lib/camera-frame"
+import { visibleFrameRect } from "@/lib/camera-frame"
 import { captureTarget } from "@/lib/camera-vision/crop"
 import type { CameraSubject, CameraVisionConfig } from "@/lib/camera-vision/models"
 import { cn } from "@/lib/utils"
@@ -62,10 +61,10 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
     const previewRef = useRef<HTMLDivElement>(null)
     const [capturing, setCapturing] = useState(false)
     const [captureFailed, setCaptureFailed] = useState(false)
-    const [ring, setRing] = useState<{ id: number; x: number; y: number } | null>(null)
     const { error, running, track, retry } = useCameraStream(videoRef, active)
     const zoom = useCameraZoom(track)
-    const focusAt = useCameraFocus(track)
+    const focus = useTapToFocus({ videoRef, track, digitalZoom: zoom.digitalZoom })
+    const ring = focus.ring
     // Esta abertura ainda vale? Fechar ou desmontar invalida a foto que ainda estiver sendo codificada.
     const live = useRef(active)
     useEffect(() => {
@@ -84,16 +83,13 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
     const recognizing = recognition.status === "pronto" && ready
 
     const gestures = useCameraGestures({
-        onTap: (point: GesturePoint) => {
-            if (!ready) return
-            setRing((previous) => ({ id: (previous?.id ?? 0) + 1, x: point.x, y: point.y }))
-            const video = videoRef.current
-            const shown = video ? viewPointToFrame(point, { videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: point.width, viewHeight: point.height, digitalZoom: zoom.digitalZoom }) : null
-            // Só manda o ponto quando os eixos do sensor são conhecidos; senão, só um novo ciclo do contínuo.
-            focusAt(shown && deviceSensorRotation() === 0 ? shown : null)
-        },
+        onTap: (point) => ready && focus.onTap(point),
         onDoubleTap: () => ready && zoom.reset(),
-        onPinchStart: () => ready && zoom.start(),
+        onPinchStart: () => {
+            if (!ready) return
+            focus.settle()
+            zoom.start()
+        },
         onPinch: (scale) => ready && zoom.pinch(scale),
         onPinchEnd: () => ready && zoom.end(),
     })

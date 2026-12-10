@@ -11,6 +11,8 @@ import { PANTRY_BARCODE_FORMATS } from "../constants"
 
 export interface DetectedCode {
     rawValue: string
+    /** Onde o código está no quadro (px), quando o decodificador informa (o nativo e o ponyfill informam). */
+    boundingBox?: { x: number; y: number; width: number; height: number }
 }
 
 export interface CodeDetector {

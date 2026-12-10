@@ -30,6 +30,8 @@ interface FakeTrack {
 let tracks: FakeTrack[] = []
 /** O que o track da câmera aceita (`getCapabilities`) e o que o navegador conhece (`getSupportedConstraints`). */
 let capabilities: Record<string, unknown> = {}
+/** O que o track informa em `getSettings()`. */
+let settings: Record<string, unknown> = {}
 let supported: Record<string, boolean> = {}
 /** Quando definido, segura a próxima abertura até o teste liberar. */
 let hold: ((release: () => void) => void) | null = null
@@ -55,7 +57,7 @@ const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
     const zoomGranted = (constraints.video as { zoom?: unknown }).zoom === true
     const { zoom, ...rest } = capabilities
     const exposed = zoomGranted && zoom ? { ...rest, zoom } : rest
-    const track: FakeTrack = { facing, stop: vi.fn(), getCapabilities: () => exposed, getSettings: () => ({}), applyConstraints: vi.fn(async () => undefined) }
+    const track: FakeTrack = { facing, stop: vi.fn(), getCapabilities: () => exposed, getSettings: () => settings, applyConstraints: vi.fn(async () => undefined) }
     tracks.push(track)
     if (hold) {
         const wait = hold
@@ -132,6 +134,7 @@ describe("Câmera própria do PhotoPicker", () => {
         vi.clearAllMocks()
         tracks = []
         capabilities = {}
+        settings = {}
         supported = {}
         hold = null
         blobSizes = []
@@ -506,23 +509,164 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(toBlob).not.toHaveBeenCalled()
     })
 
-    it("no Android, sem saber a orientação do sensor, o toque não manda ponto: só um novo ciclo do contínuo", async () => {
-        const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131")
-        try {
+    describe("foco ao tocar no Android", () => {
+        const MANUAL = { advanced: [{ focusMode: "manual", focusDistance: 0.4 }] }
+        /** Exibido (0,5; 0,25) → com a traseira assumida a 90°, (0,25; 0,5) nos eixos do sensor. */
+        const AT_POINT = { advanced: [{ focusMode: "continuous", pointsOfInterest: [{ x: 0.25, y: 0.5 }] }] }
+        const CENTER = { advanced: [{ focusMode: "continuous", pointsOfInterest: [{ x: 0.5, y: 0.5 }] }] }
+        let userAgent: { mockRestore: () => void } | null = null
+        const calls = () => tracks[0]!.applyConstraints.mock.calls.map(([constraints]) => constraints)
+
+        beforeEach(() => {
+            userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131")
             setVideoSize(1080, 1920)
-            capabilities = { focusMode: ["continuous"] }
+            capabilities = { focusMode: ["continuous", "manual", "single-shot"], focusDistance: { min: 0.1, max: 10 } }
+            settings = { focusDistance: 0.4 }
             supported = { pointsOfInterest: true }
+        })
+        afterEach(() => {
+            vi.useRealTimers()
+            userAgent?.mockRestore()
+        })
+
+        const openFocused = async () => {
             setup()
             openCamera()
             await waitRunning()
             sizePreview(390, 844)
-            // Exibido (0,5; 0,25): com o sensor a 90° seria (0,25; 0,5), a 270° (0,75; 0,5). Não dá para escolher.
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        }
+
+        it("reinicia a busca: manual na distância atual, depois o contínuo no ponto girado e, 3 s depois, o centro", async () => {
+            await openFocused()
             tap(195, 211)
             expect(screen.getByTestId("camera-focus-ring")).toBeTruthy()
-            expect(tracks[0]!.applyConstraints.mock.calls).toEqual([[{ advanced: [{ focusMode: "continuous" }] }]])
-        } finally {
-            userAgent.mockRestore()
+            // Reenviar só o contínuo não refoca no Android: a primeira chamada tem que trocar o modo.
+            expect(calls()).toEqual([MANUAL])
+            vi.advanceTimersByTime(149)
+            expect(calls()).toEqual([MANUAL])
+            vi.advanceTimersByTime(1)
+            expect(calls()).toEqual([MANUAL, AT_POINT])
+            vi.advanceTimersByTime(2999)
+            expect(calls()).toHaveLength(2)
+            vi.advanceTimersByTime(1)
+            expect(calls()).toEqual([MANUAL, AT_POINT, CENTER])
+            expect(toBlob).not.toHaveBeenCalled()
+        })
+
+        it("sem manual (ou sem a faixa de distância), só o contínuo no ponto girado", async () => {
+            capabilities = { focusMode: ["continuous"] }
+            await openFocused()
+            tap(195, 211)
+            expect(calls()).toEqual([AT_POINT])
+        })
+
+        it("um toque novo durante o manual cancela o contínuo pendente: uma única sequência no fim", async () => {
+            await openFocused()
+            tap(100, 700)
+            vi.advanceTimersByTime(100)
+            // Longe do primeiro, para não virar duplo toque.
+            tap(195, 211)
+            vi.advanceTimersByTime(150)
+            expect(calls()).toEqual([MANUAL, MANUAL, AT_POINT])
+            vi.advanceTimersByTime(3000)
+            expect(calls()).toEqual([MANUAL, MANUAL, AT_POINT, CENTER])
+        })
+
+        it("uma pinça durante o manual aplica o contínuo na hora (o foco não fica travado)", async () => {
+            await openFocused()
+            tap(195, 211)
+            pinch(2)
+            expect(calls()).toEqual([MANUAL, AT_POINT])
+            vi.advanceTimersByTime(150)
+            expect(calls()).toEqual([MANUAL, AT_POINT])
+        })
+
+        it("manual aceito e a volta com o ponto recusada: cai no contínuo sem ponto, sem a volta ao centro", async () => {
+            await openFocused()
+            const refused = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
+            tracks[0]!.applyConstraints.mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused())
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, { advanced: [{ focusMode: "continuous" }] }])
+            await act(() => vi.advanceTimersByTimeAsync(5000))
+            expect(calls()).toHaveLength(3)
+        })
+
+        it("se o contínuo também for recusado depois do manual, tenta de novo em seguida (a lente não fica no manual)", async () => {
+            await openFocused()
+            const refused = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
+            tracks[0]!.applyConstraints.mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused())
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            const CONTINUOUS = { advanced: [{ focusMode: "continuous" }] }
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS])
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS, CONTINUOUS])
+        })
+
+        it("sem foco por ponto, o contínuo recusado duas vezes depois do manual continua sendo tentado até ser aceito", async () => {
+            supported = {}
+            await openFocused()
+            const refused = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
+            tracks[0]!.applyConstraints.mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused())
+            tap(195, 211)
+            const CONTINUOUS = { advanced: [{ focusMode: "continuous" }] }
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, CONTINUOUS])
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, CONTINUOUS, CONTINUOUS])
+            // A terceira tentativa (300 ms depois) é aceita: a lente sai do manual e as tentativas param.
+            await act(() => vi.advanceTimersByTimeAsync(300))
+            expect(calls()).toEqual([MANUAL, CONTINUOUS, CONTINUOUS, CONTINUOUS])
+            await act(() => vi.advanceTimersByTimeAsync(10000))
+            expect(calls()).toHaveLength(4)
+        })
+
+        /** O track passa a informar o modo efetivo; cada `true` em `ignored` resolve a chamada daquela vez sem aplicar nada. */
+        const reportMode = (ignored: boolean[]) => {
+            settings = { ...settings, focusMode: "continuous" }
+            tracks[0]!.applyConstraints.mockImplementation(async (constraints: { advanced: { focusMode?: string }[] }) => {
+                if (ignored.shift()) return
+                const mode = constraints.advanced[0]?.focusMode
+                if (mode) settings = { ...settings, focusMode: mode }
+            })
         }
+        const CONTINUOUS = { advanced: [{ focusMode: "continuous" }] }
+
+        it("volta com o ponto resolvida mas ignorada (modo ainda manual): cai no contínuo sem ponto e para quando ele vale", async () => {
+            await openFocused()
+            reportMode([false, true])
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS])
+            expect(settings.focusMode).toBe("continuous")
+            await act(() => vi.advanceTimersByTimeAsync(10000))
+            // Sem a volta ao centro (a região tocada não valeu) e sem novas tentativas.
+            expect(calls()).toHaveLength(3)
+        })
+
+        it("contínuo resolvido mas ignorado depois do manual: tenta de novo até o modo efetivo ser o contínuo", async () => {
+            await openFocused()
+            reportMode([false, true, true])
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS])
+            expect(settings.focusMode).toBe("manual")
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS, CONTINUOUS])
+            expect(settings.focusMode).toBe("continuous")
+            await act(() => vi.advanceTimersByTimeAsync(10000))
+            expect(calls()).toHaveLength(4)
+        })
+
+        it("fechar no meio não deixa chamada pendente", async () => {
+            await openFocused()
+            tap(195, 211)
+            cleanup()
+            vi.advanceTimersByTime(5000)
+            expect(calls()).toEqual([MANUAL])
+        })
     })
 
     it("as barras dos botões não recebem toques fora dos botões", async () => {

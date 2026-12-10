@@ -76,7 +76,27 @@ describe("Escaneador", () => {
         expect(screen.getByRole("link", { name: "Voltar" }).getAttribute("href")).toBe("/minha-despensa")
         expect(screen.getByRole("link", { name: "Voltar" }).className).toContain("h-11")
         expect(screen.getByRole("button", { name: "Digitar código" }).className).toContain("h-11")
-        expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: "environment" } }, audio: false })
+        // A mesma abertura da foto: a traseira exigida e 1080p, para o leitor ter pixels por barra.
+        expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { exact: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    })
+
+    it("sem a traseira (OverconstrainedError/NotFoundError), relaxa para ideal; permissão negada não tenta de novo", async () => {
+        for (const name of ["OverconstrainedError", "NotFoundError"]) {
+            getUserMedia.mockClear()
+            getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
+            renderScanner()
+            await screen.findByTestId("scanner-line")
+            expect(getUserMedia.mock.calls.map((call) => ((call as unknown as [MediaStreamConstraints])[0].video as MediaTrackConstraints).facingMode)).toEqual([
+                { exact: "environment" },
+                { ideal: "environment" },
+            ])
+            cleanup()
+        }
+        getUserMedia.mockClear()
+        getUserMedia.mockRejectedValueOnce(Object.assign(new Error("NotAllowedError"), { name: "NotAllowedError" }))
+        renderScanner()
+        expect(await screen.findByText("Permita o acesso à câmera para escanear.")).toBeTruthy()
+        expect(getUserMedia).toHaveBeenCalledTimes(1)
     })
 
     it("código cadastrado: painel com a quantidade em 1 (o − para em 1), soma, avisa e volta a ler", async () => {
@@ -232,6 +252,8 @@ describe("Escaneador", () => {
         ["NotReadableError", "Não foi possível abrir a câmera."],
     ])("erro %s: mensagem própria e Digitar código", async (name, message) => {
         getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
+        // Sem lente nenhuma, a reserva (`ideal`) também falha.
+        if (name === "NotFoundError") getUserMedia.mockRejectedValueOnce(Object.assign(new Error(name), { name }))
         renderScanner()
         expect(await screen.findByText(message)).toBeTruthy()
         expect(screen.getByRole("button", { name: "Digitar código" })).toBeTruthy()
