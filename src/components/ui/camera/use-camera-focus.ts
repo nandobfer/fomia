@@ -25,6 +25,8 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
     const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
     /** O contínuo que ainda vai voltar depois do `manual`. */
     const pending = useRef<(() => void) | null>(null)
+    /** Sequência do toque atual: resposta de um toque anterior (ou de outro track) não mexe na atual. */
+    const sequence = useRef<object | null>(null)
 
     const cancel = () => {
         if (restartTimer.current) clearTimeout(restartTimer.current)
@@ -32,6 +34,7 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
         restartTimer.current = null
         holdTimer.current = null
         pending.current = null
+        sequence.current = null
     }
 
     useEffect(() => cancel, [track])
@@ -40,18 +43,42 @@ export function useCameraFocus(track: MediaStreamTrack | null) {
         (point: FramePoint | null) => {
             cancel()
             if (!track) return
+            const token = {}
+            sequence.current = token
+            const live = () => sequence.current === token
             const controls = cameraControls(track)
             const atPoint = point ? focusAtConstraints(point, controls) : null
-            const resume = atPoint ?? continuousFocusConstraints(controls)
+            const cycle = continuousFocusConstraints(controls)
+            const restart = focusRestartConstraints(controls)
+            /**
+             * Volta ao contínuo. Se a volta com o ponto falhar, tenta o contínuo sem ponto; depois do `manual`, se ainda
+             * falhar, tenta mais uma vez em seguida: a lente não pode ficar parada na distância manual.
+             */
             const resumeNow = () => {
                 if (restartTimer.current) clearTimeout(restartTimer.current)
                 restartTimer.current = null
                 pending.current = null
-                if (resume) void applyTrackConstraints(track, resume)
-                const restore = atPoint ? defaultFocusRegionConstraints(controls) : null
+                const plain = async () => {
+                    if (!cycle || !live()) return
+                    if ((await applyTrackConstraints(track, cycle)) || !live() || !restart) return
+                    restartTimer.current = setTimeout(() => {
+                        restartTimer.current = null
+                        if (live()) void applyTrackConstraints(track, cycle)
+                    }, FOCUS_RESTART_MS)
+                }
+                if (!atPoint) {
+                    void plain()
+                    return
+                }
+                const restore = defaultFocusRegionConstraints(controls)
                 if (restore) holdTimer.current = setTimeout(() => void applyTrackConstraints(track, restore), FOCUS_HOLD_MS)
+                void applyTrackConstraints(track, atPoint).then((ok) => {
+                    if (ok || !live()) return
+                    if (holdTimer.current) clearTimeout(holdTimer.current)
+                    holdTimer.current = null
+                    void plain()
+                })
             }
-            const restart = focusRestartConstraints(controls)
             if (!restart) {
                 resumeNow()
                 return

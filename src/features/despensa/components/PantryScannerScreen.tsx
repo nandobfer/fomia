@@ -9,6 +9,7 @@ import { useCameraGestures } from "@/components/ui/camera/use-camera-gestures"
 import { useCameraZoom } from "@/components/ui/camera/use-camera-zoom"
 import { useTapToFocus } from "@/components/ui/camera/use-tap-focus"
 import { isDeviceOffline, networkErrorMessage, OFFLINE_ERROR_MESSAGE } from "@/lib/api"
+import { visibleFrameRect } from "@/lib/camera-frame"
 import { CAMERA_ERROR_MESSAGES, useBarcodeScanner } from "../hooks/useBarcodeScanner"
 import { fetchItemByBarcode, usePantryAgentAvailability, usePantryCategories, usePantryItems, usePantrySubmission } from "../hooks/usePantry"
 import { scannedCode } from "../scanner/codes"
@@ -42,6 +43,9 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
     const existing = usePantryItems(ALL)
     const categories = usePantryCategories()
     const videoRef = useRef<HTMLVideoElement>(null)
+    const previewRef = useRef<HTMLDivElement>(null)
+    /** Zoom digital da prévia, lido pelo laço de leitura a cada quadro. */
+    const digitalZoom = useRef(SCANNER_INITIAL_ZOOM)
     const gate = useRef(createScanGate())
     const [opened, setOpened] = useState<ScannerPanel | null>(null)
     const [announcement, setAnnouncement] = useState("")
@@ -90,11 +94,26 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
         if (codigo) void resolve(codigo)
     }
 
-    const camera = useBarcodeScanner({ videoRef, active: panel === null && !submission.isPending, onFrame: (codes, now) => {
-        if (codes.length > 0) setReads((count) => count + 1)
-        onFrame(codes, now)
-    } })
+    /** Parte do quadro que a prévia mostra (cover e zoom digital): código fora dela não abre produto. */
+    const visibleRegion = () => {
+        const video = videoRef.current
+        const view = previewRef.current?.getBoundingClientRect()
+        if (!video || !view) return null
+        return visibleFrameRect({ videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: view.width, viewHeight: view.height, digitalZoom: digitalZoom.current })
+    }
+    const camera = useBarcodeScanner({
+        videoRef,
+        active: panel === null && !submission.isPending,
+        visibleRegion,
+        onFrame: (codes, now) => {
+            if (codes.length > 0) setReads((count) => count + 1)
+            onFrame(codes, now)
+        },
+    })
     const zoom = useCameraZoom(camera.track, { initial: SCANNER_INITIAL_ZOOM })
+    useEffect(() => {
+        digitalZoom.current = zoom.digitalZoom
+    }, [zoom.digitalZoom])
     const focus = useTapToFocus({ videoRef, track: camera.track, digitalZoom: zoom.digitalZoom })
     const gestures = useCameraGestures({
         onTap: (point) => camera.running && focus.onTap(point),
@@ -128,7 +147,7 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
 
     return (
         <div className="fixed inset-0 h-dvh w-full overflow-hidden bg-black" data-testid="pantry-scanner">
-            <div className="absolute inset-0 touch-none select-none overflow-hidden" data-testid="scanner-preview" {...gestures}>
+            <div ref={previewRef} className="absolute inset-0 touch-none select-none overflow-hidden" data-testid="scanner-preview" {...gestures}>
                 <video
                     ref={videoRef}
                     className="absolute inset-0 h-full w-full origin-center object-cover"

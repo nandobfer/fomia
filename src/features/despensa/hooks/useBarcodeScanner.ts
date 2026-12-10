@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react"
 import { cameraErrorOf, cameraSupportError, openCameraStream, type CameraError } from "@/lib/camera"
+import { frameRectContainsCenter, type FrameRect } from "@/lib/camera-frame"
 import { createCodeDetector } from "../scanner/detector"
 
 export { cameraErrorOf, cameraSupportError, type CameraError }
@@ -24,6 +25,11 @@ interface BarcodeScannerOptions {
     active: boolean
     /** Códigos lidos neste quadro (vazio quando nada foi lido), com o instante. */
     onFrame: (codes: string[], now: number) => void
+    /**
+     * Parte do quadro visível na prévia (cover e zoom digital), lida a cada quadro: código com o centro fora dela não
+     * conta, para nunca abrir o produto de um código que a pessoa não vê. Sem região (ou sem a posição do código), vale.
+     */
+    visibleRegion?: () => FrameRect | null
 }
 
 /**
@@ -32,7 +38,7 @@ interface BarcodeScannerOptions {
  * foco e o zoom. Os tracks param ao desmontar, com a aba ou o app em segundo plano (`visibilitychange`, `pagehide`) e com
  * `active=false`, e reabrem ao voltar: nenhuma câmera fica acesa escondida.
  */
-export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerOptions) {
+export function useBarcodeScanner({ videoRef, active, onFrame, visibleRegion }: BarcodeScannerOptions) {
     // Lido do navegador sem efeito (e `null` no servidor, para a hidratação bater).
     const unsupported = useSyncExternalStore(noSubscription, cameraSupportError, () => null)
     const [error, setError] = useState<CameraError | null>(null)
@@ -40,9 +46,11 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
     const [track, setTrack] = useState<MediaStreamTrack | null>(null)
     const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
     const frame = useRef(onFrame)
+    const region = useRef(visibleRegion)
     useEffect(() => {
         frame.current = onFrame
-    }, [onFrame])
+        region.current = visibleRegion
+    }, [onFrame, visibleRegion])
 
     useEffect(() => {
         const update = () => setVisible(document.visibilityState !== "hidden")
@@ -100,7 +108,9 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
                     if (current && current.readyState >= 2 && document.visibilityState !== "hidden") {
                         try {
                             const found = await detector.detect(current)
-                            if (!stopped) frame.current(found.map((row) => row.rawValue), Date.now())
+                            const shown = region.current?.() ?? null
+                            const inView = shown ? found.filter((row) => !row.boundingBox || frameRectContainsCenter(shown, row.boundingBox)) : found
+                            if (!stopped) frame.current(inView.map((row) => row.rawValue), Date.now())
                         } catch {
                             // Quadro ilegível (ex.: vídeo trocando de tamanho): tenta no próximo.
                         }

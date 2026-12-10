@@ -55,7 +55,9 @@ export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: {
     const sensor = useMemo(() => cameraControls(track).zoom, [track])
     // O fator vale para o track em que foi escolhido: outro track (nova abertura, retry) volta ao de abertura.
     const [state, setState] = useState<ZoomState>(() => opening(track, initial))
-    const [badge, setBadge] = useState(false)
+    // O fator na tela pertence ao track do gesto: com outro track (câmera parada e reaberta), não reaparece sozinho.
+    const [badgeOf, setBadgeOf] = useState<{ track: MediaStreamTrack | null } | null>(null)
+    const badge = badgeOf !== null && badgeOf.track === track
     const current = state.track === track ? state : opening(track, initial)
     const hardware = sensor && !current.failed ? sensor : null
     const range = useMemo<ZoomRange>(() => {
@@ -129,7 +131,7 @@ export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: {
             if (!ok) {
                 owned.pending = null
                 const base = sensorZoomOf(owned.track, owned.applied)
-                setState((previous) => ({ track: owned.track, factor: previous.track === owned.track ? previous.factor : 1, failed: true, base }))
+                setState((previous) => ({ track: owned.track, factor: previous.track === owned.track ? previous.factor : value, failed: true, base }))
                 return
             }
             owned.applied = value
@@ -164,8 +166,8 @@ export function useCameraZoom(track: MediaStreamTrack | null, { initial = 1 }: {
     const showBadge = (hideLater: boolean) => {
         if (badgeTimer.current) clearTimeout(badgeTimer.current)
         badgeTimer.current = null
-        setBadge(true)
-        if (hideLater) badgeTimer.current = setTimeout(() => setBadge(false), ZOOM_BADGE_MS)
+        setBadgeOf({ track })
+        if (hideLater) badgeTimer.current = setTimeout(() => setBadgeOf(null), ZOOM_BADGE_MS)
     }
 
     return {

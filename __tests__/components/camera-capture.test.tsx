@@ -582,6 +582,29 @@ describe("Câmera própria do PhotoPicker", () => {
             expect(calls()).toEqual([MANUAL, AT_POINT])
         })
 
+        it("manual aceito e a volta com o ponto recusada: cai no contínuo sem ponto, sem a volta ao centro", async () => {
+            await openFocused()
+            const refused = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
+            tracks[0]!.applyConstraints.mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused())
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, { advanced: [{ focusMode: "continuous" }] }])
+            await act(() => vi.advanceTimersByTimeAsync(5000))
+            expect(calls()).toHaveLength(3)
+        })
+
+        it("se o contínuo também for recusado depois do manual, tenta de novo em seguida (a lente não fica no manual)", async () => {
+            await openFocused()
+            const refused = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
+            tracks[0]!.applyConstraints.mockResolvedValueOnce(undefined).mockRejectedValueOnce(refused()).mockRejectedValueOnce(refused())
+            tap(195, 211)
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            const CONTINUOUS = { advanced: [{ focusMode: "continuous" }] }
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS])
+            await act(() => vi.advanceTimersByTimeAsync(150))
+            expect(calls()).toEqual([MANUAL, AT_POINT, CONTINUOUS, CONTINUOUS])
+        })
+
         it("fechar no meio não deixa chamada pendente", async () => {
             await openFocused()
             tap(195, 211)

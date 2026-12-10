@@ -16,14 +16,16 @@ interface TapToFocusOptions {
 /**
  * Foco ao tocar da prévia (foto e leitor): o anel no ponto tocado e o foco no mesmo ponto, convertido da tela para o
  * quadro (`viewPointToFrame`) e do quadro para os eixos do sensor (`sensorPointOf`). Sem rotação conhecida, o toque só
- * reinicia a busca de foco, sem ponto. `settle` vai no início da pinça.
+ * reinicia a busca de foco, sem ponto. `settle` vai no início da pinça. O anel pertence ao track em que foi tocado:
+ * com outro track (câmera parada e reaberta), ele não reaparece sem toque novo.
  */
 export function useTapToFocus({ videoRef, track, digitalZoom }: TapToFocusOptions) {
-    const [ring, setRing] = useState<{ id: number; x: number; y: number } | null>(null)
+    const [touched, setTouched] = useState<{ id: number; x: number; y: number; track: MediaStreamTrack | null } | null>(null)
+    const ring = touched && touched.track === track ? touched : null
     const { focusAt, settle } = useCameraFocus(track)
 
     const onTap = (point: GesturePoint) => {
-        setRing((previous) => ({ id: (previous?.id ?? 0) + 1, x: point.x, y: point.y }))
+        setTouched((previous) => ({ id: (previous?.id ?? 0) + 1, x: point.x, y: point.y, track }))
         const video = videoRef.current
         const shown = video ? viewPointToFrame(point, { videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: point.width, viewHeight: point.height, digitalZoom }) : null
         const rotation = deviceSensorRotation()
