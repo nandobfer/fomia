@@ -72,17 +72,28 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
         }
     }, [track])
 
+    // Último fator pedido por um gesto e a contagem deles: a confirmação atrasada da restauração não apaga uma pinça
+    // feita enquanto o sensor ainda respondia.
+    const latest = useRef({ gesture: 0, factor: 1 })
+
     /**
      * Depois de uma recusa, o duplo toque tenta devolver o sensor ao 1×: confirmado, o zoom do sensor volta a valer (base
-     * 1, pinça pelo sensor de novo); recusado de novo, fica na base em que o sensor parou.
+     * 1, pinça pelo sensor de novo) no 1× ou, se houve pinça nesse meio-tempo, no fator dela, que segue para o sensor
+     * pela mesma fila; recusado de novo, fica na base em que o sensor parou.
      */
     const restoreSensor = () => {
         if (!sensor || !track || !current.failed) return
-        const one = Math.min(Math.max(1, sensor.min), sensor.max)
-        void applyTrackConstraints(track, zoomConstraints(one, sensor)).then((ok) => {
+        const limits: ZoomRange = { min: Math.min(Math.max(1, sensor.min), sensor.max), max: sensor.max, step: sensor.step }
+        const gesture = latest.current.gesture
+        void applyTrackConstraints(track, zoomConstraints(limits.min, sensor)).then((ok) => {
             if (!ok || liveTrack.current !== track) return
             queue.current = null
-            setState({ track, factor: one, failed: false, base: 1 })
+            const moved = latest.current.gesture !== gesture
+            const factor = moved ? clampZoom(latest.current.factor, limits) : limits.min
+            setState({ track, factor, failed: false, base: 1 })
+            const owned = queueFor(track)
+            owned.applied = limits.min
+            if (moved) enqueue(owned, factor, sensor)
         })
     }
 
@@ -112,13 +123,17 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
         })
     }
 
+    const enqueue = (owned: ZoomQueue, value: number, limits: ZoomRange) => {
+        owned.pending = value
+        if (owned.frame === null) owned.frame = requestAnimationFrame(() => flush(owned, limits))
+    }
+
     const set = (next: number) => {
         const value = clampZoom(next, range)
+        latest.current = { gesture: latest.current.gesture + 1, factor: value }
         setState({ ...current, track, factor: value })
         if (!hardware || !track) return
-        const owned = queueFor(track)
-        owned.pending = value
-        if (owned.frame === null) owned.frame = requestAnimationFrame(() => flush(owned, hardware))
+        enqueue(queueFor(track), value, hardware)
     }
 
     const showBadge = (hideLater: boolean) => {

@@ -593,6 +593,33 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(video().style.transform).toBe("")
     })
 
+    it("pinça feita enquanto o sensor ainda confirma a volta a 1× não é apagada pela confirmação", async () => {
+        capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
+        supported = { zoom: true }
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        pinch(2)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 2 }] }))
+        tracks[0]!.applyConstraints.mockRejectedValueOnce(Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" }))
+        pinch(1.5)
+        await waitFor(() => expect(video().style.transform).toBe("scale(1.5)"))
+        let confirmOne: () => void = () => undefined
+        tracks[0]!.applyConstraints.mockImplementationOnce(() => new Promise<void>((resolve) => (confirmOne = resolve)))
+        tap(50, 50)
+        tap(52, 52)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ zoom: 1 }] }))
+        // Antes da confirmação: a pinça ainda é digital, por cima da base de 2× (2× → 4×).
+        pinch(2)
+        expect(video().style.transform).toBe("scale(2)")
+        await act(async () => confirmOne())
+        // A confirmação mantém os 4× da pinça e os leva ao sensor.
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ zoom: 4 }] }))
+        expect(video().style.transform).toBe("")
+        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("4,0×")
+    })
+
     it("sem foco por ponto, o anel aparece igual e só pede um novo ciclo do contínuo; sem nada, não chama o track", async () => {
         capabilities = { focusMode: ["continuous"] }
         setup()
