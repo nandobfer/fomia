@@ -58,8 +58,11 @@ describe("ConfirmDialog touch", () => {
 
     it("com touch, os botões têm 44 px no celular; sem ele, ficam como antes", () => {
         const { unmount } = render(<ConfirmDialog open onOpenChange={() => undefined} title="Remover?" confirmLabel="Remover" cancelLabel="Cancelar" touch onConfirm={() => undefined} />)
-        expect(screen.getByRole("button", { name: "Remover" }).className).toContain(CONFIRM_TOUCH_BUTTON_CLASS)
-        expect(screen.getByRole("button", { name: "Cancelar" }).className).toContain(CONFIRM_TOUCH_BUTTON_CLASS)
+        expect(CONFIRM_TOUCH_BUTTON_CLASS.split(" ")).toEqual(expect.arrayContaining(["h-11", "w-full"]))
+        for (const name of ["Remover", "Cancelar"]) {
+            const className = screen.getByRole("button", { name }).className.split(" ")
+            expect(className).toEqual(expect.arrayContaining(["h-11", "w-full"]))
+        }
         unmount()
         render(<ConfirmDialog open onOpenChange={() => undefined} title="Remover?" confirmLabel="Remover" cancelLabel="Cancelar" onConfirm={() => undefined} />)
         expect(screen.getByRole("button", { name: "Remover" }).className).not.toContain("h-11")

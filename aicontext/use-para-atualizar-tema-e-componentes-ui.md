@@ -27,6 +27,15 @@
 - Componentes com responsabilidade única, até ~200 linhas. Ícones só de lucide-react; toasts só de sonner.
 - Componente de lib sem `"use client"` entra por um wrapper cliente, nunca direto num Server Component.
 - Controle deslizante (planejado para a geração de receitas): use o `@radix-ui/react-slider` já instalado.
+- Mobile first: o app é pensado primeiro para o celular (360 a 430 px). Todo alvo de toque tem no mínimo 44 px no
+  celular (`h-11`, voltando ao tamanho compacto a partir de `md`) e nenhuma ação depende de hover.
+- `ResponsivePanel` (`src/components/ui/responsive-panel.tsx`): painel que abre de baixo (`mobile="sheet"`) ou em tela
+  cheia (`mobile="fullscreen"`) no celular e vira janela central a partir de `md`, só por classes responsivas (sem
+  medir a tela em JS). Cabeçalho e rodapé fixos, corpo que rola, "Fechar" de 44 px e área segura. Use-o para detalhes
+  e edição de um item no celular.
+- `ConfirmDialog` com `touch`: botões de 44 px e largura toda no celular (sem a prop, nada muda).
+- Lacuna registrada: o comentário do `sheet.tsx` cita a seção "Qual padrão usar para cada tipo de conteúdo" deste
+  guia, que ainda não existe.
 
 ## Estados de tela
 

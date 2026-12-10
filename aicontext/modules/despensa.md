@@ -2,8 +2,8 @@
 
 ## Estado
 
-**Implementado** (FOM-1). Cada pessoa tem a própria lista de alimentos. Todo item novo entra por um **envio** lido
-pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro manual.
+**Implementado** (FOM-1; tela redesenhada mobile first no FOM-2). Cada pessoa tem a própria lista de alimentos. Todo
+item novo entra por um **envio** lido pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro manual.
 
 ## Arquivos
 
@@ -13,12 +13,16 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
   - `constants.ts`: unidades, formatos e limites, textos da tela;
   - `schemas.ts`: item da conferência, ajuste, resposta do agente e filtros;
   - `normalize.ts`: nome normalizado, código de barras e `escapeRegex` (a função única de escape da busca);
-  - `units.ts`: conversão de unidades;
+  - `units.ts`: conversão de unidades e o passo do − / + (`QUANTITY_STEPS`, `stepQuantity`);
+  - `grouping.ts`: `groupPantryItems`, o agrupamento da lista por categoria;
   - `merge.ts`: `planMerge`, as regras de soma;
   - `agent/`: definição do agente, prompt e leitura da resposta;
   - `server/`: configuração do agente, leitor, envio, itens, conferência de leituras paradas e rotina de limpeza;
-  - `hooks/usePantry.ts` e `components/`: a tela e a aba do agente.
-- `src/components/ui/photo-picker.tsx`: `PhotoPicker` genérico, com as opções **Galeria** e **Câmera**.
+  - `hooks/usePantry.ts` e `components/`: a tela e a aba do agente (ver "Tela" abaixo).
+- `src/components/ui/photo-picker.tsx`: `PhotoPicker` genérico, com as opções **Galeria** e **Câmera**, e o hook
+  `usePhotoInputs` (inputs e triagem de tipo e tamanho, ponto único também para os atalhos do envio fechado).
+- `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
+  partir de `md`).
 - `src/lib/db/models/PantryItem.ts` (`pantry_items`) e `PantrySubmission.ts` (`pantry_submissions`).
 - `src/lib/db/models/AppMigration.ts` (`app_migrations`) e `src/lib/db/migrations/grant-pantry-permission.ts`.
 
@@ -133,8 +137,85 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
     e **remover**, com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria
     `REMOVER_ITEM_DESPENSA`);
   - com quantidade 0, o item aparece como "Em falta".
+- **Tela (FOM-2, mobile first: celular de 360 a 430 px primeiro, depois tablet e desktop):** ver a seção "Tela".
 - **Rotina diária `despensa-limpar-envios` (03:30):** descarta envios em `rascunho`, `conferencia` ou `erro` sem
   mudança há mais de 7 dias e apaga as fotos registradas para exclusão (inclusive as que o Storage recusou antes).
+
+## Tela
+
+Mesma hierarquia em todas as larguras, centralizada (`max-w-3xl`, `lg:max-w-5xl`). Todo alvo de toque tem no mínimo
+44 px no celular (`h-11`, compacto a partir de `md`) e nenhuma ação depende de hover. Animações pelo Framer Motion,
+que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); indicadores giratórios têm
+`motion-reduce:animate-none`.
+
+### Envio (`SubmissionComposer`)
+
+- No topo, logo abaixo do cabeçalho "Minha despensa" e do aviso "Não foi possível atualizar o envio…" (quando
+  houver). A lista vem logo depois, na primeira dobra.
+- **Fechado:** o campo "O que você comprou?" (uma linha) e os botões "Nota fiscal" e "Embalagem". Cada um abre um menu
+  com **Galeria** e **Câmera**; a foto escolhida já sobe (como nota ou embalagem) e o envio expande. Com conteúdo, o
+  fechado mostra o resumo "Rascunho: 2 fotos · texto" (e "· N fotos enviando" durante o upload).
+- **Expande no lugar** ao tocar no campo, digitar ou adicionar uma foto: texto (até 4.000 caracteres), seções "Nota
+  fiscal" e "Embalagens" com miniaturas, "Ler com IA" (largura toda no celular), "Descartar envio" (confirmação
+  "Descartar o envio?") e "Fechar". Recolher não desmonta nada: texto, fila de fotos e uploads continuam.
+- **Ao carregar:** abre expandido só se o rascunho já tem texto ou fotos (`draftHasContent`); rascunho vazio (por
+  exemplo, de outra aba) fica fechado.
+- **Lendo:** o envio vira a faixa "Lendo o envio… isso pode levar alguns segundos."; a lista continua utilizável.
+- **Erro:** faixa "Não foi possível ler o envio." com "Tentar novamente"; texto e fotos ficam. **Nenhum item** e
+  **agente indisponível** aparecem como aviso no topo do envio (indisponível: campo e atalhos desabilitados).
+- **Fotos subindo:** cada miniatura mostra o percentual real (`onUploadProgress` do axios, repassado por
+  `useAddPantryPhoto({ onProgress })`). Continuam os bloqueios e as mensagens de hoje.
+
+### Conferência (`ReviewPanel`)
+
+- Com o envio em `conferencia`, a tela mostra **só** a conferência (sem cabeçalho da página, envio ou lista); a lista
+  volta ao salvar ou descartar.
+- Topo: "Conferência", a descrição e o resumo "N itens · M incompletos" (sem pendências, só "N itens"; singular
+  "1 item", "1 incompleto").
+- **Cartões resumidos** (`ReviewItemCard`): capa ou ícone, nome, quantidade e unidade, marca, "Não está na nota", "Será
+  somado a…" e os problemas do item incompleto (destacado). Em `lg`, duas colunas.
+- **Ordem:** incompletos primeiro, calculada uma única vez ao abrir (`reviewDisplayOrder`); editar não reordena. Os
+  rascunhos continuam na ordem da IA: o aviso de soma e o corpo do salvar não mudam com a ordem da tela.
+- **Edição completa** (`ReviewItemSheet`): tela cheia no celular, janela a partir de `md`, com todos os campos, as
+  "Informações nutricionais" recolhidas e as fotos (Usar/Tirar e Capa). Cada mudança vale na hora; "Concluir" só
+  volta, e "Remover da conferência" fica no rodapé do painel.
+- **Barra de ações** (`ReviewActionBar`): "Cancelar" (confirmação "Descartar a conferência?") e "Salvar na despensa"
+  ("Salvando…"), presa à base da área que rola (`sticky bottom-0`, depois do último cartão, então não o cobre).
+  Salvar só libera sem incompletos; com pendências, a barra mostra "Complete os itens destacados para salvar.". A área
+  segura já vem do padding da casca (`SAFE_AREA_PADDING` do `AppShell`) e não é somada de novo.
+- Sem itens: "Nenhum item na conferência. Cancele para fazer um novo envio." e salvar desabilitado.
+
+### Lista (`PantryList`)
+
+- Cabeçalho preso ao topo ao rolar (`sticky top-16 lg:top-0`: abaixo do cabeçalho móvel da casca, que tem 64 px fixos
+  até `lg`): "Itens" com o total da despensa ("N itens", mesmo com filtro), a busca "Buscar por nome" e os chips de
+  categoria (faixa horizontal rolável, seleção múltipla, "Todas" limpa; sem categorias, não aparecem). O filtro
+  continua no servidor (`?categorias=`).
+- **Grupos** (`groupPantryItems`): cada item uma vez, no grupo da **primeira** categoria; grafias que só diferem em
+  acento ou caixa formam um grupo, com o rótulo da primeira grafia encontrada ao percorrer os itens em ordem
+  alfabética; "Sem categoria" no fim; grupos e itens em ordem alfabética, "Em falta" no fim do grupo, esmaecidos e com
+  o selo. Filtrar por uma categoria que não é a primeira acha o item, mas ele aparece no grupo da primeira.
+- **Recolhíveis:** título "Grãos · 4"; o estado vale só enquanto a tela está aberta. Com busca ou filtro, todos
+  abrem. O conteúdo de um grupo fechado não é montado e as miniaturas carregam sob demanda. Em `lg`, duas colunas.
+- **Linha:** a linha inteira é o alvo de toque ("Abrir <nome>"), com miniatura, nome, quantidade e marca.
+- **Painel do item** (`PantryItemSheet`): painel inferior no celular, janela a partir de `md`. Detalhes só de leitura
+  (capa, marca, categorias, código de barras e "Informações nutricionais" recolhidas, só quando há dados), a
+  quantidade com − / + (passo 1 para unidade, 100 para g e ml, 0,5 para kg e L; o − para em 0, o campo aceita
+  qualquer valor ≥ 0), "Salvar" (habilitado só com valor válido e diferente do atual) e "Remover" com a confirmação
+  "Remover <nome> da sua despensa?". Cada abertura monta um painel novo: fechar sem salvar descarta a mudança. Resposta
+  404 (item removido em outra aba) fecha o painel e relê a lista.
+- Estados: skeleton com o formato de grupos e linhas, "Não foi possível carregar a sua despensa" com tentar de novo,
+  "Sua despensa está vazia" e "Nenhum item encontrado" (com busca ou filtro).
+
+### Pendências de conferência visual (FOM-2)
+
+O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas na tela renderizada:
+
+- ausência de rolagem horizontal e elementos cortados em 360, 390 e 430 px, e conferir em ~768 px e ≥ 1024 px;
+- busca e chips presos logo abaixo do cabeçalho móvel, sem cobrir nem ficar por baixo dele;
+- barra da conferência encostada na base, acima da barra de gestos no app instalado, sem cobrir o último cartão;
+- modos Claro e Escuro e movimento reduzido;
+- menu Galeria/Câmera abrindo o seletor de arquivos no Safari do iOS (chamada dentro do gesto, no `onSelect`).
 
 ## Regras de soma (`planMerge`)
 
@@ -208,15 +289,20 @@ pelo **Agente de Despensa** e passa pela **Conferência**. Não há cadastro man
 
 - `__tests__/features/`:
   - `despensa-merge.test.ts`: regras de soma;
-  - `despensa-rules.test.ts`: unidades, normalização, schemas e busca com `(`/`[`;
+  - `despensa-rules.test.ts`: unidades, passo do − / +, normalização, schemas e busca com `(`/`[`;
+  - `despensa-grouping.test.ts`: agrupamento da lista;
   - `despensa-agent.test.ts`: prompt, resposta e modalidade;
   - `despensa-reader.test.ts`: arquivos, `endUser`, reserva e formato;
   - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar;
   - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403 e auditoria;
   - `despensa-permission.test.ts`: migração única e seed.
 - `__tests__/components/`:
-  - `photo-picker.test.tsx`;
-  - `despensa-review.test.tsx`;
+  - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);
+  - `responsive-panel.test.tsx` (`ResponsivePanel` e `ConfirmDialog` com `touch`);
+  - `despensa-composer.test.tsx`: envio fechado, expandido e retomado, menu Galeria/Câmera e percentual;
+  - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
+  - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição e barra;
+  - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404);
   - `despensa-screen.test.tsx`;
   - `pantry-agent-tab.test.tsx`.
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço.
