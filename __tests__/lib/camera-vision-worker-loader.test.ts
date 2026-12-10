@@ -10,7 +10,7 @@ import { installModuleScriptLoader, isUnderBase, type ModuleLoaderScope } from "
  * sem atrapalhar o `importScripts` dos chunks do próprio webpack.
  */
 
-const BASE = "https://app.test/vendor/mediapipe/1.3.0"
+const BASE = "https://app.test/vendor/mediapipe/r2/1.3.0"
 const WASM_SCRIPT = `${BASE}/vision_wasm_module_internal.js`
 const CHUNK = "https://app.test/_next/static/chunks/8784.js"
 
@@ -123,7 +123,7 @@ describe("carga do WASM do MediaPipe no worker", () => {
         for (const base of [BASE, `${BASE}/`]) {
             const test = isUnderBase(base)
             expect(test(WASM_SCRIPT)).toBe(true)
-            expect(test("https://app.test/vendor/mediapipe/1.3.0x/a.js")).toBe(false)
+            expect(test("https://app.test/vendor/mediapipe/r2/1.3.0x/a.js")).toBe(false)
             expect(test(CHUNK)).toBe(false)
         }
     })

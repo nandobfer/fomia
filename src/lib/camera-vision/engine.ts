@@ -124,7 +124,8 @@ async function createEngine(model: CameraVisionModelId): Promise<VisionEngine> {
                 current = cpu
                 gpu.retire()
             })
-            .catch(() => undefined)
+            // A GPU já pronta continua atendendo (lenta) como reserva; só fica o motivo no console.
+            .catch((error: unknown) => warnLoadFailure(model, "CPU", error))
     }
     try {
         current = await startWorker(definition, "GPU", () => toCpu())

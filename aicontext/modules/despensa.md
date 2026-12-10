@@ -41,7 +41,7 @@ barras, ou leva um produto novo pelo mesmo envio e conferência.
   e o fator de zoom). Ver "Câmera da foto" abaixo.
 - `src/lib/camera-vision/` e `src/components/ui/camera/use-camera-vision.ts`, `use-auto-capture.ts`,
   `camera-highlight.tsx`, `camera-shutter.tsx`: o reconhecimento no aparelho (FOM-8). Ver "Reconhecimento na câmera
-  da foto" abaixo. `public/vendor/mediapipe/`: WASM e modelos servidos pelo app.
+  da foto" abaixo. `public/vendor/mediapipe/r2/`: WASM e modelos servidos pelo app.
 - `src/features/despensa/camera-vision.ts`, `server/camera-vision-settings.ts`, `components/CameraVisionTab.tsx` e
   `hooks/useCameraVisionSettings.ts`: a configuração do reconhecimento (aba "Câmera da foto" do hub Agentes).
 - `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
@@ -445,7 +445,7 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     um passo por quadro, máscara 0/1;
   - **Interactive Segmenter** (`interactive-segmentation`, `InteractiveSegmenter` + `interactive_segmentation.task`,
     30,5 MB): `setImage` + `segment` a cada quadro, bem mais lento; deixa o fundo em ~0,4–0,6 e o objeto em 1.
-  Os dois baixam também o WASM (`vision_wasm_module_internal`, 15 MB). Tudo fica em `public/vendor/mediapipe/`
+  Os dois baixam também o WASM (`vision_wasm_module_internal`, 15 MB). Tudo fica em `public/vendor/mediapipe/r2/`
   (decisão D3), com cache `public, max-age=31536000, immutable` (`next.config.ts`): o WASM numa pasta com a versão e
   cada modelo com o começo do SHA-256 no nome. Teste confere o WASM contra o pacote instalado e os modelos contra o
   SHA-256 do catálogo (`src/lib/camera-vision/models.ts`). Atualizou o pacote: troque a pasta e os arquivos.
@@ -539,6 +539,10 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Conferência exige a imagem de produção** (`docker compose up -d app`): dev e produção geram workers de tipos
   diferentes, e os testes simulam o worker. `/vendor/*` (MediaPipe e zxing) é rota pública do proxy
   (`PUBLIC_ROUTE_PATTERNS`): são arquivos abertos e versionados, e o 307 para o login herdaria o cache imutável.
+  Como até a r1 (`/vendor/mediapipe/1.3.0/…` e `/vendor/mediapipe/models/…`) esse 307 podia ter ficado guardado
+  no navegador, os arquivos passaram para a revisão `r2` (`MEDIAPIPE_ASSETS_DIR` em `models.ts`): o worker nunca
+  pede uma URL antiga. Suba a revisão sempre que um caminho já servido puder ter ficado com resposta errada em cache.
+  Na conferência, um aparelho que já abriu a câmera na versão anterior deve reconhecer sem limpar o cache.
 
 ### Conferência (`ReviewPanel`)
 
@@ -900,12 +904,16 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     borda (linha na coluna x=3 e degradê no topo) e a exposição oscilando 14 tons, parada (dispara) e com a linha
     andando (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
-    lenta trocada pela CPU, GPU que falha ao carregar e o aviso no console quando GPU e CPU falham;
+    lenta trocada pela CPU, GPU que falha ao carregar, o aviso no console quando GPU e CPU falham e, com a GPU lenta,
+    a CPU que falha ao carregar (aviso no console e a GPU segue atendendo);
+  - `camera-vision-worker.test.ts`: a entrada `load` do `vision.worker.ts` real num escopo de worker clássico, com o
+    MediaPipe simulado no contrato do carregador, responde `ready` (o desvio é instalado antes do segmentador) e o
+    `importScripts` dos chunks continua funcionando;
   - `camera-vision-worker-loader.test.ts`: worker clássico (o `importScripts` do ES module dá `SyntaxError`) carrega
     o MediaPipe pelo `self.import`, chunk do webpack segue para o `importScripts` original, worker de módulo, segunda
     carga (GPU → CPU) e o contrato do carregador no `vision_bundle.mjs` instalado;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
-    delegado e o hash do WASM e dos modelos.
+    delegado, o hash do WASM e dos modelos e nenhuma URL pedida repetindo as da r1.
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);
   - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no

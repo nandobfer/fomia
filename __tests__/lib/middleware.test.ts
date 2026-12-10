@@ -30,7 +30,7 @@ describe("proxy de autenticação", () => {
 
     it("arquivos de /vendor (MediaPipe e zxing) passam sem sessão, sem 307 que herdaria o cache imutável; parecidos continuam protegidos", async () => {
         getToken.mockResolvedValue(null)
-        for (const path of ["/vendor/mediapipe/1.3.0/vision_wasm_module_internal.wasm", "/vendor/mediapipe/1.3.0/vision_wasm_module_internal.js", "/vendor/mediapipe/models/magic_touch-e24338a7.tflite", "/vendor/zxing/zxing_reader.wasm"]) {
+        for (const path of ["/vendor/mediapipe/r2/1.3.0/vision_wasm_module_internal.wasm", "/vendor/mediapipe/r2/1.3.0/vision_wasm_module_internal.js", "/vendor/mediapipe/r2/models/magic_touch-e24338a7.tflite", "/vendor/mediapipe/1.3.0/vision_wasm_module_internal.js", "/vendor/zxing/zxing_reader.wasm"]) {
             expect(isPublicRoute(path)).toBe(true)
             const response = await middleware(request(path))
             expect(response.status).not.toBe(307)
