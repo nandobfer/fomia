@@ -35,9 +35,10 @@ barras, ou leva um produto novo pelo mesmo envio e conferência.
   `usePhotoInputs` (inputs e triagem de tipo e tamanho, ponto único também para os atalhos do envio fechado).
 - `src/components/ui/camera-capture.tsx` (`CameraCapture`), `src/components/ui/camera/` (stream, gestos, zoom, foco,
   mira, anel de foco, fator de zoom e captura), `src/lib/camera.ts` e `src/lib/camera-frame.ts`: a câmera própria da
-  foto (FOM-6, FOM-7), as funções de câmera compartilhadas com o escaneador (`cameraSupportError`, `cameraErrorOf`) e
-  as da foto (`openCameraStream`, `cameraControls`, constraints de foco e zoom, geometria da prévia). Ver "Câmera da
-  foto" abaixo.
+  foto (FOM-6, FOM-7) e as funções de câmera compartilhadas com o escaneador (`cameraSupportError`, `cameraErrorOf`,
+  `openCameraStream` com `CAMERA_RESOLUTION`, `cameraControls`, constraints de foco e zoom, `sensorRotation` e
+  `sensorPointOf`, geometria da prévia; e os hooks `useCameraGestures`, `useCameraZoom` e `useTapToFocus` com o anel
+  e o fator de zoom). Ver "Câmera da foto" abaixo.
 - `src/lib/camera-vision/` e `src/components/ui/camera/use-camera-vision.ts`, `use-auto-capture.ts`,
   `camera-highlight.tsx`, `camera-shutter.tsx`: o reconhecimento no aparelho (FOM-8). Ver "Reconhecimento na câmera
   da foto" abaixo. `public/vendor/mediapipe/`: WASM e modelos servidos pelo app.
@@ -357,22 +358,28 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   rola):
   - **toque** (até 10 px e 500 ms, um dedo só): na hora, sem esperar o duplo toque, aparece o anel de foco animado
     no ponto (`CameraFocusRing`: entra encolhendo em ~200 ms e some em fade; com movimento reduzido, só opacidade).
-    Quando o track aceita foco por ponto (`getSupportedConstraints().pointsOfInterest` ou o campo em
-    `getSettings()`) e os eixos do sensor são conhecidos, aplica `{ advanced: [{ focusMode: "continuous",
-    pointsOfInterest: [ponto] }] }` e, depois de `FOCUS_HOLD_MS` (3 s), volta à região padrão reenviando o contínuo
-    com o ponto central (`defaultFocusRegionConstraints`; reenviar só o modo não troca a região). Um novo toque
-    reinicia a espera; trocar de track ou fechar cancela. O `single-shot` só entra quando não há contínuo, porque no
-    Android o Chromium só reconfigura a prévia repetida e não dispara o gatilho do `single-shot` (não refocaria).
-    Sem foco por ponto, ou sem eixos conhecidos, o anel aparece igual e só é pedido um novo ciclo do `continuous`
-    (quando existe), sem prometer foco no ponto. `manual` não é usado. Falha do `applyConstraints` é ignorada.
+    O toque **reinicia a busca de foco** (`useTapToFocus` → `useCameraFocus`, FOM-7 revisão pós-merge): no Android,
+    o Chromium grava o `continuous` sempre com o mesmo pedido ao Camera2 (`CONTINUOUS_PICTURE` com
+    `AF_TRIGGER_IDLE`), então reenviá-lo não faz nada, e o `single-shot` não é aplicado na prévia (só no
+    `takePhoto`). Trocar o modo de foco zera o algoritmo, por isso, quando o track tem `manual` e a faixa
+    `focusDistance` (`focusRestartConstraints`), o toque aplica `{ focusMode: "manual", focusDistance }` (a
+    distância atual de `getSettings()`, ou o máximo da faixa) e, `FOCUS_RESTART_MS` (150 ms) depois, o
+    `continuous` de novo, com o ponto quando houver foco por ponto (`getSupportedConstraints().pointsOfInterest` ou
+    o campo em `getSettings()`). Sem `manual`, aplica direto o `continuous` com o ponto (o `single-shot` só sem
+    contínuo); sem ponto, só reaplica o `continuous`. Com ponto, depois de `FOCUS_HOLD_MS` (3 s) volta à região
+    padrão reenviando o contínuo com o ponto central (`defaultFocusRegionConstraints`), sem reiniciar a busca. Um novo
+    toque cancela o contínuo pendente e recomeça; o início de uma pinça aplica na hora o contínuo pendente (o foco
+    não fica travado no manual); trocar de track ou fechar cancela tudo. Falha do `applyConstraints` é ignorada.
     Tocar nunca tira foto.
-    O ponto tocado vira ponto do quadro exibido (0–1) considerando o cover e o zoom digital (`viewPointToFrame`). O
-    `pointsOfInterest` vai nos eixos do sensor: no Android, o Chromium o passa direto para a região de medição do
-    Camera2, sem girar, enquanto o quadro exibido já vem girado pela orientação do sensor (0°, 90°, 180° ou 270°),
-    que a Web não expõe — um quadro em pé serve para 90° e para 270°, e o ponto poderia ir para o lado oposto. Por
-    isso `knownSensorRotation` só dá a rotação (0) onde o quadro não é girado; no Android e no ChromeOS devolve
-    `null` e o toque fica no ciclo do contínuo. **Foco no ponto exato no Android fica fora até haver como saber a
-    orientação do sensor**;
+    O ponto tocado vira ponto do quadro exibido (0–1) considerando o cover e o zoom digital (`viewPointToFrame`) e
+    depois ponto do sensor (`sensorPointOf`): o `pointsOfInterest` vai nos eixos do sensor (o Chromium o passa
+    direto para a região de medição do Camera2, sem girar), e no Android o quadro exibido já vem girado pela
+    orientação do sensor, que a Web não expõe. `sensorRotation` assume a traseira a 90° (quase todos os celulares)
+    menos a rotação da tela (`screen.orientation.angle`): 90° em retrato, 0° em paisagem. Num sensor a 270° o
+    ponto vai ao lado oposto (perto da mira o erro é pequeno) e a busca recomeça igual. Fora do Android a rotação
+    é 0; no ChromeOS é `null` e o toque só reinicia a busca, sem ponto. No **iOS Safari** não há `focusMode`,
+    `pointsOfInterest` nem `zoom`: o toque fica só no anel (limite da plataforma; a reserva é "Usar câmera do
+    aparelho");
   - **pinça:** aproxima e afasta. Com `getCapabilities().zoom`, usa o zoom do sensor (de 1×, ou do mínimo se for
     maior, até o máximo do aparelho, arredondado pelo `step`), aplicando só o último valor por quadro
     (`requestAnimationFrame`, sem enfileirar `applyConstraints`). A fila pertence ao track: a resposta de um track
@@ -381,7 +388,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     aplicado um zoom, o digital vale por cima do zoom em que o sensor ficou (o efetivo de `getSettings().zoom`, ou o
     último confirmado): pedidos 3× com o sensor em 2× são 1,5× digitais, e o fator mostrado é o total. Durante o
     gesto, o fator aparece discreto acima do disparo ("2,0×") e some cerca de 1 s depois;
-  - **duplo toque** (segundo toque em até 300 ms e a até 40 px): volta a 1×, no lugar do segundo foco. Depois de
+  - **duplo toque** (segundo toque em até 300 ms e a até 40 px): volta a 1× (o fator de abertura do
+    `useCameraZoom`; no escaneador, 2×), no lugar do segundo foco. Depois de
     uma recusa do sensor, a prévia vai na hora para a base em que ele ficou e o sensor é pedido de novo em 1×:
     confirmado, o zoom do sensor volta a valer (base 1, pinça pelo sensor); recusado, fica na base. Há uma volta por
     track: outro duplo toque antes da resposta reaproveita a mesma, sem novo pedido. Uma pinça feita depois do último
@@ -608,6 +616,12 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   movimento/zoom bloqueado e a câmera comum permitida; toque e pinça ao lado do disparo e o primeiro toque na
   despensa durante o fade de saída; pinça suave (zoom do sensor e digital), fator visível, duplo toque em 1× e a
   página sem zoom nem rolagem; a foto com o mesmo enquadramento da tela, inclusive com zoom; movimento reduzido.
+- (FOM-7, foco ao tocar e leitor, revisão pós-merge) **em aparelho real** (Chrome Android, em dois aparelhos se
+  possível): no `chrome://inspect`, `track.getCapabilities()` e `navigator.mediaDevices.getSupportedConstraints()`
+  com `manual`, `focusDistance`, `pointsOfInterest` e `zoom`; tocar num ponto fora do centro faz a imagem passar por
+  um ciclo de foco e deixa a região tocada nítida (foto da embalagem, da nota e leitor); o leitor abrindo em 2×,
+  afastar o celular e o código ficar nítido e ser lido; "Voltar" e "Digitar código" clicáveis sobre a camada de
+  gestos; a dica de distância em ~4 s; no iOS, só o anel e o zoom digital.
 - (FOM-8, reconhecimento) **em aparelho real** (Chrome Android e iOS Safari): tempo de carga e por quadro dos dois
   modelos e o delegado escolhido; destaque acompanhando a embalagem sem tremer; foto automática só com a embalagem e
   margem; nota destacada, capturada e endireitada; tabela nutricional de perto; fruta/granel pelo botão manual;
@@ -626,11 +640,28 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
   do leitor de tela) e o overlay: máscara escura em volta da janela de mira, os 4 cantos (`border-primary`), a linha
   de varredura (`animate-scan-line`, keyframes em `globals.css`; parada no centro com `motion-reduce:animate-none`) e
   "Aponte para o código de barras". No topo, "Voltar" (link para a despensa, com substituição do histórico); na base,
-  "Digitar código". As duas barras compensam a área segura no próprio elemento; botões de 44 px.
+  "Digitar código". As duas barras compensam a área segura no próprio elemento; botões de 44 px. O overlay não
+  recebe toques (`pointer-events-none`; só os botões e o aviso de erro recebem): o resto chega à prévia.
+- **Gestos (como na câmera da foto, FOM-7 revisão pós-merge):** o vídeo fica numa camada com `useCameraGestures`
+  (`touch-action: none`). Toque → anel e foco ao tocar (`useTapToFocus`, a mesma reinício da busca com `manual` →
+  `continuous` e o ponto nos eixos do sensor; ver "Câmera da foto"); pinça → `useCameraZoom` (zoom do sensor, ou
+  digital até 4× com `scale()` na prévia) e o fator na tela; duplo toque → volta ao zoom de abertura. O anel e o
+  fator ficam acima da máscara.
+- **Distância:** abaixo da distância mínima de foco da lente (cerca de 10 a 20 cm) nenhum foco resolve, e o
+  `getUserMedia` não troca para a lente macro. Por isso o leitor **abre em 2×** (`SCANNER_INITIAL_ZOOM`, opção
+  `initial` do `useCameraZoom`): no sensor, limitado ao máximo dele (sensor até 1,5× abre em 1,5×); sem zoom do
+  sensor, 2× digitais na prévia (o detector continua lendo o quadro inteiro em resolução nativa). A pessoa afasta o
+  celular naturalmente. Com a câmera ligada e nenhum código no quadro por `SCANNER_HINT_MS` (4 s), a instrução
+  troca (com `textSwap`) para "Não leu? Afaste um pouco o celular e use o zoom."; cada quadro com algum código
+  recomeça a espera, e com a câmera desligada (painel aberto) volta a instrução normal.
 - Região "Escaneador de código de barras" e um `aria-live` que anuncia "Código <x> lido", "Câmera pausada" e "Câmera
   lendo". A máscara é preta sobre a câmera e o texto, branco com sombra (precisam ler sobre qualquer imagem).
-- **Leitura** (`useBarcodeScanner`): `getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })`
-  (o `ideal` deixa a webcam do desktop servir) e um laço que chama `detect(video)` com 200 ms de folga depois de cada
+- **Leitura** (`useBarcodeScanner`): a mesma abertura da câmera da foto (`openCameraStream(stillWanted, {
+  resolution: "scanner" })`): traseira `exact` e, só com `OverconstrainedError`/`NotFoundError`, `ideal` (a webcam do
+  desktop continua servindo; permissão negada não tenta de novo), em **1920×1080** (`CAMERA_RESOLUTION.scanner`: sem
+  pedido, o Chrome entrega ~640×480 e o leitor recebe poucos pixels por barra; 4K pesaria no ZXing em WASM do iOS) e
+  com o acesso ao zoom do sensor (mesmo tratamento de recusa e PTZ bloqueado). Devolve o track ativo (foco e zoom) e
+  um laço que chama `detect(video)` com 200 ms de folga depois de cada
   leitura, pulando quadros sem imagem ou com a aba oculta. Formatos: EAN-13, EAN-8, UPC-A, UPC-E e Code-128 (QR fica
   de fora: não identifica produto).
 - **Decodificador** (`createCodeDetector`): o `BarcodeDetector` nativo quando lê EAN-13 (Chrome no Android); senão, o
@@ -642,7 +673,8 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
   (`visibilitychange`, `pagehide`) e com qualquer painel aberto (a decodificação para junto), e reabrem ao voltar.
 - **Sem câmera**, mensagens próprias, todas com "Digitar código": "A câmera só funciona em conexão segura (HTTPS)."
   (sem `isSecureContext`, sem tentar abrir), "Permita o acesso à câmera para escanear." (`NotAllowedError`,
-  `SecurityError`), "Nenhuma câmera encontrada." (`NotFoundError`, `OverconstrainedError` ou sem `getUserMedia`) e
+  `SecurityError`), "Nenhuma câmera encontrada." (`NotFoundError`/`OverconstrainedError` também na reserva `ideal`,
+  ou sem `getUserMedia`) e
   "Não foi possível abrir a câmera." (os demais).
 - **Códigos:** o lido passa por `scannedCode` (`normalizeBarcode`, até 40 caracteres; Code-128 com letras vale). O
   digitado (`TypedBarcodeSheet`, foco no campo ao abrir, botão "Buscar") passa por `typedCode`: só dígitos, de 8 a 14;
@@ -822,8 +854,9 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 - `__tests__/lib/`:
   - `camera-frame.test.ts`: recorte visível (cover e zoom digital) e ponto tela → quadro;
   - `camera-controls.test.ts`: capacidades do track, constraints de foco (contínuo antes do single-shot, região
-    padrão no centro) e zoom com e sem suporte, lente e pedido de zoom da foto, plataformas com e sem rotação
-    conhecida;
+    padrão no centro, reinício com `manual` e a distância de foco) e zoom com e sem suporte, lente, resolução (foto e
+    leitor) e pedido de zoom, rotação do sensor por plataforma e ângulo da tela e o ponto nos eixos do sensor nos
+    quatro ângulos;
   - `camera-vision-region.test.ts`: componente sob a mira, centro fora, cobertura, borda, foto de perto, cantos
     (aceitos e recusados) e o limiar adaptativo;
   - `camera-vision-quality.test.ts`: nitidez, exposição e movimento do conteúdo (inclusive texto esparso sobre papel
@@ -851,7 +884,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     foto com o recorte da tela (cover, zoom digital e do sensor), pedido do zoom na abertura (e a abertura sem ele,
     inclusive com PTZ bloqueado e câmera comum concedida), pinça, duplo toque, queda para o zoom digital (inclusive
     por cima de um zoom do sensor já aplicado e a volta ao sensor no duplo toque), resposta de zoom de um track
-    antigo, foco ao tocar (com e sem suporte, volta à região central, Android sem ponto), resposta atrasada, segunda
+    antigo, foco ao tocar (com e sem suporte, volta à região central; no Android, `manual` → contínuo no ponto
+    girado 90° → centro, sem `manual`, toque novo e pinça durante o `manual` e fechar no meio), resposta atrasada, segunda
     qualidade, aba oculta, reserva nativa e o item do menu; lente exigida (`exact`) e a queda para a câmera
     disponível, foto invalidada ao fechar, retorno de foco (picker e menu), prévia que não reproduz e a saída sem
     interceptar toques;
@@ -884,6 +918,10 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-camera-vision-wiring.test.tsx`: o modelo de `GET /despensa/camera` chegando ao motor pelos atalhos do
     envio fechado, pelo envio expandido e pelo produto desconhecido; cantos só na Nota fiscal; desligado sem carga;
   - `despensa-scanner.test.tsx`: escaneador com câmera e decodificador simulados (overlay, cadastrado, 404,
-    desconhecido, retomada, descarte, conferência no painel, repetição, câmera desligada, erros e "Digitar código").
+    desconhecido, retomada, descarte, conferência no painel, repetição, câmera desligada, erros e "Digitar código";
+    traseira `exact` em 1080p e a reserva `ideal` só sem a lente);
+  - `despensa-scanner-camera.test.tsx`: câmera do escaneador como a da foto (abre em 2× no sensor, no máximo dele ou
+    digital, pinça com o fator, duplo toque de volta a 2×, anel e foco ao tocar, overlay que só recebe toques nos
+    botões e a dica de distância depois de 4 s sem leitura).
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos
   simulados (`memoryModel({ unique })`, E11000).

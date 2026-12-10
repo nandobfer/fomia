@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react"
-import { cameraErrorOf, cameraSupportError, type CameraError } from "@/lib/camera"
+import { cameraErrorOf, cameraSupportError, openCameraStream, type CameraError } from "@/lib/camera"
 import { createCodeDetector } from "../scanner/detector"
 
 export { cameraErrorOf, cameraSupportError, type CameraError }
@@ -27,15 +27,17 @@ interface BarcodeScannerOptions {
 }
 
 /**
- * Câmera traseira (`facingMode: environment`, `ideal` para a webcam do desktop também servir) e o laço de leitura. Os
- * tracks param ao desmontar, com a aba ou o app em segundo plano (`visibilitychange`, `pagehide`) e com `active=false`,
- * e reabrem ao voltar: nenhuma câmera fica acesa escondida.
+ * Câmera traseira pela mesma abertura da foto (`openCameraStream`: `exact` e, só sem a lente, `ideal`, para a webcam do
+ * desktop também servir), em 1080p e com o acesso ao zoom do sensor, e o laço de leitura. Devolve o track ativo, para o
+ * foco e o zoom. Os tracks param ao desmontar, com a aba ou o app em segundo plano (`visibilitychange`, `pagehide`) e com
+ * `active=false`, e reabrem ao voltar: nenhuma câmera fica acesa escondida.
  */
 export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerOptions) {
     // Lido do navegador sem efeito (e `null` no servidor, para a hidratação bater).
     const unsupported = useSyncExternalStore(noSubscription, cameraSupportError, () => null)
     const [error, setError] = useState<CameraError | null>(null)
     const [running, setRunning] = useState(false)
+    const [track, setTrack] = useState<MediaStreamTrack | null>(null)
     const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
     const frame = useRef(onFrame)
     useEffect(() => {
@@ -68,13 +70,14 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
             const video = videoRef.current
             if (video && video.srcObject === stream) video.srcObject = null
             setRunning(false)
+            setTrack(null)
         }
         const stopIfHidden = () => { if (document.visibilityState === "hidden") stop() }
         document.addEventListener("visibilitychange", stopIfHidden)
         window.addEventListener("pagehide", stop)
         void (async () => {
             try {
-                const opened = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
+                const opened = await openCameraStream(() => !stopped, { resolution: "scanner" })
                 if (stopped) {
                     opened.getTracks().forEach((track) => track.stop())
                     return
@@ -89,6 +92,7 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
                 const detector = await createCodeDetector()
                 if (stopped) return
                 setError(null)
+                setTrack(opened.getVideoTracks()[0] ?? opened.getTracks()[0] ?? null)
                 setRunning(true)
                 const loop = async () => {
                     if (stopped) return
@@ -116,5 +120,6 @@ export function useBarcodeScanner({ videoRef, active, onFrame }: BarcodeScannerO
         }
     }, [active, visible, videoRef])
 
-    return { error: unsupported ?? error, running: running && active && visible && !unsupported }
+    const live = running && active && visible && !unsupported
+    return { error: unsupported ?? error, running: live, track: live ? track : null }
 }

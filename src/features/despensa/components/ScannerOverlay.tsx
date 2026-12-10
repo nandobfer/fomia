@@ -1,7 +1,9 @@
 "use client"
 
 import Link from "next/link"
+import { motion } from "framer-motion"
 import { ArrowLeft, CameraOff, Keyboard } from "lucide-react"
+import { textSwap } from "@/components/motion/presets"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { PANTRY_HREF } from "../scanner/routes"
@@ -10,8 +12,14 @@ import { PANTRY_HREF } from "../scanner/routes"
  * Camadas do leitor por cima da câmera: máscara escura em volta da janela de mira, os 4 cantos, a linha de varredura
  * (parada no centro com movimento reduzido), a instrução, "Voltar" no topo e "Digitar código" na base. As barras
  * encostam nas bordas da tela e compensam a área segura no próprio elemento. A máscara é preta por cima da imagem da
- * câmera (como o fundo dos painéis) e o texto é branco com sombra: os dois precisam ler sobre qualquer imagem.
+ * câmera (como o fundo dos painéis) e o texto é branco com sombra: os dois precisam ler sobre qualquer imagem. O
+ * overlay não recebe toques (só os botões): o resto chega à prévia, para o foco ao tocar e a pinça.
  */
+
+/** Sem leitura por esse tempo com a câmera ligada, a instrução vira a dica de distância (ms). */
+export const SCANNER_HINT_MS = 4000
+export const SCANNER_INSTRUCTION = "Aponte para o código de barras"
+export const SCANNER_DISTANCE_HINT = "Não leu? Afaste um pouco o celular e use o zoom."
 
 /** Barra do topo: área segura de cima e dos lados. */
 export const SCANNER_TOP_BAR_CLASS = "absolute inset-x-0 top-0 z-10 flex items-center pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]"
@@ -30,13 +38,16 @@ interface ScannerOverlayProps {
     announcement: string
     typeOpen: boolean
     onType: () => void
+    /** Troca a instrução pela dica de distância (nada lido há `SCANNER_HINT_MS`). */
+    hint?: boolean
 }
 
-export function ScannerOverlay({ error, running, announcement, typeOpen, onType }: ScannerOverlayProps) {
+export function ScannerOverlay({ error, running, announcement, typeOpen, onType, hint = false }: ScannerOverlayProps) {
+    const instruction = hint ? SCANNER_DISTANCE_HINT : SCANNER_INSTRUCTION
     return (
-        <div role="region" aria-label="Escaneador de código de barras" className="absolute inset-0 text-white">
+        <div role="region" aria-label="Escaneador de código de barras" className="pointer-events-none absolute inset-0 text-white" data-testid="scanner-overlay">
             <div className={SCANNER_TOP_BAR_CLASS}>
-                <Button asChild variant="secondary" className="h-11 gap-2 shadow-md">
+                <Button asChild variant="secondary" className="pointer-events-auto h-11 gap-2 shadow-md">
                     <Link href={PANTRY_HREF} replace>
                         <ArrowLeft className="h-4 w-4" aria-hidden />
                         Voltar
@@ -45,7 +56,7 @@ export function ScannerOverlay({ error, running, announcement, typeOpen, onType 
             </div>
 
             {error ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/70 px-6 text-center" data-testid="scanner-camera-error">
+                <div className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/70 px-6 text-center" data-testid="scanner-camera-error">
                     <CameraOff className="h-10 w-10" aria-hidden />
                     <p role="alert" className="max-w-xs text-base font-medium drop-shadow-md">
                         {error}
@@ -61,12 +72,14 @@ export function ScannerOverlay({ error, running, announcement, typeOpen, onType 
                         <span className={cn(CORNER, "bottom-0 right-0 rounded-br-lg border-b-4 border-r-4")} />
                         {running && <span className="absolute inset-x-3 top-1/2 h-0.5 rounded-full bg-primary shadow-[0_0_12px] shadow-primary animate-scan-line motion-reduce:top-1/2 motion-reduce:animate-none" data-testid="scanner-line" />}
                     </div>
-                    <p className="relative text-center text-base font-medium drop-shadow-md">Aponte para o código de barras</p>
+                    <motion.p key={instruction} variants={textSwap} initial="hidden" animate="visible" className="relative max-w-xs text-center text-base font-medium drop-shadow-md" data-testid="scanner-instruction">
+                        {instruction}
+                    </motion.p>
                 </div>
             )}
 
             <div className={SCANNER_BOTTOM_BAR_CLASS}>
-                <Button type="button" variant="secondary" className="h-11 gap-2 shadow-md" aria-haspopup="dialog" aria-expanded={typeOpen} onClick={onType}>
+                <Button type="button" variant="secondary" className="pointer-events-auto h-11 gap-2 shadow-md" aria-haspopup="dialog" aria-expanded={typeOpen} onClick={onType}>
                     <Keyboard className="h-4 w-4" aria-hidden />
                     Digitar código
                 </Button>
