@@ -123,7 +123,10 @@ export const MOTION_SHIFTED = 255
 interface ShiftComparison {
     /** Diferença média absoluta (tons). */
     mean: number
-    /** Erro quadrático médio (tons²). */
+    /**
+     * Erro quadrático médio (tons²) descontada a variação uniforme de brilho (a média da diferença com sinal): a
+     * exposição automática mudando entre quadros não favorece nenhum deslocamento.
+     */
     squared: number
 }
 
@@ -133,6 +136,7 @@ interface ShiftComparison {
  */
 function compareShift(previous: Float32Array, current: Float32Array, width: number, height: number, points: readonly number[], dx: number, dy: number): ShiftComparison {
     let sum = 0
+    let signed = 0
     let squared = 0
     for (const i of points) {
         const x = i % width
@@ -141,9 +145,11 @@ function compareShift(previous: Float32Array, current: Float32Array, width: numb
         const py = Math.min(height - 1, Math.max(0, y - dy))
         const diff = current[i]! - previous[py * width + px]!
         sum += Math.abs(diff)
+        signed += diff
         squared += diff * diff
     }
-    return { mean: sum / points.length, squared: squared / points.length }
+    const offset = signed / points.length
+    return { mean: sum / points.length, squared: Math.max(0, squared / points.length - offset * offset) }
 }
 
 /**

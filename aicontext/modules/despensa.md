@@ -460,7 +460,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   por menor que seja o detalhe, para o papel liso não diluir um traço ou poucas linhas de texto). Sempre busca o
   deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando toda estrutura acima do
   ruído (contraste local ≥ 6, inclusive transições suaves como as pontas graduais de um traço) e a vizinhança 3×3
-  dela pelo **erro quadrático médio**, que guarda toda diferença coerente mesmo pequena, sobre o **mesmo conjunto de
+  dela pelo **erro quadrático médio descontada a variação uniforme de brilho** (a média da diferença com sinal, para a
+  exposição automática oscilando não favorecer nenhum deslocamento), que guarda toda diferença coerente mesmo
+  pequena, sobre o **mesmo conjunto de
   amostras** em todos os deslocamentos (fora do quadro vale o pixel da borda mais próximo, a borda estendida), para
   nenhum deslocamento ganhar por descartar amostras e o detalhe junto da borda continuar na decisão. Entre
   alinhamentos equivalentes (erro até o melhor × (1 + 10% + 4/√N), com N amostras, pela
@@ -835,7 +837,9 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     graduais, cada um deslizando (não dispara) e parado (dispara); embalagens com faixas regulares de médio e de alto
     contraste com tremor de 2 px (dispara) e com deslocamento real (não dispara); e uma embalagem alta com faixas de
     alto contraste e a exposição oscilando 14 tons, parada (dispara) e deslizando (não dispara); e o traço fino de
-    84×1 px junto à borda (linha y=3), parado (dispara) e deslizando (não dispara);
+    84×1 px junto à borda (linha y=3), parado (dispara) e deslizando (não dispara); e uma embalagem com detalhe só na
+    borda (linha na coluna x=3 e degradê no topo) e a exposição oscilando 14 tons, parada (dispara) e com a linha
+    andando (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
     lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
