@@ -16,6 +16,10 @@ const nextConfig: NextConfig = {
     env: {
         APP_VERSION: pkg.version,
     },
+    async headers() {
+        // WASM e modelos do reconhecimento da câmera: o caminho leva a versão ou o hash, então o arquivo nunca muda.
+        return [{ source: "/vendor/mediapipe/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] }]
+    },
     async redirects() {
         // Acesso direto pela raiz (`http://IP:porta/`) cai no subcaminho do app.
         return BASE_PATH ? [{ source: "/", destination: BASE_PATH, basePath: false, permanent: false }] : []

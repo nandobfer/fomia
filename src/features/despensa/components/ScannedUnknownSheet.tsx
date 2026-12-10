@@ -10,6 +10,7 @@ import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/compon
 import { ResponsivePanel } from "@/components/ui/responsive-panel"
 import { withBasePath } from "@/lib/base-path"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, type PantryScanPhotoRole } from "../constants"
+import { useCameraVisionSettings } from "../hooks/useCameraVisionSettings"
 import { useCancelPantrySubmission, useDiscardScannedProduct, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
 import { browserShows, usePhotoUploadQueue } from "../hooks/usePhotoUploadQueue"
 import type { ReviewItem } from "../schemas"
@@ -57,6 +58,7 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
     const cancel = useCancelPantrySubmission()
     const discard = useDiscardScannedProduct()
     const [confirm, setConfirm] = useState<Confirm | null>(null)
+    const cameraVision = useCameraVisionSettings()
 
     const scanned = flow === "retomar" ? (submission?.fotos ?? []).filter((foto) => foto.papel) : []
     const has = (papel: PantryScanPhotoRole) => scanned.some((foto) => foto.papel === papel)
@@ -76,6 +78,9 @@ export function ScannedUnknownSheet({ codigo, open, submission, available, stale
             maxBytes={PANTRY_PHOTO_MAX_BYTES}
             photos={pickerItems(papel)}
             disabled={busy}
+            // Embalagem e Rótulo são do produto: a tabela nutricional de perto entra como foto de perto.
+            cameraSubject="produto"
+            cameraVision={cameraVision}
             onAdd={(files) => upload(files, "embalagem", { codigoEscaneado: codigo, papel })}
             onRemove={(photoId) => removePhoto.mutate(photoId)}
             onReject={rejectPhoto}
