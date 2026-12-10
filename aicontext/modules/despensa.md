@@ -458,9 +458,15 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   integrações." (o `PUT` continua recusando com 403). A câmera lê
   `GET /api/despensa/camera` (`pantry.use`, só `{ vision: { model } | null }`) pelo `useCameraVisionSettings`; sem
   resposta, desligado ou falha, a câmera abre sem reconhecimento.
-- **Carga:** o motor entra por `import()` só quando a câmera abre, num **Web Worker** de módulo (a inferência fica
-  fora da thread da página; é do navegador, não um worker de servidor). O carregador do MediaPipe usa `self.import`
-  no worker de módulo e apaga a fábrica depois de cada tarefa, por isso cada worker roda **um** delegado: começa na
+- **Carga:** o motor entra por `import()` só quando a câmera abre, num **Web Worker** (a inferência fica fora da
+  thread da página; é do navegador, não um worker de servidor). O worker é pedido como módulo, mas só o dev
+  (Turbopack) o mantém assim: o build de produção (`next build --webpack`) gera um **worker clássico**. O carregador
+  do MediaPipe chama `importScripts` e só cai em `self.import` quando ela lança `TypeError`; no worker clássico ela
+  executaria o `vision_wasm_module_internal.js` (um ES module) e daria `SyntaxError` não tratado — em produção o
+  reconhecimento nunca carregava. Por isso `installModuleScriptLoader` (`worker-loader.ts`) faz `importScripts`
+  lançar `TypeError` para as URLs abaixo do diretório do WASM e o MediaPipe vem **sempre por `import()` nativo**,
+  nos dois tipos de worker; as demais URLs (chunks do próprio webpack) seguem para o `importScripts` original. O
+  carregador apaga a fábrica depois de cada tarefa, por isso cada worker roda **um** delegado: começa na
   **GPU**; se ela falhar (inclusive a máscara toda zerada no aquecimento, visto no modelo novo com GPU emulada) ou se
   os quadros reais passarem de 300 ms (mediana de 3, depois do primeiro; um quadro acima de 1,5 s já decide), um
   worker novo na **CPU** assume e o antigo termina o quadro em análise. Tempo máximo de carga: 20 s (clássico) ou
@@ -523,11 +529,16 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   homografia e amostragem bilinear (`perspective.ts`) no tamanho do maior de cada par de lados. Mesmo JPEG, nome,
   triagem e limite de tamanho da foto manual. Sem fundo transparente.
 - **Reserva:** sem Worker, `createImageBitmap` ou `OffscreenCanvas`, com falha ou demora na carga, a câmera funciona
-  como na FOM-7 (manual, área visível), sem mensagem de erro. Enquanto o modelo carrega, um aviso discreto acima do
+  como na FOM-7 (manual, área visível), sem mensagem de erro na tela. Cada falha de carga (GPU e CPU) fica só no
+  console: `[camera-vision] Falha ao carregar o reconhecimento (<modelo>, <delegado>): <motivo>` — no celular, pelo
+  `chrome://inspect` (worker `camera-vision-gpu`/`-cpu`). Enquanto o modelo carrega, um aviso discreto acima do
   disparo diz "Preparando reconhecimento…" e nada fica bloqueado.
 - **Medido no spike** (Chromium sem GPU, GPU emulada em software): clássico carrega em ~6 s e analisa um quadro em
   ~110–170 ms na CPU (2,2 s na GPU emulada, trocada pela CPU sozinha); o modelo novo leva ~4,3 s por quadro na CPU e
   devolve máscara zerada na GPU emulada. Tempos em celular real ficam na conferência visual abaixo.
+- **Conferência exige a imagem de produção** (`docker compose up -d app`): dev e produção geram workers de tipos
+  diferentes, e os testes simulam o worker. `/vendor/*` (MediaPipe e zxing) é rota pública do proxy
+  (`PUBLIC_ROUTE_PATTERNS`): são arquivos abertos e versionados, e o 307 para o login herdaria o cache imutável.
 
 ### Conferência (`ReviewPanel`)
 
@@ -889,7 +900,10 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     borda (linha na coluna x=3 e degradê no topo) e a exposição oscilando 14 tons, parada (dispara) e com a linha
     andando (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
-    lenta trocada pela CPU e GPU que falha ao carregar;
+    lenta trocada pela CPU, GPU que falha ao carregar e o aviso no console quando GPU e CPU falham;
+  - `camera-vision-worker-loader.test.ts`: worker clássico (o `importScripts` do ES module dá `SyntaxError`) carrega
+    o MediaPipe pelo `self.import`, chunk do webpack segue para o `importScripts` original, worker de módulo, segunda
+    carga (GPU → CPU) e o contrato do carregador no `vision_bundle.mjs` instalado;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
     delegado e o hash do WASM e dos modelos.
 - `__tests__/components/`:

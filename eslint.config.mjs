@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
         "dist/**",
         "node_modules/**",
         "docs/**",
+        // Arquivos de terceiros servidos como estão (WASM do MediaPipe e do zxing).
+        "public/vendor/**",
     ]),
 ])
 

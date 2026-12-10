@@ -34,6 +34,14 @@ interface WorkerHandle {
     retire(): void
 }
 
+/**
+ * A falha de carga não aparece na tela (a câmera segue manual, sem alerta): fica só no console, com o modelo, o
+ * delegado e o motivo, para o diagnóstico pelo `chrome://inspect`.
+ */
+function warnLoadFailure(model: CameraVisionModelId, delegate: VisionDelegate, error: unknown) {
+    console.warn(`[camera-vision] Falha ao carregar o reconhecimento (${model}, ${delegate}): ${error instanceof Error ? error.message : String(error)}`)
+}
+
 const absolute = (path: string) => new URL(withBasePath(path), self.location.origin).href
 
 /** Um worker com um delegado; resolve quando o modelo está pronto. */
@@ -120,8 +128,14 @@ async function createEngine(model: CameraVisionModelId): Promise<VisionEngine> {
     }
     try {
         current = await startWorker(definition, "GPU", () => toCpu())
-    } catch {
-        current = await startWorker(definition, "CPU", () => undefined)
+    } catch (error) {
+        warnLoadFailure(model, "GPU", error)
+        try {
+            current = await startWorker(definition, "CPU", () => undefined)
+        } catch (cpuError) {
+            warnLoadFailure(model, "CPU", cpuError)
+            throw cpuError
+        }
     }
     let inFlight = false
     return {
