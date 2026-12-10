@@ -85,20 +85,91 @@ SelectScrollDownButton.displayName =
   SelectPrimitive.ScrollDownButton.displayName
 
 /**
- * Lista do Select: só a ABERTURA anima. O Radix Select mantém `disableOutsidePointerEvents` ligado enquanto o conteúdo
- * estiver montado, inclusive durante uma animação de saída; com saída animada, o primeiro toque no próximo campo ficaria
- * bloqueado. Sem `animate-out`, o conteúdo desmonta na hora ao escolher e a trava sai junto.
+ * Lista do Select: a camada interativa só anima a ABERTURA. O Radix Select mantém `disableOutsidePointerEvents` ligado
+ * enquanto o conteúdo estiver montado, inclusive durante uma animação de saída; com saída animada nele, o primeiro
+ * toque no próximo campo ficaria bloqueado. Por isso o conteúdo desmonta na hora (a trava sai junto) e a SAÍDA é de uma
+ * cópia só visual (`useSelectExitGhost`).
  */
 export const SELECT_CONTENT_CLASS =
   "relative z-50 max-h-[var(--radix-select-content-available-height)] min-w-[8rem] overflow-y-auto overflow-x-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[var(--radix-select-content-transform-origin)]"
 
+/** Cópia visual da lista fechando: fora da árvore de acessibilidade, sem foco e sem toques; só esmaece e encolhe. */
+export const SELECT_EXIT_GHOST_CLASS = "pointer-events-none animate-out fade-out-0 zoom-out-95 duration-150"
+
+const SELECT_GHOST_VARS = [
+  "--radix-select-content-available-height",
+  "--radix-select-content-available-width",
+  "--radix-select-trigger-width",
+  "--radix-select-trigger-height",
+  "--radix-select-content-transform-origin",
+]
+/** Rede de segurança: a cópia sai mesmo se o `animationend` não chegar. */
+const SELECT_GHOST_MAX_MS = 400
+
+const reducedMotion = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
+/**
+ * Quando a lista desmonta (escolheu, Esc, clique fora), põe no lugar dela uma cópia inerte (`aria-hidden`, `inert`,
+ * sem `id` nem toques) na mesma posição e tamanho, que anima a saída e se remove no `animationend`. A camada real já
+ * saiu: o próximo controle responde no primeiro toque. Com movimento reduzido, não há cópia (fecha na hora).
+ */
+function useSelectExitGhost(container: HTMLElement | null | undefined) {
+  return React.useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      return () => {
+        if (reducedMotion() || !node.isConnected) return
+        const rect = node.getBoundingClientRect()
+        const computed = node.ownerDocument.defaultView?.getComputedStyle(node)
+        const ghost = node.cloneNode(true) as HTMLElement
+        for (const element of [ghost, ...Array.from(ghost.querySelectorAll("[id]"))]) element.removeAttribute("id")
+        ghost.setAttribute("aria-hidden", "true")
+        ghost.setAttribute("inert", "")
+        ghost.setAttribute("data-state", "closed")
+        ghost.setAttribute("data-select-exit", "")
+        ghost.className = cn(node.className, SELECT_EXIT_GHOST_CLASS)
+        for (const name of SELECT_GHOST_VARS) {
+          const value = computed?.getPropertyValue(name)
+          if (value) ghost.style.setProperty(name, value)
+        }
+        Object.assign(ghost.style, { position: "fixed", left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: "0", transform: "none" })
+        const host = container ?? node.ownerDocument.body
+        const remove = () => {
+          clearTimeout(timer)
+          ghost.remove()
+        }
+        const timer = setTimeout(remove, SELECT_GHOST_MAX_MS)
+        ghost.addEventListener("animationend", remove, { once: true })
+        host.appendChild(ghost)
+      }
+    },
+    [container]
+  )
+}
+
 const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className, children, position = "popper", ...props }, ref) => (
-  <SelectPrimitive.Portal container={usePortalContainer()}>
+>(({ className, children, position = "popper", ...props }, ref) => {
+  const container = usePortalContainer()
+  const ghostRef = useSelectExitGhost(container)
+  const composedRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      if (typeof ref === "function") ref(node)
+      else if (ref) ref.current = node
+      const cleanup = ghostRef(node)
+      return () => {
+        cleanup?.()
+        if (typeof ref === "function") ref(null)
+        else if (ref) ref.current = null
+      }
+    },
+    [ref, ghostRef]
+  )
+  return (
+  <SelectPrimitive.Portal container={container}>
     <SelectPrimitive.Content
-      ref={ref}
+      ref={composedRef}
       className={cn(
         SELECT_CONTENT_CLASS,
         position === "popper" &&
@@ -121,7 +192,8 @@ const SelectContent = React.forwardRef<
       <SelectScrollDownButton />
     </SelectPrimitive.Content>
   </SelectPrimitive.Portal>
-))
+  )
+})
 SelectContent.displayName = SelectPrimitive.Content.displayName
 
 const SelectLabel = React.forwardRef<

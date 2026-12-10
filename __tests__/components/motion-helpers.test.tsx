@@ -152,9 +152,12 @@ describe("helpers de movimento", () => {
 
         // Fechar pelo summary (clique, Enter ou Espaço): o nativo é adiado e o conteúdo encolhe ainda visível.
         const summary = screen.getByText("Informações nutricionais")
+        expect(screen.getByText("Tabela").hasAttribute("inert")).toBe(false)
         expect(fireEvent.click(summary)).toBe(false)
         expect(details.open).toBe(true)
         expect(motionOf(screen.getByText("Tabela")).animate).toBe("hidden")
+        // Encolhendo: fora da ordem de foco e da interação desde o início (Tab segue para depois da seção).
+        expect(screen.getByText("Tabela").hasAttribute("inert")).toBe(true)
         motionState.onAnimationComplete!("hidden")
         expect(details.open).toBe(false)
     })
@@ -168,6 +171,7 @@ describe("helpers de movimento", () => {
         fireEvent.click(summary)
         expect(fireEvent.click(summary)).toBe(false)
         expect(motionOf(screen.getByText("Tabela")).animate).toBe("visible")
+        expect(screen.getByText("Tabela").hasAttribute("inert")).toBe(false)
         motionState.onAnimationComplete!("visible")
         expect(details.open).toBe(true)
     })

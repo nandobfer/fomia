@@ -60,8 +60,8 @@
   - `TextSwap`: texto/contador; só o novo valor entra (sem saída). Dentro de `role="status"`, a região continua e só
     o valor final é anunciado; não use contador rolando (`AnimatedNumber`) em região viva.
   - `AnimatedDetails`: `<details>` nativo; o conteúdo cresce ao abrir e encolhe ao fechar (o fechamento nativo é
-    adiado até o fim da animação por um ouvinte no `<summary>`; novo toque cancela; com movimento reduzido, nada é
-    interceptado).
+    adiado até o fim da animação por um ouvinte no `<summary>`; enquanto encolhe, o conteúdo fica `inert`, fora da ordem
+    de foco; novo toque cancela; com movimento reduzido, nada é interceptado).
   - `useShake` / `usePulse` (`useShake.ts`): `ref` + disparo sob demanda (falha de ação, passo do − / +).
 - Movimento reduzido: o `MotionConfig reducedMotion="user"` tira deslocamento e escala dos presets; o que muda altura
   ou atrasa a troca (`Collapse`, `PresenceSwap`, `TextSwap`) lê `useReducedMotion()` e troca na hora (`initial={false}`,
@@ -72,11 +72,15 @@
   `aria-*` não mudam. A regra global `@media (prefers-reduced-motion: reduce)` do `globals.css` desliga `animate-in` e
   `animate-out`. Sem `tw-animate-css` essas classes não fazem nada (painéis e menus abrem secos).
 - Saídas do Radix não podem prender toques: o `ResponsivePanel` fechando põe `pointer-events: none` por `style` no
-  overlay e no painel (vence o `pointer-events: auto` inline do Radix). O `Select` anima só a abertura
+  overlay e no painel (vence o `pointer-events: auto` inline do Radix). Se a pessoa já levou o foco a um controle de
+  fora durante a saída, o retorno de foco não o toma de volta. O `Select` real anima só a abertura
   (`SELECT_CONTENT_CLASS`, sem `animate-out`), porque o Radix Select mantém a trava de toques fora dele enquanto o
-  conteúdo estiver montado, inclusive na saída.
+  conteúdo estiver montado, inclusive na saída: ele desmonta na hora e uma cópia só visual (`aria-hidden`, `inert`, sem
+  ids nem toques, `SELECT_EXIT_GHOST_CLASS`) anima a saída no mesmo lugar e se remove no `animationend` (sem cópia com
+  movimento reduzido).
 - Painel cujo conteúdo depende de um dado que zera ao fechar (ex.: `item` → `null`) guarda o último dado para continuar
-  igual durante a saída (`ReviewItemSheet`).
+  igual durante a saída (`ReviewItemSheet`), com `key` pela identidade do dado: abrir outro item antes do fim da saída
+  monta um editor novo (nada de texto pendente herdado).
 - Testes: o dublê `framerMotionMock` (`__tests__/helpers/framer-motion.tsx`) aceita `reducedMotion` e `recordProps`
   (`data-motion` + `motionPropsOf`) para conferir o preset que chega ao nó animado nos dois modos.
 

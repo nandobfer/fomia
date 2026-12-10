@@ -238,8 +238,10 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Painéis e menus:** `ResponsivePanel` desliza de baixo no celular (`sheet` inteiro; `fullscreen` 1 rem, entrada e
   saída simétricas) e faz zoom 95% → 100% na janela a partir de `md`; a saída dura 150 ms e o overlay deixa de
   interceptar toques ao fechar (overlay e painel com `pointer-events: none` por `style` durante a saída). O editor da
-  conferência mantém o último item (título e campos, desabilitados) até o fim da saída. Os `Select` do editor animam só
-  a abertura (fecham na hora e o próximo campo já responde ao toque). O menu Galeria/Câmera e o `ConfirmDialog` animam pelas classes
+  conferência mantém o último item (título e campos, desabilitados) até o fim da saída, com um editor por item (`key`
+  pela `chave`). Se a pessoa já levou o foco a outro controle (ex.: a busca) durante a saída, ele fica lá. Os `Select`
+  do editor abrem animados; ao fechar, a lista real sai na hora (o próximo campo já responde ao toque) e uma cópia
+  inerte anima a saída. O menu Galeria/Câmera e o `ConfirmDialog` animam pelas classes
   dos compartilhados (`tw-animate-css`).
 - **Envio:** "Lendo o envio…" ↔ formulário com `fadeUp`; erro de leitura, avisos, atalhos compactos, resumo do
   rascunho e as dicas de fotos subindo/envio desatualizado entram e saem com `Collapse` (o resumo troca com `TextSwap`).
@@ -259,7 +261,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   extras de nutrição só animam a entrada (a chave é a posição; uma saída animaria a última linha). Salvar que falha
   treme a barra de ações.
 - **Informações nutricionais** (painel do item e editor): `AnimatedDetails`, o conteúdo cresce ao abrir e encolhe ao
-  fechar antes de o `<details>` fechar (teclado e estado acessível continuam nativos; com movimento reduzido, na hora).
+  fechar antes de o `<details>` fechar; enquanto encolhe, os campos ficam `inert` (Tab segue para depois da seção).
+  Teclado e estado acessível continuam nativos; com movimento reduzido, na hora.
 - **Linha saindo da lista** (busca, filtro, remoção): continua só para a animação, `inert` e com o botão desativado
   (não abre o painel de um item que já saiu).
 - **Aba do agente:** carregando/erro/formulário com `fadeUp`; aviso de modalidade desconhecida e erros de campo com
@@ -475,7 +478,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     a troca na hora com movimento reduzido;
   - `motion-exit-real.test.tsx`: saídas reais — etapa nova já acionável com a antiga saindo, linha saindo desativada,
     editor da conferência mantendo título e campos até o `animationend` com retorno de foco, overlay/painel sem
-    interceptar toques ao fechar e o `Select` soltando a trava na hora;
+    interceptar toques ao fechar, foco levado para fora mantido no fim da saída, outro item aberto durante a saída sem
+    texto herdado e o `Select` soltando a trava na hora com a cópia inerte animando a saída;
   - `motion-helpers.test.tsx`: `Collapse`, `PresenceSwap`, `TextSwap`, `AnimatedDetails`, `useShake` e `usePulse` nos
     dois modos de movimento;
   - `pantry-agent-tab.test.tsx`.

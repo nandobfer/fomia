@@ -18,7 +18,7 @@ const { PantryGroup } = await import("@/features/despensa/components/PantryGroup
 const { Accordion } = await import("@/components/ui/accordion")
 const { ReviewItemSheet } = await import("@/features/despensa/components/ReviewItemSheet")
 const { ResponsivePanel } = await import("@/components/ui/responsive-panel")
-const { SELECT_CONTENT_CLASS, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = await import("@/components/ui/select")
+const { SELECT_CONTENT_CLASS, SELECT_EXIT_GHOST_CLASS, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } = await import("@/components/ui/select")
 
 let style: HTMLStyleElement | null = null
 /**
@@ -129,7 +129,7 @@ describe("saídas reais", () => {
         opener.remove()
     })
 
-    it("Select: escolher uma opção fecha na hora e solta a trava de toques (o próximo campo já age)", async () => {
+    it("Select: a camada real sai na hora (o próximo campo já age) e uma cópia inerte anima a saída", async () => {
         holdRadixExit()
         expect(SELECT_CONTENT_CLASS).toContain("data-[state=open]:animate-in")
         expect(SELECT_CONTENT_CLASS).not.toContain("animate-out")
@@ -156,9 +156,104 @@ describe("saídas reais", () => {
         fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 })
         fireEvent.click(option)
         await waitFor(() => expect(listbox.isConnected).toBe(false))
+        // A saída continua visível pela cópia: só visual, fora da acessibilidade, sem foco nem toques, sem ids repetidos.
+        const ghost = document.querySelector("[data-select-exit]") as HTMLElement
+        expect(ghost).toBeTruthy()
+        expect(ghost.textContent).toContain("Caixa")
+        for (const token of SELECT_EXIT_GHOST_CLASS.split(" ")) expect(ghost.className).toContain(token)
+        expect(ghost.getAttribute("data-state")).toBe("closed")
+        expect(ghost.getAttribute("aria-hidden")).toBe("true")
+        expect(ghost.hasAttribute("inert")).toBe(true)
+        expect(ghost.querySelector("[id]")).toBeNull()
+        expect(screen.queryByRole("listbox")).toBeNull()
+        // E a trava de toques já saiu com a camada real: o próximo controle responde no primeiro toque.
         expect(document.body.style.pointerEvents).not.toBe("none")
         fireEvent.click(screen.getByRole("button", { name: "Próximo" }))
         expect(onNext).toHaveBeenCalledTimes(1)
+        finishRadixExit(ghost)
+        expect(ghost.isConnected).toBe(false)
+    })
+
+    it("Select com movimento reduzido: fecha na hora, sem cópia", async () => {
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false }))
+        try {
+            render(
+                <Select defaultOpen defaultValue="pacote">
+                    <SelectTrigger aria-label="Tipo">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="pacote">Pacote</SelectItem>
+                        <SelectItem value="caixa">Caixa</SelectItem>
+                    </SelectContent>
+                </Select>,
+            )
+            const listbox = await screen.findByRole("listbox")
+            const option = screen.getByRole("option", { name: "Caixa" })
+            fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 })
+            fireEvent.click(option)
+            await waitFor(() => expect(listbox.isConnected).toBe(false))
+            expect(document.querySelector("[data-select-exit]")).toBeNull()
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it("painel fechando: foco levado pela pessoa a um controle de fora fica nele no fim da saída", async () => {
+        holdRadixExit()
+        const opener = document.createElement("button")
+        document.body.appendChild(opener)
+        function Host() {
+            const [open, setOpen] = useState(true)
+            return (
+                <>
+                    <input aria-label="Buscar na despensa" />
+                    <ResponsivePanel open={open} onOpenChange={setOpen} title="Arroz" returnFocus={() => opener}>
+                        Conteúdo
+                    </ResponsivePanel>
+                </>
+            )
+        }
+        render(<Host />)
+        const dialog = await screen.findByRole("dialog", { name: "Arroz" })
+        fireEvent.keyDown(dialog, { key: "Escape" })
+        await waitFor(() => expect(dialog.getAttribute("data-state")).toBe("closed"))
+        const search = screen.getByLabelText("Buscar na despensa", { selector: "input" })
+        search.focus()
+        expect(document.activeElement).toBe(search)
+        finishRadixExit(dialog)
+        finishRadixExit(document.querySelector("[data-state='closed'].fixed.inset-0")!)
+        await waitFor(() => expect(dialog.isConnected).toBe(false))
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(document.activeElement).toBe(search)
+        opener.remove()
+    })
+
+    it("editor da conferência: abrir outro item durante a saída não herda o texto pendente das categorias", async () => {
+        holdRadixExit()
+        const a = reviewItem({ chave: "a", nome: "Arroz", categorias: [] })
+        const b = reviewItem({ chave: "b", nome: "Feijão", categorias: [] })
+        function Host() {
+            const [item, setItem] = useState<ReturnType<typeof reviewItem> | null>(a)
+            return (
+                <>
+                    <button type="button" onClick={() => setItem(b)}>
+                        abrir B
+                    </button>
+                    <ReviewItemSheet item={item} photos={[]} mergeTarget={null} categorySuggestions={[]} onChange={() => undefined} onRemove={() => undefined} onClose={() => setItem(null)} />
+                </>
+            )
+        }
+        render(<Host />)
+        const dialog = await screen.findByRole("dialog", { name: "Arroz" })
+        fireEvent.change(screen.getByLabelText("Categorias"), { target: { value: "Grãos" } })
+        expect((screen.getByLabelText("Categorias") as HTMLInputElement).value).toBe("Grãos")
+        fireEvent.click(screen.getByRole("button", { name: "Concluir" }))
+        expect(dialog.getAttribute("data-state")).toBe("closed")
+        // Antes do fim da saída, outro cartão abre o mesmo painel.
+        fireEvent.click(screen.getByRole("button", { name: "abrir B", hidden: true }))
+        expect(await screen.findByRole("dialog", { name: "Feijão" })).toBeTruthy()
+        expect((screen.getByLabelText("Categorias") as HTMLInputElement).value).toBe("")
     })
 
     it("painel fechando: overlay e painel não interceptam o toque e a página volta a receber toques", async () => {

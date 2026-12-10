@@ -81,6 +81,11 @@ function useReturnFocus(open: boolean, returnFocus: (() => HTMLElement | null) |
         event.preventDefault()
         const target = returnFocus ? returnFocus() : opener.current?.isConnected ? opener.current : null
         opener.current = null
+        // Durante a saída o resto da tela já recebe toques: se a pessoa já levou o foco a outro controle (ex.: a busca),
+        // ele fica lá. Só devolve quando o foco ainda está no painel que sai ou foi perdido (`body`).
+        const active = document.activeElement
+        const panel = event.currentTarget instanceof Node ? event.currentTarget : event.target instanceof Node ? event.target : null
+        if (active instanceof HTMLElement && active !== document.body && active.isConnected && !panel?.contains(active)) return
         target?.focus()
     }
 }

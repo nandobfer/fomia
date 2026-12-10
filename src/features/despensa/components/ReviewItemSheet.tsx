@@ -61,7 +61,8 @@ export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions
             }
         >
             {/* Fechando, o editor fica só para a saída: desabilitado, sem gravar mudanças no item que já saiu da edição. */}
-            {shown && <ReviewItemEditor item={shown} photos={photos} mergeTarget={shownMergeTarget} categorySuggestions={categorySuggestions} disabled={disabled || !open} onChange={(next) => open && onChange(next)} />}
+            {/* Um editor por item (`key`): o texto ainda não confirmado de um item (ex.: categoria digitada) nunca passa para outro. */}
+            {shown && <ReviewItemEditor key={shown.chave} item={shown} photos={photos} mergeTarget={shownMergeTarget} categorySuggestions={categorySuggestions} disabled={disabled || !open} onChange={(next) => open && onChange(next)} />}
         </ResponsivePanel>
     )
 }

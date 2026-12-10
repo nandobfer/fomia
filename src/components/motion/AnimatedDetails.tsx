@@ -17,7 +17,8 @@ interface AnimatedDetailsProps {
  * altura (`collapse`). Abrir: o navegador abre na hora e o conteúdo cresce. Fechar (clique, Enter ou Espaço no
  * `<summary>`): o fechamento nativo é adiado — o conteúdo encolhe e só no fim da animação o `<details>` fecha; um novo
  * toque durante a saída cancela o fechamento. O conteúdo fica sempre montado (campos e valores não se perdem). Com
- * movimento reduzido, nada é interceptado: abre e fecha na hora.
+ * movimento reduzido, nada é interceptado: abre e fecha na hora. Enquanto encolhe, o conteúdo fica `inert` (fora da
+ * ordem de foco e sem toques).
  *
  * O clique é tratado por um ouvinte nativo no próprio `<summary>` (fase do alvo), antes de o evento chegar ao
  * `<details>`: o cancelamento vale em qualquer DOM, sem depender da delegação de eventos do React na raiz.
@@ -60,8 +61,11 @@ export function AnimatedDetails({ summary, className, summaryClassName, contentC
                     {children}
                 </motion.div>
             ) : (
+                // Fechando: o conteúdo sai da ordem de foco e da interação na hora (`inert`); Tab segue para depois da seção.
                 <motion.div
                     className={contentClassName}
+                    inert={closing}
+                    data-closing={closing || undefined}
                     variants={collapse}
                     initial={false}
                     animate={open && !closing ? "visible" : "hidden"}
