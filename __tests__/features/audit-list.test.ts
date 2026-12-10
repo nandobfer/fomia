@@ -25,9 +25,6 @@ function matches(row: Row, filter: Record<string, unknown>): boolean {
 }
 
 const AuditLog = {
-    findOne: vi.fn((filter: { _id: Types.ObjectId }) => ({
-        select: () => ({ lean: async () => rows.find((row) => String(row._id) === String(filter._id)) ?? null }),
-    })),
     find: vi.fn((filter: Record<string, unknown>) => ({
         sort: (spec: Record<string, 1 | -1>) => ({
             limit: (n: number) => ({
@@ -96,20 +93,24 @@ describe("listagem da auditoria", () => {
         expect(auditQuerySchema.safeParse({ cursor: `1796914750526_${"a".repeat(24)}` }).success).toBe(true)
     })
 
-    it("aba aberta antes da mudança: o cursor antigo continua a partir do timestamp do evento", async () => {
-        seedInverse(5)
-        // A página antiga terminou em e3 e devolveu só o _id dele.
-        const legacyCursor = String(rows.find((row) => row.entidadeId === "e3")!._id)
-        const page = await listAudit(auditQuerySchema.parse({ limit: 10, cursor: legacyCursor }))
-        expect(page.items.map((item) => item.entidadeId)).toEqual(["e2", "e1", "e0"])
+    it("aba aberta antes do deploy: a sequência do cursor antigo continua por _id, sem repetir nem pular eventos", async () => {
+        seedInverse(6)
+        // Primeira página como a versão anterior a entregou: ordem por _id, limite 3 (e0, e1, e2) e cursor = _id de e2.
+        const oldFirstPage = [...rows].sort((a, b) => cmpId(b._id, a._id)).slice(0, 3)
+        expect(oldFirstPage.map((row) => row.entidadeId)).toEqual(["e0", "e1", "e2"])
+        const seen = oldFirstPage.map((row) => row.entidadeId)
+        let cursor: string | undefined = String(oldFirstPage[2]!._id)
+        while (cursor) {
+            const page = await listAudit(auditQuerySchema.parse({ limit: 1, cursor }))
+            seen.push(...page.items.map((item) => item.entidadeId))
+            // O próximo cursor continua no formato antigo (só o _id).
+            if (page.nextCursor) expect(page.nextCursor).toMatch(/^[a-f0-9]{24}$/)
+            cursor = page.nextCursor ?? undefined
+        }
+        expect(seen).toEqual(["e0", "e1", "e2", "e3", "e4", "e5"])
     })
 
-    it("cursor antigo de um evento que não existe mais: 409 com a orientação de recarregar", async () => {
-        seedInverse(2)
-        await expect(listAudit(auditQuerySchema.parse({ cursor: "f".repeat(24) }))).rejects.toMatchObject({ status: 409, code: "AUDIT_CURSOR_GONE", message: "A lista de auditoria mudou. Recarregue a página para continuar." })
-    })
-
-    it("o modelo declara o índice da listagem (timestamp + _id) e a subida o garante com a coleção capped", async () => {
+    it("o modelo declara o índice da listagem (timestamp + _id)", async () => {
         const { AuditLog: model } = await vi.importActual<typeof import("@/lib/db/models/AuditLog")>("@/lib/db/models/AuditLog")
         expect(model.schema.indexes()).toContainEqual([{ timestamp: -1, _id: -1 }, expect.objectContaining({ name: "audit_logs_timestamp_id" })])
     })

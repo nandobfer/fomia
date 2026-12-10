@@ -1,5 +1,4 @@
 import { Types } from "mongoose"
-import { DomainError } from "@/lib/api/route"
 import { dbConnect } from "@/lib/db"
 import { AuditLog } from "@/lib/db/models/AuditLog"
 import { User, type IUser } from "@/lib/db/models/User"
@@ -13,36 +12,35 @@ import type { AuditPageDto } from "../types"
  */
 export const encodeAuditCursor = (row: { timestamp: Date | string; _id: unknown }) => `${new Date(row.timestamp).getTime()}_${String(row._id)}`
 
-export const AUDIT_CURSOR_GONE_MESSAGE = "A lista de auditoria mudou. Recarregue a página para continuar."
+/** Cursor do formato antigo: só o `_id` (24 hex), da sequência que uma aba aberta antes do cursor composto começou. */
+const isLegacyCursor = (cursor: string) => !cursor.includes("_")
 
-/**
- * Posição do cursor. O formato antigo (só o `_id`, de uma aba aberta antes do cursor composto) é completado com o
- * `timestamp` do próprio evento; se ele não existe mais (a coleção é capped e descarta os mais antigos), 409 com a
- * orientação de recarregar.
- */
-export async function decodeAuditCursor(cursor: string): Promise<{ timestamp: Date; id: Types.ObjectId }> {
-    if (!cursor.includes("_")) {
-        const id = new Types.ObjectId(cursor)
-        const row = await AuditLog.findOne({ _id: id }).select({ timestamp: 1 }).lean<{ timestamp: Date }>()
-        if (!row) throw new DomainError(409, AUDIT_CURSOR_GONE_MESSAGE, "AUDIT_CURSOR_GONE")
-        return { timestamp: new Date(row.timestamp), id }
-    }
+export function decodeAuditCursor(cursor: string): { timestamp: Date; id: Types.ObjectId } {
     const [ms, id] = cursor.split("_")
     return { timestamp: new Date(Number(ms)), id: new Types.ObjectId(id) }
 }
 
-/** Auditoria, da mais nova para a mais antiga (`timestamp`, depois `_id`), paginada por cursor, com o nome de quem fez. */
+/**
+ * Auditoria, da mais nova para a mais antiga (`timestamp`, depois `_id`), paginada por cursor, com o nome de quem fez.
+ * Uma sequência começada com o cursor antigo (só o `_id`, aba aberta antes do deploy) continua na ordem em que começou
+ * (`_id`, com o próximo cursor também só com o `_id`): trocar de ordem no meio repetiria ou pularia eventos.
+ */
 export async function listAudit(query: AuditQuery): Promise<AuditPageDto> {
     await dbConnect()
     const filter: Record<string, unknown> = {}
     if (query.entidade) filter.entidade = query.entidade
     if (query.acao) filter.acao = query.acao
     if (query.userId) filter.userId = query.userId
-    if (query.cursor) {
-        const after = await decodeAuditCursor(query.cursor)
+    const legacy = query.cursor !== undefined && isLegacyCursor(query.cursor)
+    if (query.cursor && legacy) filter._id = { $lt: new Types.ObjectId(query.cursor) }
+    else if (query.cursor) {
+        const after = decodeAuditCursor(query.cursor)
         filter.$or = [{ timestamp: { $lt: after.timestamp } }, { timestamp: after.timestamp, _id: { $lt: after.id } }]
     }
-    const rows = await AuditLog.find(filter).sort({ timestamp: -1, _id: -1 }).limit(query.limit + 1).lean()
+    const rows = await AuditLog.find(filter)
+        .sort(legacy ? { _id: -1 } : { timestamp: -1, _id: -1 })
+        .limit(query.limit + 1)
+        .lean()
     const page = rows.slice(0, query.limit)
     const userIds = [...new Set(page.map((row) => row.userId))].filter((id) => Types.ObjectId.isValid(id))
     const users = userIds.length ? await User.find({ _id: { $in: userIds } }).select({ nome: 1 }).lean<IUser[]>() : []
@@ -59,6 +57,6 @@ export async function listAudit(query: AuditQuery): Promise<AuditPageDto> {
             antes: row.dadosAnteriores ?? null,
             depois: row.dadosNovos ?? null,
         })),
-        nextCursor: rows.length > query.limit ? encodeAuditCursor(page[page.length - 1]!) : null,
+        nextCursor: rows.length > query.limit ? (legacy ? String(page[page.length - 1]!._id) : encodeAuditCursor(page[page.length - 1]!)) : null,
     }
 }

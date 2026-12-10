@@ -7,7 +7,7 @@ export const auditQuerySchema = z.object({
     userId: z.string().trim().max(40).optional(),
     /**
      * `<timestamp em ms>_<_id>` do último evento da página anterior (`encodeAuditCursor`). O formato antigo (só o `_id`,
-     * de uma aba aberta antes da mudança) ainda é aceito: o servidor busca o `timestamp` desse evento.
+     * de uma aba aberta antes da mudança) ainda é aceito e continua a sequência na ordem antiga, por `_id`.
      */
     cursor: z
         .string()
