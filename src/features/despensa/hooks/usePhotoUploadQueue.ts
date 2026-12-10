@@ -34,6 +34,7 @@ export function usePhotoUploadQueue(currentId: string | null) {
     const batch = useRef<{ generation: number; envioId: string | null }>({ generation: 0, envioId: currentId })
     /** Fotos ainda na fila (enviando ou esperando a vez). */
     const inFlight = useRef(0)
+    const nextLocalId = useRef(0)
     const invalidateQueue = () => {
         batch.current = { generation: batch.current.generation + 1, envioId: null }
     }
@@ -66,7 +67,7 @@ export function usePhotoUploadQueue(currentId: string | null) {
             })
         }
         for (const file of files) {
-            const item: PendingUpload = { localId: crypto.randomUUID(), tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null, scan }
+            const item: PendingUpload = { localId: `upload-${++nextLocalId.current}`, tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null, scan }
             setPending((current) => [...current, item])
             inFlight.current += 1
             queue.current = queue.current.then(async () => {

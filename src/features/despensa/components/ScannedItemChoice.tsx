@@ -18,7 +18,7 @@ interface ScannedItemChoiceProps {
 }
 
 /**
- * Conferência com produto escaneado e mais de um item: "Qual destes é o produto escaneado?". Até marcar, é uma pendência
+ * Conferência sem vínculo implícito: "Qual destes é o produto escaneado?". Até marcar, é uma pendência
  * que bloqueia o salvar. Cada opção tem 44 px no celular.
  */
 export function ScannedItemChoice({ codigo, drafts, order, value, disabled, onChange }: ScannedItemChoiceProps) {

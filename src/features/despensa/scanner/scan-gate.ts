@@ -19,19 +19,19 @@ export interface ScanGate {
 }
 
 export function createScanGate(options: ScanGateOptions = SCAN_GATE_DEFAULTS): ScanGate {
-    let locked: { code: string; since: number; lastSeen: number } | null = null
+    const locked = new Map<string, { since: number; lastSeen: number }>()
     return {
         observe(codes, now) {
-            if (locked) {
-                const seen = codes.includes(locked.code)
-                if (seen) locked.lastSeen = now
-                const released = now - locked.since >= options.cooldownMs || (!seen && now - locked.lastSeen >= options.absenceMs)
-                if (released) locked = null
+            for (const [code, lock] of locked) {
+                const seen = codes.includes(code)
+                if (seen) lock.lastSeen = now
+                const released = now - lock.since >= options.cooldownMs || (!seen && now - lock.lastSeen >= options.absenceMs)
+                if (released) locked.delete(code)
             }
-            return codes.find((code) => code !== locked?.code) ?? null
+            return codes.find((code) => !locked.has(code)) ?? null
         },
         lock(code, now) {
-            locked = { code, since: now, lastSeen: now }
+            locked.set(code, { since: now, lastSeen: now })
         },
     }
 }

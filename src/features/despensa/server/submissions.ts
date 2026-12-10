@@ -13,6 +13,7 @@ import { publishUserEvent } from "@/lib/pusher/channels"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_EXTENSIONS, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_SUBMISSION_EVENT, scanPendingMessage, type PantryPhotoKind } from "../constants"
 import { planMerge, type MergeableItem } from "../merge"
 import { normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
+import { implicitScannedKey } from "../scanner/review-link"
 import { isStorableQuantity } from "../units"
 import { EMPTY_NUTRITION, reviewItemSchema, type ReviewItem, type ScanPhotoFields, type SubmissionRef } from "../schemas"
 import type { PantrySaveResultDto, PantrySubmissionDto } from "../types"
@@ -172,14 +173,15 @@ export async function removeSubmissionPhoto(userId: string, photoId: string): Pr
 /**
  * Descarta só o produto escaneado do envio que a tela mostrou (rascunho ou erro): tira as fotos com `papel`, limpa o
  * código, o aviso de nenhum item e o erro (um envio em `erro` volta a `rascunho`) e registra as fotos para exclusão, na
- * mesma transação. O resto do envio (texto, nota, outras embalagens) fica. Envio trocado, mudado ou em leitura/
- * conferência: 409 (ali o descarte é do envio inteiro).
+ * mesma transação. O resto do envio fica. Envio ausente ou de outra conta: 404; revisão ou estado incompatível: 409.
  */
 export async function discardScannedProduct(userId: string, ref: SubmissionRef): Promise<PantrySubmissionDto> {
     await dbConnect()
-    if (!Types.ObjectId.isValid(ref.id)) throw submissionChanged()
+    const notFound = () => new DomainError(404, "Envio não encontrado.", "NOT_FOUND")
+    if (!Types.ObjectId.isValid(ref.id)) throw notFound()
     const doc = await PantrySubmission.findOne({ _id: oid(ref.id), userId: oid(userId) }).lean<IPantrySubmission>()
-    if (!doc || (doc.revisao ?? 0) !== ref.revisao) throw submissionChanged()
+    if (!doc) throw notFound()
+    if ((doc.revisao ?? 0) !== ref.revisao) throw submissionChanged()
     assertEditable(doc)
     const scanned = doc.fotos.filter((foto) => foto.papel)
     const keys = scanned.map((foto) => foto.key)
@@ -250,11 +252,10 @@ export async function startSubmissionReading(userId: string, texto: string, show
 }
 
 /**
- * Envio com produto escaneado e UM item lido: esse item é o produto escaneado. Recebe o código escaneado (o OCR da foto
- * não vale) e 1 embalagem (o valor lido pelo agente é ignorado). Com mais de um, a pessoa marca na conferência.
+ * Só atribui o código e 1 embalagem quando a proposta única veio das fotos do produto escaneado.
  */
-export function withScannedSingleItem(itens: ReviewItem[], codigoEscaneado: string | null): ReviewItem[] {
-    if (!codigoEscaneado || itens.length !== 1) return itens
+function withScannedSingleItem(itens: ReviewItem[], codigoEscaneado: string | null, fotos: readonly IPantrySubmissionPhoto[]): ReviewItem[] {
+    if (!codigoEscaneado || !implicitScannedKey(itens, fotos)) return itens
     return [{ ...itens[0]!, codigoBarras: codigoEscaneado, quantidade: 1 }]
 }
 
@@ -290,7 +291,7 @@ export async function processSubmission(userId: string, submissionId: string, te
     const base = { processandoDesde: null, tentativa: null }
     const set =
         result.kind === "itens"
-            ? { ...base, status: "conferencia", propostas: withScannedSingleItem(result.itens, doc.codigoEscaneado ?? null), semItens: false, erro: null }
+            ? { ...base, status: "conferencia", propostas: withScannedSingleItem(result.itens, doc.codigoEscaneado ?? null, doc.fotos), semItens: false, erro: null }
             : result.kind === "vazio"
               ? { ...base, status: "rascunho", propostas: [], semItens: true, erro: null }
               : { ...base, status: "erro", propostas: [], semItens: false, erro: PANTRY_MESSAGES.readFailed }
@@ -407,14 +408,14 @@ function assertProposedKeys(doc: IPantrySubmission, itens: readonly ReviewItem[]
 }
 
 /**
- * Produto escaneado no envio: o item marcado (`escaneado`, ou o único item da conferência) recebe o código escaneado,
- * por cima do que o agente leu ou a pessoa digitou. Sem marcação com mais de um item: 400 `SCANNED_ITEM_REQUIRED`;
+ * Produto escaneado no envio: o item marcado recebe o código escaneado. A marcação implícita usa as propostas
+ * originais e as fotos gravadas, sem inferir vínculo pelo subconjunto editado. Sem marcação: 400 `SCANNED_ITEM_REQUIRED`;
  * chave fora dos itens: 400 `REVIEW_ITEM_UNKNOWN`. Envio sem código escaneado: os itens seguem como vieram.
  */
 function withScannedCode(doc: IPantrySubmission, itens: readonly ReviewItem[], escaneado: string | null): readonly ReviewItem[] {
     const codigo = doc.codigoEscaneado ?? null
     if (!codigo) return itens
-    const marcada = escaneado ?? (itens.length === 1 ? itens[0]!.chave : null)
+    const marcada = escaneado ?? implicitScannedKey(toSubmissionDto(doc).propostas, doc.fotos)
     if (!marcada) throw new DomainError(400, PANTRY_MESSAGES.scannedItemRequired, "SCANNED_ITEM_REQUIRED")
     if (!itens.some((item) => item.chave === marcada)) throw new DomainError(400, "O produto escaneado marcado não está entre os itens salvos.", "REVIEW_ITEM_UNKNOWN")
     return itens.map((item) => (item.chave === marcada ? { ...item, codigoBarras: codigo } : item))

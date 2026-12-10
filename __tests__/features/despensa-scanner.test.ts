@@ -65,6 +65,19 @@ describe("bloqueio de repetição", () => {
         gate.lock("A", 0)
         expect(gate.observe(["A", "B"], 100)).toBe("B")
     })
+
+    it("fechar B não libera A enquanto os dois continuam visíveis", () => {
+        const gate = createScanGate()
+        expect(gate.observe(["A", "B"], 0)).toBe("A")
+        gate.lock("A", 100)
+        expect(gate.observe(["A", "B"], 200)).toBe("B")
+        gate.lock("B", 300)
+        expect(gate.observe(["A", "B"], 400)).toBeNull()
+        expect(gate.observe(["A", "B"], 3099)).toBeNull()
+        expect(gate.observe(["A", "B"], 3100)).toBe("A")
+        expect(gate.observe(["B"], 3200)).toBeNull()
+        expect(gate.observe(["B"], 3300)).toBe("B")
+    })
 })
 
 describe("situação do código desconhecido diante do envio", () => {

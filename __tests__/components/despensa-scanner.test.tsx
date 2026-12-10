@@ -61,7 +61,10 @@ describe("Escaneador", () => {
         Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: vi.fn(async () => undefined) })
         setVisibility("visible")
     })
-    afterEach(cleanup)
+    afterEach(() => {
+        cleanup()
+        vi.unstubAllGlobals()
+    })
 
     it("mostra só a câmera com o overlay rotulado, a linha de varredura parada com movimento reduzido e os botões de 44 px", async () => {
         renderScanner()
@@ -182,8 +185,8 @@ describe("Escaneador", () => {
     })
 
     it("conferência do produto no painel: Adicionar salva com o aviso do escaneador", async () => {
-        const cafe = reviewItem({ nome: "Café", codigoBarras: CODIGO })
-        fakeApiState.submission = submissionDto({ status: "conferencia", escaneado: { codigo: CODIGO }, propostas: [cafe] })
+        const cafe = reviewItem({ nome: "Café", codigoBarras: CODIGO, fotos: ["frente"] })
+        fakeApiState.submission = submissionDto({ status: "conferencia", escaneado: { codigo: CODIGO }, propostas: [cafe], fotos: [{ id: "frente", tipo: "embalagem", papel: "embalagem", nome: "frente.jpg", mediaType: "image/jpeg" }] })
         renderScanner()
         await screen.findByTestId("scanned-unknown-sheet")
         const add = await screen.findByRole("button", { name: "Adicionar" })
@@ -218,11 +221,51 @@ describe("Escaneador", () => {
         expect(screen.getByRole("button", { name: "Digitar código" })).toBeTruthy()
     })
 
-    it("sem HTTPS: avisa sem tentar abrir a câmera", async () => {
+    it("sem HTTPS: digita um código novo e envia Embalagem e Rótulo pela Galeria antes de ler", async () => {
         Object.defineProperty(window, "isSecureContext", { configurable: true, value: false })
+        vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
+        const draft = submissionDto({ id: "novo-rascunho", revisao: 0 })
+        const post = fakeApi.post.getMockImplementation()!
+        fakeApi.post.mockImplementationOnce(async (url, body) => {
+            fakeApiState.submission = draft
+            return post(url, body)
+        })
+        const receivePhoto = (id: string) => async (url: string, body?: unknown) => {
+            const form = body as FormData
+            const papel = form.get("papel")
+            const file = form.get("foto") as File
+            const current = fakeApiState.submission!
+            fakeApiState.submission = {
+                ...current,
+                revisao: current.revisao + 1,
+                escaneado: { codigo: String(form.get("codigoEscaneado")) },
+                fotos: [...current.fotos, { id, tipo: "embalagem", nome: file.name, mediaType: file.type, papel: papel === "embalagem" || papel === "rotulo" ? papel : null }],
+            }
+            return post(url, body)
+        }
+        fakeApi.post.mockImplementationOnce(receivePhoto("frente")).mockImplementationOnce(receivePhoto("rotulo"))
         renderScanner()
         expect(await screen.findByText("A câmera só funciona em conexão segura (HTTPS).")).toBeTruthy()
         expect(getUserMedia).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole("button", { name: "Digitar código" }))
+        fireEvent.change(await screen.findByLabelText("Código de barras"), { target: { value: CODIGO } })
+        fireEvent.click(screen.getByRole("button", { name: "Buscar" }))
+        const read = await screen.findByRole<HTMLButtonElement>("button", { name: "Ler com IA" })
+        const uploads = () => fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos").map((call) => call.body as FormData)
+        const selectPhoto = (label: string, name: string) => fireEvent.change(screen.getByLabelText(`${label}: Galeria`), { target: { files: [new File(["jpeg"], name, { type: "image/jpeg" })] } })
+        expect(read.disabled).toBe(true)
+        selectPhoto("Embalagem", "frente.jpg")
+        await screen.findByRole("button", { name: "Remover frente.jpg" })
+        expect(read.disabled).toBe(true)
+        selectPhoto("Rótulo", "rotulo.jpg")
+        await waitFor(() => expect(read.disabled).toBe(false))
+        expect(fakeApiState.calls.filter((call) => call.method === "post" && call.url === "/despensa/envio")).toHaveLength(1)
+        expect(uploads().map((form) => [form.get("envioId"), form.get("codigoEscaneado"), form.get("papel"), form.get("tipo"), (form.get("foto") as File).name])).toEqual([
+            [draft.id, CODIGO, "embalagem", "embalagem", "frente.jpg"],
+            [draft.id, CODIGO, "rotulo", "embalagem", "rotulo.jpg"],
+        ])
+        fireEvent.click(read)
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/ler")?.body).toEqual({ id: draft.id, revisao: 2, texto: "" }))
     })
 
     it("Digitar código: foco no campo, valida de 8 a 14 dígitos e segue o fluxo de um código lido", async () => {

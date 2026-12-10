@@ -292,27 +292,56 @@ describe("Conferência com produto escaneado", () => {
         expect(body.itens.find((item) => item.nome === "Arroz")).toMatchObject({ codigoBarras: null })
     })
 
-    it("trocar a marcação devolve ao item anterior o código que a IA propôs", async () => {
-        renderScan([reviewItem({ nome: "Arroz", codigoBarras: "111" }), reviewItem({ nome: "Café" })])
+    it("trocar a marcação preserva a quantidade e o código do item anterior e põe o confirmado no topo", async () => {
+        renderScan([reviewItem({ nome: "Arroz", codigoBarras: "111", quantidade: 4, fotos: ["s1"] }), reviewItem({ nome: "Café" }), reviewItem({ nome: "Feijão" })])
+        expect(cardNames()).toEqual(["Editar Arroz", "Editar Café", "Editar Feijão"])
         fireEvent.click(screen.getByRole("radio", { name: "Arroz" }))
+        const panel = await openEditor("Arroz")
+        fireEvent.change(within(panel).getByLabelText("Embalagens"), { target: { value: "2" } })
+        fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        expect(cardNames()).toEqual(["Editar Café", "Editar Arroz", "Editar Feijão"])
         fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
         await waitFor(() => expect(savedBody()).toBeTruthy())
-        const body = savedBody() as unknown as { itens: { nome: string; codigoBarras: string | null }[] }
-        expect(body.itens.map((item) => [item.nome, item.codigoBarras])).toEqual([
-            ["Arroz", "111"],
-            ["Café", "7891000100103"],
+        const body = savedBody() as unknown as { itens: { nome: string; codigoBarras: string | null; quantidade: number }[] }
+        expect(body.itens.map((item) => [item.nome, item.codigoBarras, item.quantidade])).toEqual([
+            ["Arroz", "111", 4],
+            ["Café", "7891000100103", 1],
+            ["Feijão", null, 1],
         ])
     })
 
     it("com um item, a marcação é implícita e o código escaneado não é editável", async () => {
-        renderScan([reviewItem({ nome: "Café", codigoBarras: "7891000100103" })])
+        renderScan([reviewItem({ nome: "Café", codigoBarras: "7891000100103", fotos: ["s1"] })])
         expect(screen.queryByTestId("scanned-item-choice")).toBeNull()
         const panel = await openEditor("Café")
         const field = within(panel).getByLabelText("Código de barras") as HTMLInputElement
         expect(field.readOnly).toBe(true)
         expect(field.value).toBe("7891000100103")
         expect(within(panel).getByText("Código escaneado (não editável)")).toBeTruthy()
+    })
+
+    it("proposta única sem vínculo mantém o código editável e exige confirmação", async () => {
+        renderScan([reviewItem({ quantidade: 4, codigoBarras: "111" })])
+        expect(screen.getByText("Marque qual item é o produto escaneado.")).toBeTruthy()
+        expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
+        const panel = await openEditor("Arroz")
+        const field = within(panel).getByLabelText("Código de barras") as HTMLInputElement
+        expect(field.readOnly).toBe(false)
+        expect(field.value).toBe("111")
+    })
+
+    it("remover o produto marcado não transfere a marcação para o único item restante", async () => {
+        renderScan([reviewItem({ quantidade: 4 }), reviewItem({ nome: "Café", fotos: ["s1"] })])
+        fireEvent.click(screen.getByRole("radio", { name: "Café" }))
+        const panel = await openEditor("Café")
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover da conferência" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(cardNames()).toEqual(["Editar Arroz"])
+        expect(screen.getByText("Marque qual item é o produto escaneado.")).toBeTruthy()
+        expect(screen.getByRole("radio", { name: "Arroz" }).getAttribute("aria-checked")).toBe("false")
+        expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
     })
 
     it("sem produto escaneado, nada muda: campo editável e sem marcação", async () => {

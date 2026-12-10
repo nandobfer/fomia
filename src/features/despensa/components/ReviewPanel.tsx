@@ -7,6 +7,7 @@ import { listItem } from "@/components/motion/presets"
 import { PANTRY_MESSAGES } from "../constants"
 import { planMerge, type MergeTarget } from "../merge"
 import { normalizeBarcode } from "../normalize"
+import { implicitScannedKey } from "../scanner/review-link"
 import { reviewItemSchema, type ReviewItem } from "../schemas"
 import type { PantryItemDto, PantrySaveResultDto, PantrySubmissionDto } from "../types"
 import { useCancelPantrySubmission, useSavePantryReview } from "../hooks/usePantry"
@@ -78,9 +79,9 @@ export function reviewMergeTargets(drafts: readonly ReviewDraft[], existing: rea
  * Rascunhos com o código escaneado no item marcado (o servidor impõe o mesmo ao salvar): a prévia de soma e o corpo do
  * salvar já usam o código certo.
  */
-export function withScannedDraft(drafts: readonly ReviewDraft[], marked: string | null, codigo: string | null): ReviewDraft[] {
+function withScannedDraft(drafts: readonly ReviewDraft[], marked: string | null, codigo: string | null, quantidade: number | null): ReviewDraft[] {
     if (!codigo || !marked) return [...drafts]
-    return drafts.map((draft) => (draft.chave === marked ? { ...draft, codigoBarras: codigo } : draft))
+    return drafts.map((draft) => (draft.chave === marked ? { ...draft, codigoBarras: codigo, quantidade } : draft))
 }
 
 interface ReviewPanelProps {
@@ -102,14 +103,16 @@ interface ReviewPanelProps {
 /**
  * Conferência (ocupa a tela ou o painel do escaneador): cartões resumidos (incompletos primeiro, ordem fixa desde a
  * abertura), edição completa em painel e a barra presa à base com "Cancelar" e "Salvar na despensa". Com produto
- * escaneado no envio, o item dele leva o código escaneado (não editável); com mais de um item, a pessoa marca qual é.
+ * escaneado no envio, o item marcado vai ao topo e leva o código escaneado (não editável).
  */
 export function ReviewPanel({ submission, existing, categories, saveLabel, successToast, onSaved, onCanceled, inPanel = false, hideHeader = false }: ReviewPanelProps) {
     const scanCode = submission.escaneado?.codigo ?? null
     const [drafts, setDrafts] = useState<ReviewDraft[]>(() => submission.propostas.map((item) => ({ ...item })))
     const [order] = useState(() => reviewDisplayOrder(submission.propostas, scannedCandidate(submission.propostas, submission)))
-    /** Item marcado como produto escaneado (com um único item, a marcação é implícita). */
-    const [markedKey, setMarkedKey] = useState<string | null>(null)
+    const implicitKey = scanCode ? implicitScannedKey(submission.propostas, submission.fotos) : null
+    const [markedKey, setMarkedKey] = useState<string | null>(implicitKey)
+    // Editar a quantidade escaneada não altera a quantidade independente do rascunho.
+    const [scannedQuantity, setScannedQuantity] = useState<number | null>(1)
     const [editing, setEditing] = useState<string | null>(null)
     const [confirmCancel, setConfirmCancel] = useState(false)
     /**
@@ -126,29 +129,24 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
     const save = useSavePantryReview({ successToast })
     const cancel = useCancelPantrySubmission()
     const busy = save.isPending || cancel.isPending
-    const marked = !scanCode ? null : markedKey && drafts.some((draft) => draft.chave === markedKey) ? markedKey : drafts.length === 1 ? drafts[0]!.chave : null
-    const scanPending = scanCode !== null && drafts.length > 1 && marked === null
-    const effective = useMemo(() => withScannedDraft(drafts, marked, scanCode), [drafts, marked, scanCode])
+    const marked = scanCode && drafts.some((draft) => draft.chave === markedKey) ? markedKey : null
+    const scanPending = scanCode !== null && drafts.length > 0 && marked === null
+    const effective = useMemo(() => withScannedDraft(drafts, marked, scanCode, scannedQuantity), [drafts, marked, scanCode, scannedQuantity])
     const targets = useMemo(() => reviewMergeTargets(effective, existing), [effective, existing])
     const incompletos = effective.filter(incomplete).length
     const ready = drafts.length > 0 && incompletos === 0 && !scanPending
     const suggestions = useMemo(() => [...new Set([...categories, ...drafts.flatMap((draft) => draft.categorias)])], [categories, drafts])
     const indexOf = (chave: string) => drafts.findIndex((draft) => draft.chave === chave)
-    const shown = order.map(indexOf).filter((index) => index >= 0)
+    const displayOrder = marked ? [marked, ...order.filter((chave) => chave !== marked)] : order
+    const shown = displayOrder.map(indexOf).filter((index) => index >= 0)
     const editingIndex = editing ? indexOf(editing) : -1
     const editingDraft = editingIndex >= 0 ? effective[editingIndex]! : null
 
-    /** Marcar outro item: ele recebe 1 embalagem (o valor lido é ignorado); o anterior volta ao código que a IA propôs. */
     const mark = (chave: string) => {
         if (chave === marked) return
-        const original = new Map(submission.propostas.map((item) => [item.chave, item.codigoBarras]))
-        setDrafts((current) =>
-            current.map((draft) => {
-                if (draft.chave === chave) return { ...draft, quantidade: 1 }
-                if (draft.chave === marked) return { ...draft, codigoBarras: original.get(draft.chave) ?? null }
-                return draft
-            }),
-        )
+        const originalCode = submission.propostas.find((item) => item.chave === chave)?.codigoBarras ?? null
+        setDrafts((current) => current.map((draft) => draft.chave === chave ? { ...draft, codigoBarras: originalCode } : draft))
+        setScannedQuantity(1)
         setMarkedKey(chave)
     }
 
@@ -167,7 +165,7 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
                     {reviewSummary(drafts.length, incompletos)}
                 </p>
             )}
-            {scanCode && drafts.length > 1 && <ScannedItemChoice codigo={scanCode} drafts={drafts} order={order} value={marked} disabled={busy} onChange={mark} />}
+            {scanCode && !implicitKey && drafts.length > 0 && <ScannedItemChoice codigo={scanCode} drafts={drafts} order={order} value={marked} disabled={busy} onChange={mark} />}
             {drafts.length === 0 ? (
                 <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Nenhum item na conferência. Cancele para fazer um novo envio.</p>
             ) : (
@@ -212,7 +210,13 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
                 categorySuggestions={suggestions}
                 scannedCode={editingDraft && editingDraft.chave === marked ? scanCode : null}
                 disabled={busy}
-                onChange={(next) => setDrafts((current) => current.map((row) => (row.chave === next.chave ? next : row)))}
+                onChange={(next) => {
+                    if (next.chave === marked) setScannedQuantity(next.quantidade)
+                    setDrafts((current) => current.map((row) => {
+                        if (row.chave !== next.chave) return row
+                        return row.chave === marked ? { ...next, codigoBarras: row.codigoBarras, quantidade: row.quantidade } : next
+                    }))
+                }}
                 onRemove={() => {
                     focusAfterEdit.current = { ...focusAfterEdit.current, removed: true }
                     setDrafts((current) => current.filter((row) => row.chave !== editing))

@@ -169,11 +169,12 @@ dentro do `dbConnect()`.
     itens incompletos ficam destacados;
   - "Cancelar" (com confirmação) apaga o envio e as fotos sem gravar nada;
   - com **produto escaneado** no envio (ver "Escaneador"): o item dele mostra o selo "Produto escaneado" e o código
-    escaneado, só de leitura ("Código escaneado (não editável)"); com mais de um item, "Qual destes é o produto
-    escaneado (<código>)?" (opções de 44 px) é uma pendência que bloqueia o salvar ("Marque qual item é o produto
-    escaneado."). Marcar leva o item a 1 embalagem e ao código escaneado; trocar a marcação devolve ao anterior o
-    código que a IA propôs. O provável produto (a proposta que usa uma foto dele, ou com o código lido igual) aparece
-    primeiro, sem ser marcado sozinho. Vale na despensa e no painel do escaneador (o mesmo `ReviewPanel`).
+    escaneado, só de leitura ("Código escaneado (não editável)"). A marcação só é implícita quando a leitura trouxe
+    uma única proposta ligada às fotos escaneadas. Nos demais casos, "Qual destes é o produto escaneado (<código>)?"
+    bloqueia o salvamento até a confirmação, mesmo que reste só um item após uma remoção. Marcar leva o item a 1
+    embalagem e ao código escaneado; trocar a marcação devolve ao anterior a quantidade independente e o código
+    proposto pela IA. O provável produto aparece primeiro até a confirmação; depois, o cartão confirmado vai ao topo.
+    Vale na despensa e no painel do escaneador (o mesmo `ReviewPanel`).
 - **Envio mostrado (aba antiga):** toda mudança sobe a `revisao` do envio. Ler (`{ texto, id, revisao }`; sem envio
   na tela, `id`/`revisao` nulos e só vale para um envio novo, criado por inserção: se a pessoa já tem um envio aberto,
   mesmo um rascunho vazio de outra aba, o índice único recusa e a resposta é 409, sem alterar o envio existente), salvar (`{ id, revisao, itens }`) e cancelar
@@ -196,8 +197,8 @@ dentro do `dbConnect()`.
     salvamento simultâneo (E11000 do índice único): o plano é refeito sobre o estado atual e soma no item que o outro
     gravou (até 3 vezes; depois, 409 `PANTRY_CHANGED`);
   - soma que passa do maior número finito (embalagens ou conteúdo a granel) não é gravada (400 `QUANTITY_OVERFLOW`);
-  - envio com código escaneado: o corpo leva `escaneado` (a chave do item marcado); com um único item ele é o
-    marcado. Sem marcação e com mais de um item: 400 `SCANNED_ITEM_REQUIRED`; chave fora dos itens: 400
+   - envio com código escaneado: o corpo leva `escaneado` (a chave do item marcado). A marcação implícita é verificada
+     pelas propostas originais e pelas fotos gravadas. Sem marcação válida: 400 `SCANNED_ITEM_REQUIRED`; chave fora dos itens: 400
     `REVIEW_ITEM_UNKNOWN`. O item marcado recebe o código escaneado por cima do que veio (o OCR da foto não vale)
     antes da `planMerge`, então soma num item já salvo com o mesmo código;
   - audita `SALVAR_DESPENSA` (com `codigoEscaneado`, quando houver).
@@ -378,8 +379,8 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
 - **Códigos:** o lido passa por `scannedCode` (`normalizeBarcode`, até 40 caracteres; Code-128 com letras vale). O
   digitado (`TypedBarcodeSheet`, foco no campo ao abrir, botão "Buscar") passa por `typedCode`: só dígitos, de 8 a 14;
   fora disso, "Código inválido". Os dois seguem o mesmo fluxo.
-- **Repetição** (`createScanGate`): depois de adicionar ou fechar um painel, o mesmo código só dispara de novo quando
-  fica 800 ms fora do quadro ou depois de 3 s, o que vier primeiro; um código diferente dispara na hora.
+- **Repetição** (`createScanGate`): depois de adicionar ou fechar um painel, o código fica bloqueado até passar 800 ms
+  fora do quadro ou 3 s desde o fechamento, o que vier primeiro. Cada código tem seu próprio bloqueio.
 - Cada código é procurado na despensa da própria pessoa (`GET /api/despensa/itens?codigo=`, sempre no servidor:
   `staleTime: 0`). Código de outra conta volta vazio e é tratado como desconhecido; nada da outra conta vaza.
 
@@ -435,11 +436,11 @@ escaneador retoma o painel desse produto. A limpeza de 7 dias vale como hoje.
   <código> antes…"), inclusive quando outra aba o grava durante o upload (a foto vai para a lixeira).
 - **Descartar o produto** (`DELETE /api/despensa/envio/escaneado?id=&revisao=`, rascunho ou erro): numa transação,
   tira só as fotos com `papel`, limpa o código, o aviso de nenhum item e o erro (erro volta a rascunho), sobe a
-  `revisao` e registra as fotos em `pantry_storage_trash`. O resto do envio fica. Outra revisão: 409
+  `revisao` e registra as fotos em `pantry_storage_trash`. O resto do envio fica. Envio ausente ou alheio: 404. Outra revisão: 409
   `SUBMISSION_CHANGED`; lendo ou em conferência: 409 (ali o descarte é do envio inteiro).
 - **Leitura:** o prompt diz que as fotos do produto são de UM mesmo produto, com o código, para virem num item só.
-  Com um único item lido, ele já vem com o código escaneado e 1 embalagem (`withScannedSingleItem`); com mais de um,
-  a pessoa marca na conferência. A leitura disparada pela despensa também vale (só o escaneador exige as duas fotos).
+  A proposta única só vem com o código escaneado e 1 embalagem se usar uma das fotos desse produto. Sem esse vínculo,
+  a pessoa precisa confirmar na conferência. A leitura pela despensa também vale (só o escaneador exige as duas fotos).
 
 ## Regras de soma (`planMerge`)
 

@@ -89,7 +89,7 @@ describe("privacidade da despensa", () => {
         expect(items.docs[0]).toMatchObject({ quantidade: 1 })
         const envio = submissions.seed({ userId: new Types.ObjectId(bia), status: "rascunho", texto: "", fotos: [{ id: "p", key: "k", tipo: "embalagem", mediaType: "image/jpeg", nome: "", papel: "embalagem" }], propostas: [], revisao: 0, codigoEscaneado: "7891000100103" })
         const discard = await scannedRoute.DELETE(request(`/api/despensa/envio/escaneado?id=${String(envio._id)}&revisao=0`, { method: "DELETE" }), params({}))
-        expect(discard.status).toBe(409)
+        expect(discard.status).toBe(404)
         expect(submissions.docs[0]).toMatchObject({ codigoEscaneado: "7891000100103" })
         expect(deleteFile).not.toHaveBeenCalled()
     })
