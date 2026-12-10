@@ -377,8 +377,10 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     gesto, o fator aparece discreto acima do disparo ("2,0×") e some cerca de 1 s depois;
   - **duplo toque** (segundo toque em até 300 ms e a até 40 px): volta a 1×, no lugar do segundo foco. Depois de
     uma recusa do sensor, a prévia vai na hora para a base em que ele ficou e o sensor é pedido de novo em 1×:
-    confirmado, o zoom do sensor volta a valer (base 1, pinça pelo sensor); recusado, fica na base. Uma pinça feita
-    enquanto o sensor ainda responde não é apagada: a confirmação mantém o fator dela e o leva ao sensor pela fila. Um gesto que teve dois dedos nunca vira toque, e o toque de antes de uma pinça não forma
+    confirmado, o zoom do sensor volta a valer (base 1, pinça pelo sensor); recusado, fica na base. Há uma volta por
+    track: outro duplo toque antes da resposta reaproveita a mesma, sem novo pedido. Uma pinça feita depois do último
+    duplo toque, enquanto o sensor ainda responde, não é apagada: a confirmação mantém o fator dela e o leva ao
+    sensor pela fila; sem pinça depois do último duplo toque, fica em 1× (a base antiga nunca é reenviada). Um gesto que teve dois dedos nunca vira toque, e o toque de antes de uma pinça não forma
     duplo toque com o de depois dela.
 - **Foco ao fechar:** aberto por estado, o diálogo recebe de quem abriu o alvo do retorno (`openCamera(returnFocus)`,
   com o `useReturnFocus` do `ResponsivePanel`): o botão Câmera do `PhotoPicker` ou, no atalho do envio fechado, o

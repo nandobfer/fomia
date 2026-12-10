@@ -62,38 +62,43 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
     // Track ainda na prévia: a resposta da restauração do sensor só vale para ele.
     const liveTrack = useRef(track)
 
+    /**
+     * Volta do sensor a 1× em andamento (uma por track) e a pinça feita depois do último duplo toque (`null`: nenhuma).
+     * Outro duplo toque reaproveita a mesma volta e descarta a pinça anterior a ele.
+     */
+    const restoring = useRef<{ track: MediaStreamTrack; pinched: number | null } | null>(null)
+
     useEffect(() => {
         liveTrack.current = track
         return () => {
             liveTrack.current = null
             if (queue.current?.frame != null) cancelAnimationFrame(queue.current.frame)
             queue.current = null
+            restoring.current = null
             if (badgeTimer.current) clearTimeout(badgeTimer.current)
         }
     }, [track])
 
-    // Último fator pedido por um gesto e a contagem deles: a confirmação atrasada da restauração não apaga uma pinça
-    // feita enquanto o sensor ainda respondia.
-    const latest = useRef({ gesture: 0, factor: 1 })
-
     /**
      * Depois de uma recusa, o duplo toque tenta devolver o sensor ao 1×: confirmado, o zoom do sensor volta a valer (base
-     * 1, pinça pelo sensor de novo) no 1× ou, se houve pinça nesse meio-tempo, no fator dela, que segue para o sensor
-     * pela mesma fila; recusado de novo, fica na base em que o sensor parou.
+     * 1, pinça pelo sensor de novo) no 1× ou, se houve pinça depois do último duplo toque, no fator dela, que segue para
+     * o sensor pela mesma fila; recusado de novo, fica na base em que o sensor parou.
      */
     const restoreSensor = () => {
-        if (!sensor || !track || !current.failed) return
+        if (!sensor || !track || !current.failed || restoring.current?.track === track) return
         const limits: ZoomRange = { min: Math.min(Math.max(1, sensor.min), sensor.max), max: sensor.max, step: sensor.step }
-        const gesture = latest.current.gesture
+        const pending = { track, pinched: null as number | null }
+        restoring.current = pending
         void applyTrackConstraints(track, zoomConstraints(limits.min, sensor)).then((ok) => {
+            if (restoring.current !== pending) return
+            restoring.current = null
             if (!ok || liveTrack.current !== track) return
             queue.current = null
-            const moved = latest.current.gesture !== gesture
-            const factor = moved ? clampZoom(latest.current.factor, limits) : limits.min
+            const factor = pending.pinched === null ? limits.min : clampZoom(pending.pinched, limits)
             setState({ track, factor, failed: false, base: 1 })
             const owned = queueFor(track)
             owned.applied = limits.min
-            if (moved) enqueue(owned, factor, sensor)
+            if (pending.pinched !== null) enqueue(owned, factor, sensor)
         })
     }
 
@@ -128,9 +133,9 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
         if (owned.frame === null) owned.frame = requestAnimationFrame(() => flush(owned, limits))
     }
 
-    const set = (next: number) => {
+    const set = (next: number, pinched: boolean) => {
         const value = clampZoom(next, range)
-        latest.current = { gesture: latest.current.gesture + 1, factor: value }
+        if (restoring.current?.track === track) restoring.current.pinched = pinched ? value : null
         setState({ ...current, track, factor: value })
         if (!hardware || !track) return
         enqueue(queueFor(track), value, hardware)
@@ -152,10 +157,10 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
             pinchFrom.current = factor
             showBadge(false)
         },
-        pinch: (scale: number) => set(pinchFrom.current * scale),
+        pinch: (scale: number) => set(pinchFrom.current * scale, true),
         end: () => showBadge(true),
         reset: () => {
-            set(range.min)
+            set(range.min, false)
             restoreSensor()
             showBadge(true)
         },

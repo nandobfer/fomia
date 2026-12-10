@@ -593,6 +593,37 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(video().style.transform).toBe("")
     })
 
+    it("dois duplos toques antes da confirmação reaproveitam a mesma volta a 1× e não reenfileiram a base antiga", async () => {
+        capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
+        supported = { zoom: true }
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        pinch(2)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 2 }] }))
+        tracks[0]!.applyConstraints.mockRejectedValueOnce(Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" }))
+        pinch(1.5)
+        await waitFor(() => expect(video().style.transform).toBe("scale(1.5)"))
+        let confirmOne: () => void = () => undefined
+        tracks[0]!.applyConstraints.mockImplementationOnce(() => new Promise<void>((resolve) => (confirmOne = resolve)))
+        // O segundo pedido (se saísse) seria recusado.
+        tracks[0]!.applyConstraints.mockRejectedValueOnce(Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" }))
+        const before = tracks[0]!.applyConstraints.mock.calls.length
+        tap(50, 50)
+        tap(52, 52)
+        tap(50, 50)
+        tap(52, 52)
+        await act(async () => undefined)
+        expect(tracks[0]!.applyConstraints.mock.calls.slice(before)).toEqual([[{ advanced: [{ zoom: 1 }] }]])
+        await act(async () => confirmOne())
+        await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+        // Nenhum 2× reenfileirado: o sensor fica em 1×.
+        expect(tracks[0]!.applyConstraints.mock.calls.slice(before)).toEqual([[{ advanced: [{ zoom: 1 }] }]])
+        expect(video().style.transform).toBe("")
+        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("1,0×")
+    })
+
     it("pinça feita enquanto o sensor ainda confirma a volta a 1× não é apagada pela confirmação", async () => {
         capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
         supported = { zoom: true }
