@@ -7,12 +7,15 @@ import mongoose, { Schema, type Model } from "mongoose"
 export interface IAppMigration {
     nome: string
     executadaEm: Date
+    /** Contagens da última execução que mudou algo (migrações de dados). */
+    resultado?: Record<string, number>
 }
 
 const AppMigrationSchema = new Schema<IAppMigration>(
     {
         nome: { type: String, required: true, unique: true },
         executadaEm: { type: Date, required: true },
+        resultado: { type: Schema.Types.Mixed, default: undefined },
     },
     { collection: "app_migrations" },
 )

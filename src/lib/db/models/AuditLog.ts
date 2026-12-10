@@ -27,6 +27,8 @@ export const ACOES_AUDITORIA = [
     "SALVAR_DESPENSA",
     "AJUSTAR_QUANTIDADE_DESPENSA",
     "REMOVER_ITEM_DESPENSA",
+    "MIGRAR_EMBALAGEM_DESPENSA",
+    "MESCLAR_CODIGO_DESPENSA",
 ] as const
 
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number]

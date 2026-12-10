@@ -2,7 +2,7 @@ import { Types } from "mongoose"
 
 /**
  * Modelo Mongoose em memória para os testes de serviço (sem banco): só os filtros e as atualizações que os serviços
- * usam (`$in`, `$lt`, `$ne`, `$regex`; `$set`, `$setOnInsert`, `$push`, `$pull`, `$addToSet`; `upsert`).
+ * usam (`$in`, `$lt`, `$ne`, `$exists`, `$regex`; `$set`, `$unset`, `$setOnInsert`, `$push`, `$pull`, `$addToSet`; `upsert`).
  */
 
 type Doc = Record<string, unknown> & { _id: Types.ObjectId }
@@ -17,6 +17,7 @@ function matchValue(actual: unknown, expected: unknown): boolean {
             const list = ops.$in as unknown[]
             return Array.isArray(actual) ? actual.some((value) => list.some((item) => same(value, item))) : list.some((item) => same(actual, item))
         }
+        if ("$exists" in ops) return (actual !== undefined) === Boolean(ops.$exists)
         if ("$ne" in ops) return Array.isArray(actual) ? !actual.some((value) => same(value, ops.$ne)) : !same(actual, ops.$ne)
         if ("$lt" in ops) return actual instanceof Date && actual.getTime() < (ops.$lt as Date).getTime()
         if ("$regex" in ops) return typeof actual === "string" && new RegExp(String(ops.$regex)).test(actual)
@@ -40,6 +41,7 @@ function deepClone<T>(value: T): T {
 
 function apply(doc: Doc, update: Record<string, Record<string, unknown>>, inserting: boolean) {
     for (const [key, value] of Object.entries(update.$set ?? {})) doc[key] = deepClone(value)
+    for (const key of Object.keys(update.$unset ?? {})) delete doc[key]
     if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) doc[key] = deepClone(value)
     for (const [key, value] of Object.entries(update.$push ?? {})) doc[key] = [...((doc[key] as unknown[]) ?? []), deepClone(value)]
     for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = ((doc[key] as number | undefined) ?? 0) + (value as number)
@@ -75,6 +77,7 @@ export function memoryModel(options: { unique?: UniqueKey[] } = {}) {
         const next = deepClone(doc)
         apply(next, update, inserting)
         assertUnique(next, docs)
+        for (const key of Object.keys(doc)) if (!(key in next)) delete doc[key]
         Object.assign(doc, next)
     }
     const model = {
@@ -90,6 +93,7 @@ export function memoryModel(options: { unique?: UniqueKey[] } = {}) {
             return { lean: async () => clone(rows), sort: () => ({ lean: async () => clone(rows) }) }
         },
         findOne: (filter: Filter) => lean(docs.find((doc) => matches(doc, filter)) ?? null),
+        countDocuments: async (filter: Filter = {}) => docs.filter((doc) => matches(doc, filter)).length,
         exists: async (filter: Filter) => (docs.some((doc) => matches(doc, filter)) ? { _id: new Types.ObjectId() } : null),
         distinct: async (field: string, filter: Filter) => [...new Set(docs.filter((doc) => matches(doc, filter)).flatMap((doc) => (Array.isArray(doc[field]) ? (doc[field] as unknown[]) : [doc[field]])))],
         findOneAndUpdate: (filter: Filter, update: Record<string, Record<string, unknown>>, options: { upsert?: boolean; new?: boolean } = {}) => {
