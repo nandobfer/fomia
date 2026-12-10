@@ -39,7 +39,7 @@ export const RESPONSIVE_PANEL_OVERLAY_CLASS =
  * Fechando (animação de saída), overlay e painel saem da interação: o primeiro toque fora já chega ao controle de baixo.
  * O `style` vence o `pointer-events` inline do Radix; o foco não muda (o retorno continua no fim da saída).
  */
-const CLOSING_STYLE = { pointerEvents: "none" } as const
+export const CLOSING_STYLE = { pointerEvents: "none" } as const
 
 /** Botão de fechar: alvo de toque de 44 px. */
 export const RESPONSIVE_PANEL_CLOSE_CLASS = "h-11 w-11"
@@ -72,7 +72,7 @@ interface ResponsivePanelProps {
  * devolver; sem ela, o elemento focado no momento da abertura (efeito de layout: roda antes do foco automático do
  * Radix, que é um efeito comum), se ainda estiver na página.
  */
-function useReturnFocus(open: boolean, returnFocus: (() => HTMLElement | null) | undefined) {
+export function useReturnFocus(open: boolean, returnFocus: (() => HTMLElement | null) | undefined) {
     const opener = useRef<HTMLElement | null>(null)
     useLayoutEffect(() => {
         if (!open) return

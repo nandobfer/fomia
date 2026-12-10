@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 import { Camera, ImagePlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -24,11 +24,13 @@ interface PhotoSourceMenuProps {
  */
 export function PhotoSourceMenu({ label, section, icon, disabled, onAdd, onReject }: PhotoSourceMenuProps) {
     const { openGallery, openCamera, inputs } = usePhotoInputs({ label: section, mimeTypes: PANTRY_PHOTO_MIME_TYPES, maxBytes: PANTRY_PHOTO_MAX_BYTES, onAdd, onReject })
+    // O item do menu some ao escolher: o foco volta ao botão que abriu o menu quando a câmera fecha.
+    const trigger = useRef<HTMLButtonElement>(null)
     return (
         <div className="min-w-0 flex-1">
             <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild disabled={disabled}>
-                    <Button type="button" variant="outline" className="h-11 w-full md:h-9">
+                    <Button ref={trigger} type="button" variant="outline" className="h-11 w-full md:h-9">
                         {icon}
                         <span className="truncate">{label}</span>
                     </Button>
@@ -38,7 +40,7 @@ export function PhotoSourceMenu({ label, section, icon, disabled, onAdd, onRejec
                         <ImagePlus className="h-4 w-4" aria-hidden />
                         Galeria
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="min-h-11" onSelect={openCamera}>
+                    <DropdownMenuItem className="min-h-11" onSelect={() => openCamera(() => trigger.current)}>
                         <Camera className="h-4 w-4" aria-hidden />
                         Câmera
                     </DropdownMenuItem>
