@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { visibleFrameRect } from "@/lib/camera-frame"
 import { CROP_MARGIN, captureTarget, expandRect, rectToFrame } from "@/lib/camera-vision/crop"
 import { GPU_HOPELESS_MS, GPU_SLOW_MS, gpuSpeedProbe } from "@/lib/camera-vision/delegate"
-import { CAMERA_VISION_MODELS, MEDIAPIPE_VERSION, MEDIAPIPE_WASM_BYTES, MEDIAPIPE_WASM_DIR, MEDIAPIPE_WASM_FILES } from "@/lib/camera-vision/models"
+import { CAMERA_VISION_MODELS, MEDIAPIPE_ASSETS_DIR, MEDIAPIPE_VERSION, MEDIAPIPE_WASM_BYTES, MEDIAPIPE_WASM_DIR, MEDIAPIPE_WASM_FILES } from "@/lib/camera-vision/models"
 import { applyHomography, homography, warpPerspective, warpSize } from "@/lib/camera-vision/perspective"
 import type { Quad, VisionRegion } from "@/lib/camera-vision/region"
 
@@ -176,5 +176,21 @@ describe("WASM e modelos hospedados no app", () => {
             expect(readFileSync(join(process.cwd(), "public", model.path)).length).toBe(model.bytes)
             expect(model.path).toContain(model.sha256.slice(0, 8))
         }
+    })
+
+    it("nenhuma URL pedida pelo worker repete as da r1, que podiam ter um 307 para o login guardado por um ano", () => {
+        const r1 = new Set([
+            "/vendor/mediapipe/1.3.0/vision_wasm_module_internal.js",
+            "/vendor/mediapipe/1.3.0/vision_wasm_module_internal.wasm",
+            "/vendor/mediapipe/models/magic_touch-e24338a7.tflite",
+            "/vendor/mediapipe/models/interactive_segmentation-38431bc6.task",
+        ])
+        const requested = [...MEDIAPIPE_WASM_FILES.map((file) => `${MEDIAPIPE_WASM_DIR}/${file}`), ...Object.values(CAMERA_VISION_MODELS).map((model) => model.path)]
+        for (const url of requested) {
+            expect(url.startsWith(`${MEDIAPIPE_ASSETS_DIR}/`)).toBe(true)
+            expect(r1.has(url)).toBe(false)
+            expect(existsSync(join(process.cwd(), "public", url))).toBe(true)
+        }
+        for (const url of r1) expect(existsSync(join(process.cwd(), "public", url))).toBe(false)
     })
 })

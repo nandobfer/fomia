@@ -104,6 +104,26 @@ describe("motor do reconhecimento", () => {
         expect(cpu.analyses()).toHaveLength(1)
     })
 
+    it("GPU lenta e CPU que falha ao carregar: a GPU continua atendendo e o motivo fica no console", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        try {
+            const { engine, gpu } = await loadedEngine()
+            gpu.reply({ type: "slow" })
+            await flush()
+            const cpu = FakeWorker.instances.at(-1)!
+            expect(cpu).not.toBe(gpu)
+            cpu.reply({ type: "load-error", message: "Tempo esgotado" })
+            await flush()
+            expect(warn.mock.calls.map(([message]) => message)).toEqual(["[camera-vision] Falha ao carregar o reconhecimento (magic-touch, CPU): Tempo esgotado"])
+            expect(engine.delegate).toBe("GPU")
+            expect(gpu.terminated).toBe(false)
+            void engine.analyze(bitmap(), false)
+            expect(gpu.analyses()).toHaveLength(1)
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
     it("GPU que falha ao carregar: carrega na CPU", async () => {
         vi.resetModules()
         const { loadVisionEngine } = await import("@/lib/camera-vision/engine")
@@ -116,5 +136,25 @@ describe("motor do reconhecimento", () => {
         cpu.reply({ type: "ready", delegate: "CPU" })
         expect((await pending).delegate).toBe("CPU")
         expect(FakeWorker.instances[0]!.terminated).toBe(true)
+    })
+
+    it("falha de carga na GPU e na CPU: rejeita e avisa no console o modelo, o delegado e o motivo de cada uma", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+        try {
+            vi.resetModules()
+            const { loadVisionEngine } = await import("@/lib/camera-vision/engine")
+            const pending = loadVisionEngine("magic-touch")
+            await flush()
+            FakeWorker.instances[0]!.reply({ type: "load-error", message: "Unexpected token 'export'" })
+            await flush()
+            FakeWorker.instances[1]!.reply({ type: "load-error", message: "Unexpected token 'export'" })
+            await expect(pending).rejects.toThrow("Unexpected token 'export'")
+            expect(warn.mock.calls.map(([message]) => message)).toEqual([
+                "[camera-vision] Falha ao carregar o reconhecimento (magic-touch, GPU): Unexpected token 'export'",
+                "[camera-vision] Falha ao carregar o reconhecimento (magic-touch, CPU): Unexpected token 'export'",
+            ])
+        } finally {
+            warn.mockRestore()
+        }
     })
 })

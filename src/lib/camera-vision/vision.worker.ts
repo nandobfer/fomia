@@ -2,6 +2,7 @@ import { FilesetResolver, InteractiveSegmenter, InteractiveSegmenterLegacy, type
 import { analyzeFrame } from "./analyze"
 import { gpuSpeedProbe } from "./delegate"
 import type { VisionDelegate, VisionRequest, VisionResponse } from "./protocol"
+import { installModuleScriptLoader, isUnderBase, type ModuleLoaderScope } from "./worker-loader"
 
 /**
  * Worker do segmentador (fora da thread da página, para a prévia não travar). Carrega o WASM e o modelo servidos pelo
@@ -9,25 +10,12 @@ import type { VisionDelegate, VisionRequest, VisionResponse } from "./protocol"
  * a máscara não sai daqui.
  */
 
-interface WorkerScope {
+interface WorkerScope extends ModuleLoaderScope {
     postMessage(message: VisionResponse): void
     onmessage: ((event: MessageEvent<VisionRequest>) => void) | null
-    /** Usado pelo carregador do MediaPipe num worker de módulo (sem `importScripts`). */
-    import?: (url: string) => Promise<unknown>
 }
 
 const scope = self as unknown as WorkerScope
-/**
- * O carregador cai em `self.import` quando `importScripts` não existe (o `import()` direto seria reescrito pelo
- * bundler). Ele apaga `self.ModuleFactory` depois de criar cada tarefa, e um segundo `import()` do mesmo arquivo não o
- * executa de novo: a fábrica volta pelo `default` do módulo (necessário na segunda tarefa, ex.: GPU → CPU).
- */
-scope.import = async (url: string) => {
-    const loaded = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url)) as { default?: unknown }
-    const global = self as unknown as { ModuleFactory?: unknown }
-    global.ModuleFactory ??= loaded.default
-    return loaded
-}
 
 const CENTER = { x: 0.5, y: 0.5 }
 /** `BrushMode.POSITIVE`: o enum só existe nos tipos do pacote (não é exportado em tempo de execução). */
@@ -41,6 +29,8 @@ interface Segmenter {
 const readMask = (mask: MPMask) => ({ data: mask.getAsFloat32Array(), width: mask.width, height: mask.height })
 
 async function createSegmenter(request: Extract<VisionRequest, { type: "load" }>, delegate: VisionDelegate): Promise<Segmenter> {
+    // Worker clássico (build com webpack) ou de módulo (Turbopack): o WASM do MediaPipe vem sempre por `import()`.
+    installModuleScriptLoader(scope, isUnderBase(request.wasmBase))
     const fileset = await FilesetResolver.forVisionTasks(request.wasmBase, true)
     const canvas = new OffscreenCanvas(1, 1)
     if (request.api === "legacy") {
