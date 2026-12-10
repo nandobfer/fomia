@@ -128,14 +128,18 @@ interface ShiftComparison {
 }
 
 /**
- * `current` comparado com `previous` deslocado de (dx, dy) nos pontos dados. Os pontos devem estar a pelo menos
- * `|dx|`/`|dy|` da borda: todos os deslocamentos comparam o mesmo conjunto de amostras.
+ * `current` comparado com `previous` deslocado de (dx, dy) nos pontos dados. Fora do quadro, vale o pixel da borda mais
+ * próximo (borda estendida): todos os deslocamentos comparam o mesmo conjunto de amostras, inclusive as junto da borda.
  */
-function compareShift(previous: Float32Array, current: Float32Array, width: number, points: readonly number[], dx: number, dy: number): ShiftComparison {
+function compareShift(previous: Float32Array, current: Float32Array, width: number, height: number, points: readonly number[], dx: number, dy: number): ShiftComparison {
     let sum = 0
     let squared = 0
     for (const i of points) {
-        const diff = current[i]! - previous[i - dy * width - dx]!
+        const x = i % width
+        const y = (i - x) / width
+        const px = Math.min(width - 1, Math.max(0, x - dx))
+        const py = Math.min(height - 1, Math.max(0, y - dy))
+        const diff = current[i]! - previous[py * width + px]!
         sum += Math.abs(diff)
         squared += diff * diff
     }
@@ -149,8 +153,8 @@ function compareShift(previous: Float32Array, current: Float32Array, width: numb
  *
  * Sempre procura o deslocamento que melhor alinha os quadros (até `MOTION_SEARCH_RADIUS`, meia resolução), mesmo com
  * a diferença média pequena, comparando o detalhe e a vizinhança dele pelo **erro quadrático médio, sobre o mesmo
- * conjunto de amostras** em todos os deslocamentos (as que ficam longe da borda o bastante para todos eles): nenhum
- * deslocamento ganha por descartar amostras na borda. Entre alinhamentos equivalentes (`MOTION_EQUIVALENT_RATIO`),
+ * conjunto de amostras** em todos os deslocamentos (fora do quadro vale a borda estendida): nenhum deslocamento ganha
+ * por descartar amostras na borda, e o detalhe junto da borda continua na decisão. Entre alinhamentos equivalentes (`MOTION_EQUIVALENT_RATIO`),
  * vale o menor deslocamento. Se ele for `MOTION_MIN_SHIFT` ou
  * mais, o conteúdo andou e devolve `MOTION_SHIFTED`; senão (parado ou tremor), a diferença média nos pixels com
  * detalhe **depois de alinhar** por esse deslocamento (tons 0–255), para o tremor numa textura de alto contraste não
@@ -186,29 +190,20 @@ export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLi
         const y = (i - x) / b.width
         for (let ny = Math.max(0, y - 1); ny <= Math.min(b.height - 1, y + 1); ny++) for (let nx = Math.max(0, x - 1); nx <= Math.min(b.width - 1, x + 1); nx++) around[ny * b.width + nx] = 1
     }
-    // Só amostras com todos os deslocamentos dentro do quadro: o mesmo conjunto para todos.
     const R = MOTION_SEARCH_RADIUS
-    const inside = (i: number) => {
-        const x = i % b.width
-        const y = (i - x) / b.width
-        return x >= R && y >= R && x < b.width - R && y < b.height - R
-    }
     const region: number[] = []
-    around.forEach((near, i) => near && inside(i) && region.push(i))
-    const detailInside = detail.filter(inside)
-    // Detalhe só junto da borda (quadro pequeno demais para a busca): fica a diferença no lugar.
-    if (!region.length || !detailInside.length) return compareShift(a.data, b.data, b.width, detail, 0, 0).mean
+    around.forEach((near, i) => near && region.push(i))
     const shifts: { dx: number; dy: number; squared: number; shift: number; length: number }[] = []
     for (let dy = -R; dy <= R; dy++) {
         for (let dx = -R; dx <= R; dx++) {
-            const { squared } = compareShift(a.data, b.data, b.width, region, dx, dy)
+            const { squared } = compareShift(a.data, b.data, b.width, b.height, region, dx, dy)
             shifts.push({ dx, dy, squared, shift: Math.max(Math.abs(dx), Math.abs(dy)), length: Math.abs(dx) + Math.abs(dy) })
         }
     }
     const best = Math.min(...shifts.map(({ squared }) => squared))
     const [chosen] = shifts.filter(({ squared }) => squared <= best * (1 + MOTION_EQUIVALENT_RATIO + MOTION_EQUIVALENT_SPREAD / Math.sqrt(region.length)) + MOTION_EQUIVALENT_FLOOR).sort((p, q) => p.shift - q.shift || p.length - q.length)
     if (chosen!.shift >= MOTION_MIN_SHIFT) return MOTION_SHIFTED
-    return compareShift(a.data, b.data, b.width, detailInside, chosen!.dx, chosen!.dy).mean
+    return compareShift(a.data, b.data, b.width, b.height, detail, chosen!.dx, chosen!.dy).mean
 }
 
 export const isSharp = (sharpness: number) => sharpness >= SHARPNESS_MIN

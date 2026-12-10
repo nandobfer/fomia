@@ -461,14 +461,15 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando toda estrutura acima do
   ruído (contraste local ≥ 6, inclusive transições suaves como as pontas graduais de um traço) e a vizinhança 3×3
   dela pelo **erro quadrático médio**, que guarda toda diferença coerente mesmo pequena, sobre o **mesmo conjunto de
-  amostras** em todos os deslocamentos (as que ficam a pelo menos 4 px da borda), para nenhum deslocamento ganhar por
-  descartar amostras. Entre alinhamentos equivalentes (erro até o melhor × (1 + 10% + 4/√N), com N amostras, pela
+  amostras** em todos os deslocamentos (fora do quadro vale o pixel da borda mais próximo, a borda estendida), para
+  nenhum deslocamento ganhar por descartar amostras e o detalhe junto da borda continuar na decisão. Entre
+  alinhamentos equivalentes (erro até o melhor × (1 + 10% + 4/√N), com N amostras, pela
   flutuação do ruído), vale o menor deslocamento, para que o tremor numa textura repetitiva (faixas) não vire um
   deslocamento grande. Se esse deslocamento for de 2 px ou mais (4 px do quadro analisado), o movimento vale 255
   (andou); senão (parado ou tremor), vale a diferença média dos tons (0–255) nos pixels com detalhe **depois de
   alinhar** por ele, para o tremor numa textura de alto contraste não contar como movimento (uma mudança de exposição
   de 14 tons dá 14, abaixo do limite). Sem nenhum pixel com detalhe, o movimento é inconclusivo e a foto de perto não
-  conta como parada; com detalhe só junto da borda (quadro pequeno demais para a busca), vale a diferença no lugar.
+  conta como parada.
   Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
 - **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
   centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
@@ -833,7 +834,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     traço fino e comprido (84×1 px), um traço longo de baixo contraste (200×1 px, tom 140) e um traço longo de pontas
     graduais, cada um deslizando (não dispara) e parado (dispara); embalagens com faixas regulares de médio e de alto
     contraste com tremor de 2 px (dispara) e com deslocamento real (não dispara); e uma embalagem alta com faixas de
-    alto contraste e a exposição oscilando 14 tons, parada (dispara) e deslizando (não dispara);
+    alto contraste e a exposição oscilando 14 tons, parada (dispara) e deslizando (não dispara); e o traço fino de
+    84×1 px junto à borda (linha y=3), parado (dispara) e deslizando (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
     lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do

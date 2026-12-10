@@ -32,6 +32,8 @@ const GRADUAL_TRACE: Page = {
     height: 160,
     tone: (x, y, offset) => (y === 81 ? PAPER - Math.min(50, Math.max(0, Math.min(x - offset - 60, 260 - (x - offset)) * 4)) : PAPER),
 }
+/** O traço fino de 84×1 px junto à borda de cima (linha y=3) de um quadro de 320×160: todo o detalhe fica na borda. */
+const EDGE_TRACE: Page = { width: 320, height: 160, tone: inked((x, y, offset) => x - offset >= 100 && x - offset < 184 && y === 3, 46) }
 /** Embalagem alta (144×320) com faixas verticais de 4 px nos tons 144 e 192. */
 const TALL_STRIPES: Page = { width: 144, height: 320, tone: (x) => (Math.floor((x + 1000) / 4) % 2 ? 192 : 144) }
 /** Embalagem com faixas verticais regulares (4 px, tons `low` e 192): textura que alinha igual a cada período. */
@@ -122,6 +124,16 @@ describe("traço longo de pontas graduais de perto, da análise ao disparo", () 
 
     it("parado: dispara depois da janela", () => {
         expect(decide(GRADUAL_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
+    })
+})
+
+describe("traço fino junto à borda do quadro, da análise ao disparo", () => {
+    it("deslizando 4 px por quadro: não dispara", () => {
+        expect(decide(EDGE_TRACE, Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
+    })
+
+    it("parado: dispara depois da janela", () => {
+        expect(decide(EDGE_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
     })
 })
 
