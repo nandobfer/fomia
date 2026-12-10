@@ -25,6 +25,9 @@ function matches(row: Row, filter: Record<string, unknown>): boolean {
 }
 
 const AuditLog = {
+    findOne: vi.fn((filter: { _id: Types.ObjectId }) => ({
+        select: () => ({ lean: async () => rows.find((row) => String(row._id) === String(filter._id)) ?? null }),
+    })),
     find: vi.fn((filter: Record<string, unknown>) => ({
         sort: (spec: Record<string, 1 | -1>) => ({
             limit: (n: number) => ({
@@ -86,8 +89,28 @@ describe("listagem da auditoria", () => {
         expect(second.nextCursor).toBeNull()
     })
 
-    it("cursor fora do formato é recusado", () => {
-        expect(auditQuerySchema.safeParse({ cursor: "a".repeat(24) }).success).toBe(false)
+    it("cursor fora do formato é recusado; o antigo (só o _id) e o composto são aceitos", () => {
+        expect(auditQuerySchema.safeParse({ cursor: "x".repeat(24) }).success).toBe(false)
+        expect(auditQuerySchema.safeParse({ cursor: "123_abc" }).success).toBe(false)
+        expect(auditQuerySchema.safeParse({ cursor: "a".repeat(24) }).success).toBe(true)
         expect(auditQuerySchema.safeParse({ cursor: `1796914750526_${"a".repeat(24)}` }).success).toBe(true)
+    })
+
+    it("aba aberta antes da mudança: o cursor antigo continua a partir do timestamp do evento", async () => {
+        seedInverse(5)
+        // A página antiga terminou em e3 e devolveu só o _id dele.
+        const legacyCursor = String(rows.find((row) => row.entidadeId === "e3")!._id)
+        const page = await listAudit(auditQuerySchema.parse({ limit: 10, cursor: legacyCursor }))
+        expect(page.items.map((item) => item.entidadeId)).toEqual(["e2", "e1", "e0"])
+    })
+
+    it("cursor antigo de um evento que não existe mais: 409 com a orientação de recarregar", async () => {
+        seedInverse(2)
+        await expect(listAudit(auditQuerySchema.parse({ cursor: "f".repeat(24) }))).rejects.toMatchObject({ status: 409, code: "AUDIT_CURSOR_GONE", message: "A lista de auditoria mudou. Recarregue a página para continuar." })
+    })
+
+    it("o modelo declara o índice da listagem (timestamp + _id) e a subida o garante com a coleção capped", async () => {
+        const { AuditLog: model } = await vi.importActual<typeof import("@/lib/db/models/AuditLog")>("@/lib/db/models/AuditLog")
+        expect(model.schema.indexes()).toContainEqual([{ timestamp: -1, _id: -1 }, expect.objectContaining({ name: "audit_logs_timestamp_id" })])
     })
 })

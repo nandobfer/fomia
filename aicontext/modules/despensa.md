@@ -91,7 +91,11 @@ Cada mudança (item convertido, códigos vazios, proposta, grupo mesclado) é um
   registro existente tem a mesma chave; com outra, a subida para. Como esse `_id` não segue o tempo, a tela de
   auditoria (`listAudit`, `src/features/audit/server/service.ts`) ordena pelo `timestamp` com o `_id` só de desempate,
   e o cursor da página leva os dois (`<timestamp em ms>_<_id>`): o evento aparece na posição da data dele e nenhuma
-  página pula ou repete evento (`__tests__/features/audit-list.test.ts`);
+  página pula ou repete evento (`__tests__/features/audit-list.test.ts`). O índice `audit_logs_timestamp_id`
+  (`{ timestamp: -1, _id: -1 }`) entrega essa ordem sem ordenar em memória (conferido com `explain` no banco real: sem
+  estágio SORT) e é garantido na subida (`ensure-app-indexes`, depois do `init()` que cria a coleção capped). O cursor
+  antigo (só o `_id`, de uma aba aberta antes da mudança) continua aceito: o servidor busca o `timestamp` desse evento;
+  se ele já saiu da coleção, 409 `AUDIT_CURSOR_GONE` ("A lista de auditoria mudou. Recarregue a página para continuar.");
 - o **contador** em `app_migrations.resultado` (`pantry-packaging-v1`): `migrados`, `mesclados`,
   `propostasConvertidas` e `codigosVazios` são acumulados de todas as execuções, e `mantidos` é o número de itens que
   já estavam no formato novo quando a migração rodou pela primeira vez. Uma retomada depois de uma falha (ex.: no

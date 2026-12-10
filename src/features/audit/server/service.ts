@@ -1,4 +1,5 @@
 import { Types } from "mongoose"
+import { DomainError } from "@/lib/api/route"
 import { dbConnect } from "@/lib/db"
 import { AuditLog } from "@/lib/db/models/AuditLog"
 import { User, type IUser } from "@/lib/db/models/User"
@@ -12,7 +13,20 @@ import type { AuditPageDto } from "../types"
  */
 export const encodeAuditCursor = (row: { timestamp: Date | string; _id: unknown }) => `${new Date(row.timestamp).getTime()}_${String(row._id)}`
 
-export function decodeAuditCursor(cursor: string): { timestamp: Date; id: Types.ObjectId } {
+export const AUDIT_CURSOR_GONE_MESSAGE = "A lista de auditoria mudou. Recarregue a página para continuar."
+
+/**
+ * Posição do cursor. O formato antigo (só o `_id`, de uma aba aberta antes do cursor composto) é completado com o
+ * `timestamp` do próprio evento; se ele não existe mais (a coleção é capped e descarta os mais antigos), 409 com a
+ * orientação de recarregar.
+ */
+export async function decodeAuditCursor(cursor: string): Promise<{ timestamp: Date; id: Types.ObjectId }> {
+    if (!cursor.includes("_")) {
+        const id = new Types.ObjectId(cursor)
+        const row = await AuditLog.findOne({ _id: id }).select({ timestamp: 1 }).lean<{ timestamp: Date }>()
+        if (!row) throw new DomainError(409, AUDIT_CURSOR_GONE_MESSAGE, "AUDIT_CURSOR_GONE")
+        return { timestamp: new Date(row.timestamp), id }
+    }
     const [ms, id] = cursor.split("_")
     return { timestamp: new Date(Number(ms)), id: new Types.ObjectId(id) }
 }
@@ -25,7 +39,7 @@ export async function listAudit(query: AuditQuery): Promise<AuditPageDto> {
     if (query.acao) filter.acao = query.acao
     if (query.userId) filter.userId = query.userId
     if (query.cursor) {
-        const after = decodeAuditCursor(query.cursor)
+        const after = await decodeAuditCursor(query.cursor)
         filter.$or = [{ timestamp: { $lt: after.timestamp } }, { timestamp: after.timestamp, _id: { $lt: after.id } }]
     }
     const rows = await AuditLog.find(filter).sort({ timestamp: -1, _id: -1 }).limit(query.limit + 1).lean()
