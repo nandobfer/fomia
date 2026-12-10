@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
-import { Camera, CameraOff, SwitchCamera, X } from "lucide-react"
+import { Camera, CameraOff, RotateCcw, SwitchCamera, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { usePortalContainer } from "@/components/ui/portal-container"
+import { CLOSING_STYLE, useReturnFocus } from "@/components/ui/responsive-panel"
 import { cameraErrorOf, countVideoInputs, openCameraStream, type CameraError, type CameraFacing } from "@/lib/camera"
 import { cn } from "@/lib/utils"
 
@@ -14,11 +15,15 @@ import { cn } from "@/lib/utils"
  * de novo. Sem câmera possível, quem usa cai no `<input capture>` do aparelho (o botão "Usar câmera do aparelho").
  */
 
-export const CAMERA_CAPTURE_ERROR_MESSAGES: Record<CameraError, string> = {
+/** Erro da câmera ou da prévia (`reproducao`: o stream abriu, mas o vídeo não reproduz). */
+type CaptureError = CameraError | "reproducao"
+
+export const CAMERA_CAPTURE_ERROR_MESSAGES: Record<CaptureError, string> = {
     inseguro: "A câmera só funciona em conexão segura (HTTPS).",
     permissao: "Permita o acesso à câmera para tirar a foto.",
     "sem-camera": "Nenhuma câmera encontrada.",
     falha: "Não foi possível abrir a câmera.",
+    reproducao: "Não foi possível mostrar a imagem da câmera.",
 }
 
 /** Qualidade do JPEG e a segunda tentativa quando a primeira passa do limite. */
@@ -46,9 +51,10 @@ export async function captureVideoFrame(video: HTMLVideoElement, maxBytes: numbe
 
 /** Stream da lente pedida: para os tracks ao trocar de lente, ao desmontar, com `active=false` e com a aba oculta. */
 function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, facing: CameraFacing, active: boolean) {
-    const [error, setError] = useState<CameraError | null>(null)
+    const [error, setError] = useState<CaptureError | null>(null)
     const [running, setRunning] = useState(false)
     const [cameras, setCameras] = useState(0)
+    const [attempt, setAttempt] = useState(0)
     const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
 
     useEffect(() => {
@@ -69,6 +75,16 @@ function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, facing: C
         let stopped = false
         let stream: MediaStream | null = null
         const video = videoRef.current
+        // Só com um quadro na prévia o disparo fica habilitado.
+        const markReady = () => {
+            if (stopped) return
+            setError(null)
+            setRunning(true)
+        }
+        const release = () => {
+            stream?.getTracks().forEach((track) => track.stop())
+            if (video && stream && video.srcObject === stream) video.srcObject = null
+        }
         void (async () => {
             try {
                 const opened = await openCameraStream(facing)
@@ -78,13 +94,20 @@ function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, facing: C
                     return
                 }
                 stream = opened
-                if (video) {
-                    video.srcObject = opened
-                    await video.play().catch(() => undefined)
+                if (!video) return
+                video.srcObject = opened
+                try {
+                    await video.play()
+                } catch {
+                    // WebView que entrega o stream mas não reproduz inline: tela preta sem foto possível.
+                    if (stopped) return
+                    release()
+                    setError("reproducao")
+                    return
                 }
                 if (stopped) return
-                setError(null)
-                setRunning(true)
+                if (video.readyState >= 2) markReady()
+                else video.addEventListener("loadeddata", markReady, { once: true })
                 const count = await countVideoInputs()
                 if (!stopped) setCameras(count)
             } catch (failure) {
@@ -93,14 +116,19 @@ function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, facing: C
         })()
         return () => {
             stopped = true
+            video?.removeEventListener("loadeddata", markReady)
             // Para antes de abrir a outra lente: muitos aparelhos não abrem duas câmeras ao mesmo tempo.
-            stream?.getTracks().forEach((track) => track.stop())
-            if (video && stream && video.srcObject === stream) video.srcObject = null
+            release()
             setRunning(false)
         }
-    }, [active, visible, facing, videoRef])
+    }, [active, visible, facing, attempt, videoRef])
 
-    return { error, running: running && active && visible, cameras }
+    const retry = () => {
+        setError(null)
+        setAttempt((current) => current + 1)
+    }
+
+    return { error, running: running && active && visible, cameras, retry }
 }
 
 interface CameraViewProps {
@@ -116,7 +144,15 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
     const [facing, setFacing] = useState<CameraFacing>("environment")
     const [capturing, setCapturing] = useState(false)
     const [captureFailed, setCaptureFailed] = useState(false)
-    const { error, running, cameras } = useCameraStream(videoRef, facing, active)
+    const { error, running, cameras, retry } = useCameraStream(videoRef, facing, active)
+    // Esta abertura ainda vale? Fechar ou desmontar invalida a foto que ainda estiver sendo codificada.
+    const live = useRef(active)
+    useEffect(() => {
+        live.current = active
+        return () => {
+            live.current = false
+        }
+    }, [active])
 
     const shoot = async () => {
         const video = videoRef.current
@@ -125,15 +161,16 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
         setCaptureFailed(false)
         try {
             const file = await captureVideoFrame(video, maxBytes)
+            if (!live.current) return
             if (!file) {
                 setCaptureFailed(true)
                 return
             }
             onCapture(file)
         } catch {
-            setCaptureFailed(true)
+            if (live.current) setCaptureFailed(true)
         } finally {
-            setCapturing(false)
+            if (live.current) setCapturing(false)
         }
     }
 
@@ -147,10 +184,16 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
                     <p role="alert" className="max-w-xs text-base font-medium drop-shadow-md">
                         {CAMERA_CAPTURE_ERROR_MESSAGES[error]}
                     </p>
-                    <Button type="button" variant="secondary" className="h-11 gap-2 shadow-md" onClick={onFallback}>
-                        <Camera className="h-4 w-4" aria-hidden />
-                        Usar câmera do aparelho
-                    </Button>
+                    <div className="flex flex-wrap justify-center gap-2">
+                        <Button type="button" variant="secondary" className="h-11 gap-2 shadow-md" onClick={retry}>
+                            <RotateCcw className="h-4 w-4" aria-hidden />
+                            Tentar novamente
+                        </Button>
+                        <Button type="button" variant="secondary" className="h-11 gap-2 shadow-md" onClick={onFallback}>
+                            <Camera className="h-4 w-4" aria-hidden />
+                            Usar câmera do aparelho
+                        </Button>
+                    </div>
                 </div>
             )}
             {captureFailed && !error && (
@@ -205,19 +248,28 @@ interface CameraCaptureProps {
     onClose: () => void
     /** Erro na câmera própria: fecha e abre a câmera do aparelho (`<input capture>`). */
     onFallback: () => void
+    /**
+     * Quem recebe o foco ao fechar: aberto por estado (sem `Dialog.Trigger`), o Radix não sabe quem o abriu. Sem ela,
+     * volta ao elemento focado na abertura, se ainda estiver na página.
+     */
+    returnFocus?: () => HTMLElement | null
 }
 
-export function CameraCapture({ open, label, maxBytes, onCapture, onClose, onFallback }: CameraCaptureProps) {
+export function CameraCapture({ open, label, maxBytes, onCapture, onClose, onFallback, returnFocus }: CameraCaptureProps) {
     const container = usePortalContainer()
     const content = useRef<HTMLDivElement>(null)
+    const onCloseAutoFocus = useReturnFocus(open, returnFocus)
     return (
         <DialogPrimitive.Root open={open} onOpenChange={(next) => !next && onClose()}>
             <DialogPrimitive.Portal container={container}>
-                <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none" />
+                <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:pointer-events-none motion-reduce:animate-none" style={open ? undefined : CLOSING_STYLE} />
                 <DialogPrimitive.Content
                     ref={content}
-                    className={cn("fixed inset-0 z-50 h-dvh w-full overflow-hidden bg-black text-white focus:outline-none", "duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none")}
+                    className={cn("fixed inset-0 z-50 h-dvh w-full overflow-hidden bg-black text-white focus:outline-none", "duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:pointer-events-none motion-reduce:animate-none")}
+                    // Saindo (fade), a camada não intercepta o primeiro toque na tela de origem.
+                    style={open ? undefined : CLOSING_STYLE}
                     data-testid="camera-capture"
+                    onCloseAutoFocus={onCloseAutoFocus}
                     onOpenAutoFocus={(event) => {
                         // O botão de disparo nasce desabilitado: o foco inicial fica no próprio diálogo.
                         event.preventDefault()

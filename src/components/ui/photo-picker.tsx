@@ -87,12 +87,14 @@ interface PhotoInputsOptions {
  * não escolhe a lente no Android (o app de câmera reabre na última usada). Sem `getUserMedia` ou fora de HTTPS, e no
  * botão "Usar câmera do aparelho" da câmera própria, o input nativo continua sendo a reserva.
  */
-export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera" }: PhotoInputsOptions): { openGallery: () => void; openCamera: () => void; inputs: ReactNode } {
+export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera" }: PhotoInputsOptions): { openGallery: () => void; openCamera: (returnFocus?: () => HTMLElement | null) => void; inputs: ReactNode } {
     const gallery = useRef<HTMLInputElement>(null)
     const camera = useRef<HTMLInputElement>(null)
     const [cameraOpen, setCameraOpen] = useState(false)
     // Cada abertura monta uma câmera nova: nenhuma lente escolhida antes sobrevive ao fechar.
     const [cameraSession, setCameraSession] = useState(0)
+    /** Quem abriu a câmera recebe o foco de volta ao fechar (o botão Câmera ou o botão do menu do atalho). */
+    const [cameraReturnFocus, setCameraReturnFocus] = useState<(() => HTMLElement | null) | undefined>(undefined)
     const accept = mimeTypes.join(",")
 
     const deliver = (files: File[]) => {
@@ -112,11 +114,12 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
 
     return {
         openGallery: () => gallery.current?.click(),
-        openCamera: () => {
+        openCamera: (returnFocus) => {
             if (cameraSupportError()) {
                 openNativeCamera()
                 return
             }
+            setCameraReturnFocus(() => returnFocus)
             setCameraSession((current) => current + 1)
             setCameraOpen(true)
         },
@@ -134,6 +137,7 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
                         deliver([file])
                     }}
                     onClose={() => setCameraOpen(false)}
+                    returnFocus={cameraReturnFocus}
                     onFallback={() => {
                         setCameraOpen(false)
                         openNativeCamera()
@@ -166,7 +170,10 @@ export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, o
                         <ImagePlus className="mr-2 h-4 w-4" aria-hidden />
                         {galleryLabel}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={openCamera}>
+                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={(event) => {
+                        const button = event.currentTarget
+                        openCamera(() => button)
+                    }}>
                         <Camera className="mr-2 h-4 w-4" aria-hidden />
                         {cameraLabel}
                     </Button>

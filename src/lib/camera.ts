@@ -27,16 +27,29 @@ export function cameraSupportError(): CameraError | null {
 }
 
 /**
- * Constraints da foto: a lente pedida como `ideal` (sem ela, o aparelho entrega a câmera que tiver, em vez de falhar)
- * e a maior resolução que o aparelho suportar até 4K, para a nota fiscal ficar legível.
+ * Constraints da foto: a lente pedida (`exact` na primeira tentativa, `ideal` na reserva) e a maior resolução que o
+ * aparelho suportar até 4K, para a nota fiscal ficar legível.
  */
-export function photoConstraints(facing: CameraFacing): MediaStreamConstraints {
-    return { video: { facingMode: { ideal: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }
+export function photoConstraints(facing: CameraFacing, lens: "exact" | "ideal" = "exact"): MediaStreamConstraints {
+    return { video: { facingMode: { [lens]: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }
 }
 
-/** Abre a câmera da foto na lente pedida. */
-export function openCameraStream(facing: CameraFacing): Promise<MediaStream> {
-    return navigator.mediaDevices.getUserMedia(photoConstraints(facing))
+/** Erros de "essa lente não existe aqui": só eles relaxam a lente (permissão negada não tenta de novo). */
+const LENS_UNAVAILABLE = new Set(["OverconstrainedError", "NotFoundError"])
+
+/**
+ * Abre a câmera da foto na lente pedida. Primeiro exige a lente (`exact`): com `ideal`, o navegador pesa a lente junto
+ * com a resolução e pode entregar a frontal quando ela chega mais perto de 4K. Sem essa lente (webcam do desktop,
+ * aparelho de uma câmera só, navegador sem `facingMode`), relaxa para `ideal` e recebe a câmera que houver.
+ */
+export async function openCameraStream(facing: CameraFacing): Promise<MediaStream> {
+    try {
+        return await navigator.mediaDevices.getUserMedia(photoConstraints(facing, "exact"))
+    } catch (error) {
+        const name = typeof error === "object" && error !== null && "name" in error ? String((error as { name: unknown }).name) : ""
+        if (!LENS_UNAVAILABLE.has(name)) throw error
+        return navigator.mediaDevices.getUserMedia(photoConstraints(facing, "ideal"))
+    }
 }
 
 /** Quantas câmeras o aparelho tem (lido depois da permissão, quando a lista é completa); `0` se não der para saber. */

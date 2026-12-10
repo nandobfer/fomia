@@ -28,10 +28,25 @@ let tracks: FakeTrack[] = []
 let videoInputs = 2
 /** Quando definido, segura a próxima abertura até o teste liberar. */
 let hold: ((release: () => void) => void) | null = null
-const facingOf = (constraints: MediaStreamConstraints): Facing => ((constraints.video as MediaTrackConstraints).facingMode as { ideal: Facing }).ideal
+/** Lentes que o aparelho tem. */
+let lenses: Facing[] = ["environment", "user"]
+/** Com `ideal`, o navegador combina lente e resolução: aqui, qual lente ele escolheria (`null` = a pedida, se houver). */
+let idealPick: Facing | null = null
+const lensOf = (constraints: MediaStreamConstraints) => {
+    const mode = (constraints.video as MediaTrackConstraints).facingMode as { exact?: Facing; ideal?: Facing }
+    return mode.exact ? { kind: "exact" as const, facing: mode.exact } : { kind: "ideal" as const, facing: mode.ideal! }
+}
+const facingOf = (constraints: MediaStreamConstraints): Facing => lensOf(constraints).facing
+const overconstrained = () => Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" })
 
 const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
-    const track: FakeTrack = { facing: facingOf(constraints), stop: vi.fn() }
+    const lens = lensOf(constraints)
+    let facing: Facing
+    if (lens.kind === "exact") {
+        if (!lenses.includes(lens.facing)) throw overconstrained()
+        facing = lens.facing
+    } else facing = idealPick ?? (lenses.includes(lens.facing) ? lens.facing : lenses[0]!)
+    const track: FakeTrack = { facing, stop: vi.fn() }
     tracks.push(track)
     if (hold) {
         const wait = hold
@@ -82,6 +97,8 @@ describe("Câmera própria do PhotoPicker", () => {
         videoInputs = 2
         hold = null
         blobSizes = []
+        lenses = ["environment", "user"]
+        idealPick = null
         Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices } })
         Object.defineProperty(window, "isSecureContext", { configurable: true, value: true })
         Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => 4 })
@@ -100,7 +117,7 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(screen.getByRole("dialog", { name: "Embalagens: Câmera" })).toBeTruthy()
         await waitRunning()
         expect(getUserMedia).toHaveBeenCalledTimes(1)
-        expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
+        expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { exact: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
         expect(shownFacing()).toBe("environment")
         expect(nativeClick).not.toHaveBeenCalled()
         // O foco inicial fica no diálogo (o disparo nasce desabilitado), sem anel.
@@ -259,5 +276,140 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(await screen.findByRole("dialog", { name: "Nota fiscal: Câmera" })).toBeTruthy()
         await waitRunning()
         expect(requested()).toEqual(["environment"])
+    })
+
+    it("exige a traseira mesmo quando o navegador, só pela preferência, escolheria a frontal", async () => {
+        idealPick = "user"
+        setup()
+        openCamera()
+        await waitRunning()
+        expect(getUserMedia.mock.calls.map(([constraints]) => lensOf(constraints))).toEqual([{ kind: "exact", facing: "environment" }])
+        expect(shownFacing()).toBe("environment")
+    })
+
+    it("sem traseira, relaxa a lente e mostra a câmera disponível; permissão negada não tenta de novo", async () => {
+        lenses = ["user"]
+        setup()
+        openCamera()
+        await waitRunning()
+        expect(getUserMedia.mock.calls.map(([constraints]) => lensOf(constraints))).toEqual([
+            { kind: "exact", facing: "environment" },
+            { kind: "ideal", facing: "environment" },
+        ])
+        expect(shownFacing()).toBe("user")
+        cleanup()
+
+        getUserMedia.mockClear()
+        getUserMedia.mockRejectedValueOnce(Object.assign(new Error("NotAllowedError"), { name: "NotAllowedError" }))
+        setup()
+        openCamera()
+        expect(await screen.findByText("Permita o acesso à câmera para tirar a foto.")).toBeTruthy()
+        expect(getUserMedia).toHaveBeenCalledTimes(1)
+    })
+
+    it("a foto ainda codificando ao fechar não é enviada nem fecha a nova abertura", async () => {
+        const { onAdd } = setup()
+        let finishOld: () => void = () => undefined
+        toBlob.mockImplementationOnce((callback: BlobCallback) => {
+            finishOld = () => callback(new Blob([new Uint8Array(10)], { type: "image/jpeg" }))
+        })
+        openCamera()
+        await waitRunning()
+        fireEvent.click(shutter())
+        await waitFor(() => expect(toBlob).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        openCamera()
+        await waitRunning()
+        await act(async () => finishOld())
+        expect(onAdd).not.toHaveBeenCalled()
+        expect(screen.getByRole("dialog", { name: "Embalagens: Câmera" })).toBeTruthy()
+        expect(activeTracks().map((track) => track.facing)).toEqual(["environment"])
+    })
+
+    it("fechar devolve o foco ao botão Câmera", async () => {
+        setup()
+        const button = screen.getByRole("button", { name: /Câmera/ })
+        button.focus()
+        fireEvent.click(button)
+        await waitRunning()
+        fireEvent.keyDown(screen.getByTestId("camera-capture"), { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(document.activeElement).toBe(button)
+    })
+
+    it("pelo menu do atalho, fechar devolve o foco ao botão que abriu o menu", async () => {
+        render(<PhotoSourceMenu label="Nota fiscal" section="Nota fiscal" icon={null} onAdd={vi.fn()} onReject={vi.fn()} />)
+        const trigger = screen.getByRole("button", { name: "Nota fiscal" })
+        fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" })
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Câmera" }))
+        await screen.findByRole("dialog", { name: "Nota fiscal: Câmera" })
+        await waitRunning()
+        fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(document.activeElement).toBe(trigger)
+    })
+
+    it("prévia que não reproduz: avisa, não habilita o disparo e oferece tentar de novo ou a câmera do aparelho", async () => {
+        const play = HTMLMediaElement.prototype.play as unknown as ReturnType<typeof vi.fn>
+        play.mockRejectedValueOnce(Object.assign(new Error("NotAllowedError"), { name: "NotAllowedError" }))
+        const { nativeClick } = setup()
+        openCamera()
+        expect(await screen.findByText("Não foi possível mostrar a imagem da câmera.")).toBeTruthy()
+        expect(shutter().disabled).toBe(true)
+        expect(activeTracks()).toEqual([])
+        fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }))
+        await waitRunning()
+        expect(screen.queryByText("Não foi possível mostrar a imagem da câmera.")).toBeNull()
+        expect(getUserMedia).toHaveBeenCalledTimes(2)
+        expect(nativeClick).not.toHaveBeenCalled()
+        cleanup()
+
+        play.mockRejectedValueOnce(new Error("bloqueado"))
+        const second = setup()
+        openCamera()
+        fireEvent.click(await screen.findByRole("button", { name: "Usar câmera do aparelho" }))
+        expect(second.nativeClick).toHaveBeenCalledTimes(1)
+    })
+
+    it("o disparo só habilita quando a prévia tem um quadro", async () => {
+        let ready = 0
+        Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => ready })
+        setup()
+        openCamera()
+        await waitFor(() => expect(video().srcObject).toBeTruthy())
+        await act(async () => undefined)
+        expect(shutter().disabled).toBe(true)
+        ready = 4
+        act(() => {
+            video().dispatchEvent(new Event("loadeddata"))
+        })
+        await waitRunning()
+    })
+
+    it("fechando (saída animada), a camada não intercepta o primeiro toque na tela de origem", async () => {
+        const style = document.createElement("style")
+        style.textContent = `[data-state="closed"][class*="animate-out"] { animation-name: exit; animation-duration: 1s; }`
+        document.head.appendChild(style)
+        try {
+            setup()
+            const gallery = screen.getByTestId("photo-picker-gallery") as HTMLInputElement
+            const galleryClick = vi.spyOn(gallery, "click").mockImplementation(() => undefined)
+            openCamera()
+            await waitRunning()
+            const dialog = screen.getByTestId("camera-capture")
+            fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
+            await waitFor(() => expect(dialog.getAttribute("data-state")).toBe("closed"))
+            const overlay = document.querySelector("[data-state='closed'].fixed.inset-0:not([data-testid])") as HTMLElement
+            expect(dialog.isConnected).toBe(true)
+            expect(overlay.style.pointerEvents).toBe("none")
+            expect(dialog.style.pointerEvents).toBe("none")
+            expect(document.body.style.pointerEvents).not.toBe("none")
+            fireEvent.click(screen.getByRole("button", { name: "Galeria", hidden: true }))
+            expect(galleryClick).toHaveBeenCalledTimes(1)
+            expect(activeTracks()).toEqual([])
+        } finally {
+            style.remove()
+        }
     })
 })
