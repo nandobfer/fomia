@@ -5,7 +5,8 @@ import { IntegrationsSidebarItem } from "@/features/integrations/components/side
 import { APP_DESCRIPTION, APP_NAME } from "@/lib/app"
 import { AppShell } from "./AppShell"
 import type { AppSidebarItemPanels } from "./AppSidebar"
-import { EVEN_PADDING_PAGE_HREFS, HOME_HREF, PERSISTENT_PAGE_HREFS, visibleNav } from "../navigation"
+import { PUBLIC_HOME_PATH } from "@/lib/auth/paths"
+import { EVEN_PADDING_PAGE_HREFS, PERSISTENT_PAGE_HREFS, visibleNav } from "../navigation"
 
 interface AppLayoutShellProps {
     userName: string
@@ -23,7 +24,8 @@ const itemPanels: AppSidebarItemPanels = { integrations: IntegrationsSidebarItem
 export function AppLayoutShell({ userName, permissions, iconUrl, version, children }: AppLayoutShellProps) {
     return (
         <AppShell
-            brand={{ name: APP_NAME, subtitle: APP_DESCRIPTION, homeHref: HOME_HREF, iconUrl }}
+            // O logo leva à página de apresentação (FOM-9, decisão do dono); "Voltar ao início" continua em `HOME_HREF`.
+            brand={{ name: APP_NAME, subtitle: APP_DESCRIPTION, homeHref: PUBLIC_HOME_PATH, iconUrl }}
             sections={visibleNav(permissions)}
             navLabel="Menu principal"
             persistentHrefs={PERSISTENT_PAGE_HREFS}

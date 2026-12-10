@@ -17,11 +17,27 @@ const api: AxiosInstance = axios.create({
 export default api
 export { api }
 
-/** Extrai a mensagem pt-BR de erro de uma resposta `ApiResponse`. */
+/** Sem internet no aparelho (`navigator.onLine === false`). */
+export const OFFLINE_ERROR_MESSAGE = "Sem conexão com a internet. Confira sua rede e tente de novo."
+/** O pedido não chegou ao servidor (rede instável, servidor fora do ar), com o aparelho conectado. */
+export const NETWORK_ERROR_MESSAGE = "Não foi possível falar com o FomIA. Confira sua internet e tente de novo."
+
+/** Mensagem de rede quando o pedido não teve resposta (e não foi cancelado); `null` para os demais erros. */
+export function networkErrorMessage(error: unknown): string | null {
+    if (!axios.isAxiosError(error) || error.response || error.code === "ERR_CANCELED") return null
+    return typeof navigator !== "undefined" && navigator.onLine === false ? OFFLINE_ERROR_MESSAGE : NETWORK_ERROR_MESSAGE
+}
+
+/**
+ * Extrai a mensagem pt-BR de erro de uma resposta `ApiResponse`. Sem resposta (offline, rede caída), a mensagem de
+ * conexão (FOM-9) no lugar do texto genérico.
+ */
 export function apiErrorMessage(error: unknown, fallback = "Não foi possível concluir a ação."): string {
     if (axios.isAxiosError(error)) {
         const data = error.response?.data as { error?: string } | undefined
         if (data?.error) return data.error
+        const network = networkErrorMessage(error)
+        if (network) return network
     }
     return fallback
 }

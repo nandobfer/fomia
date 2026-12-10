@@ -28,6 +28,11 @@ export const PUBLIC_ROUTE_PATTERNS = [
     "/api/openapi.json",
     "/api/docs",
     "/brand/(.*)",
+    // App instalável (FOM-9): o celular baixa manifest, service worker e página offline sem sessão. Os ícones ficam em
+    // `/api/tema/(.*)`.
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/offline.html",
 ] as const
 
 const PUBLIC_ROUTES = PUBLIC_ROUTE_PATTERNS.map((pattern) => new RegExp(`^${pattern}$`))

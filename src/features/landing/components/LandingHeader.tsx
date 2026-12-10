@@ -9,6 +9,7 @@ import { ThemeModeToggle } from "@nandobfer/integracoes/tema/react"
 import type { ThemeLogos } from "@/lib/theme/assets"
 import { cn } from "@/lib/utils"
 import { ThemeLogo } from "@/features/theme/components/ThemeLogo"
+import { InstallAppButton } from "@/features/pwa/install/InstallAppButton"
 import type { LandingNavItem } from "../utils/landing-sections"
 import type { LandingCtas } from "../utils/landing-cta"
 import { LandingCtaButtons } from "./LandingCtaButtons"
@@ -45,6 +46,14 @@ export function LandingHeader({ ctas, nav, logos }: { ctas: LandingCtas; nav: La
                     ))}
                 </nav>
                 <div className="hidden items-center gap-2 md:flex">
+                    <InstallAppButton
+                        render={({ onClick, label, icon }) => (
+                            <Button type="button" variant="ghost" onClick={onClick}>
+                                {icon}
+                                {label}
+                            </Button>
+                        )}
+                    />
                     <ThemeModeToggle />
                     <LandingCtaButtons ctas={ctas} size="default" />
                 </div>
@@ -75,7 +84,18 @@ export function LandingHeader({ ctas, nav, logos }: { ctas: LandingCtas; nav: La
                                     </a>
                                 ))}
                             </nav>
-                            <LandingCtaButtons ctas={ctas} stack onNavigate={close} />
+                            <div className="flex flex-col gap-3">
+                                <LandingCtaButtons ctas={ctas} stack onNavigate={close} />
+                                <InstallAppButton
+                                    onSelect={close}
+                                    render={({ onClick, label, icon }) => (
+                                        <Button type="button" variant="ghost" className="w-full" onClick={onClick}>
+                                            {icon}
+                                            {label}
+                                        </Button>
+                                    )}
+                                />
+                            </div>
                         </div>
                     </motion.div>
                 )}

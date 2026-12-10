@@ -4,11 +4,11 @@ import { cookies } from "next/headers"
 import { resolveThemeMode, THEME_MODE_STORAGE_KEY, themeModeAttributes, themeModeScript } from "@nandobfer/integracoes/tema"
 import "./globals.css"
 import { cn } from "@/lib/utils"
-import { APP_DESCRIPTION, APP_NAME } from "@/lib/app"
+import { APP_NAME } from "@/lib/app"
 import { QueryProvider } from "@/lib/react-query/QueryProvider"
 import { PusherConfigBridge } from "@/lib/pusher/PusherConfigBridge"
 import { getPusherClientConfig } from "@/lib/pusher/public-config"
-import { themeAssetUrl } from "@/lib/theme/assets"
+import { PWA_DESCRIPTION, PWA_NAME, pwaThemeColors, pwaVersionStamp, themeColorFor, themeIcons } from "@/lib/theme/pwa"
 import { AppToaster } from "@/features/theme/components/AppToaster"
 import { MotionProvider } from "@/components/motion/MotionProvider"
 import { auth } from "@/auth"
@@ -16,6 +16,10 @@ import { AuthSessionProvider } from "@/features/auth/components/AuthSessionProvi
 import { AppIntegrationsProvider } from "@/features/integrations/registry/client"
 import { themeStyles } from "@/features/theme/palette"
 import { getThemeState } from "@/features/theme/server/state"
+import { ServiceWorkerRegistrar } from "@/features/pwa/components/ServiceWorkerRegistrar"
+import { ThemeColorSync } from "@/features/pwa/components/ThemeColorSync"
+import { PwaInstallProvider } from "@/features/pwa/install/PwaInstallProvider"
+import { earlyInstallPromptScript } from "@/features/pwa/install/detect"
 
 const inter = Inter({ variable: "--font-sans", subsets: ["latin"] })
 
@@ -27,18 +31,27 @@ export const dynamic = "force-dynamic"
 
 export async function generateMetadata(): Promise<Metadata> {
     const theme = await getThemeState()
+    // Favicon e `apple-touch-icon` por metadata (sem `icon.*`/`apple-icon.*` em `src/app`, que teriam prioridade),
+    // nas URLs versionadas pelo ícone e pela primária do Tema.
+    const icons = themeIcons(theme)
     return {
         title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
-        description: APP_DESCRIPTION,
-        applicationName: APP_NAME,
-        icons: { icon: themeAssetUrl("icone", theme.versions) },
+        description: PWA_DESCRIPTION,
+        applicationName: PWA_NAME,
+        icons: { icon: icons.icon, apple: icons.apple },
+        // App instalável no iOS (FOM-9): tela cheia, barra de status preta e o conteúdo começando abaixo dela.
+        appleWebApp: { capable: true, title: PWA_NAME, statusBarStyle: "black" },
     }
 }
 
-export const viewport: Viewport = {
-    width: "device-width",
-    initialScale: 1,
-    viewportFit: "cover",
+/**
+ * Viewport (FOM-9): `viewport-fit=cover` para o app instalado usar a tela toda (as margens do notch e da barra de gestos
+ * ficam com `src/components/ui/safe-area.ts`) e a cor da barra do sistema igual ao fundo da tela no modo da pessoa.
+ */
+export async function generateViewport(): Promise<Viewport> {
+    const [cookieStore, { primaria }] = await Promise.all([cookies(), getThemeState()])
+    const mode = resolveThemeMode(cookieStore.get(THEME_MODE_STORAGE_KEY)?.value)
+    return { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: themeColorFor(mode, primaria) }
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -51,16 +64,21 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <html lang="pt-BR" {...themeModeAttributes(mode)} suppressHydrationWarning>
             <head>
                 <script dangerouslySetInnerHTML={{ __html: themeModeScript() }} />
+                <script dangerouslySetInnerHTML={{ __html: earlyInstallPromptScript() }} />
                 <style data-tema dangerouslySetInnerHTML={{ __html: themeStyles(theme.primaria) }} />
             </head>
             <body className={cn("min-h-screen bg-background font-sans antialiased", inter.variable)}>
                 <PusherConfigBridge config={pusherConfig} />
+                <ServiceWorkerRegistrar version={pwaVersionStamp(theme)} />
+                <ThemeColorSync colors={pwaThemeColors(theme.primaria)} />
                 <AuthSessionProvider session={session}>
                     <QueryProvider>
                         <AppIntegrationsProvider>
                             <MotionProvider>
-                                {children}
-                                <AppToaster />
+                                <PwaInstallProvider>
+                                    {children}
+                                    <AppToaster />
+                                </PwaInstallProvider>
                             </MotionProvider>
                         </AppIntegrationsProvider>
                     </QueryProvider>

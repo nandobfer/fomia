@@ -3,6 +3,7 @@
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { networkErrorMessage } from "@/lib/api"
 import { CAMERA_ERROR_MESSAGES, useBarcodeScanner } from "../hooks/useBarcodeScanner"
 import { fetchItemByBarcode, usePantryAgentAvailability, usePantryCategories, usePantryItems, usePantrySubmission } from "../hooks/usePantry"
 import { scannedCode } from "../scanner/codes"
@@ -52,9 +53,9 @@ export function PantryScannerScreen({ userId }: { userId: string }) {
             const item = await fetchItemByBarcode(queryClient, codigo)
             if (ticket !== lookup.current) return
             setPanel(item ? { kind: "cadastrado", codigo, item } : { kind: "desconhecido", codigo })
-        } catch {
+        } catch (error) {
             if (ticket !== lookup.current) return
-            toast.error("Não foi possível buscar o produto. Tente de novo.")
+            toast.error(networkErrorMessage(error) ?? "Não foi possível buscar o produto. Tente de novo.")
             gate.current.lock(codigo, Date.now())
             setPanel(null)
         }
