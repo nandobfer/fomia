@@ -5,15 +5,30 @@ import { User, type IUser } from "@/lib/db/models/User"
 import type { AuditQuery } from "../schemas"
 import type { AuditPageDto } from "../types"
 
-/** Auditoria, da mais nova para a mais antiga, paginada por cursor (`_id`), com o nome de quem fez. */
+/**
+ * Cursor da página: `<timestamp em ms>_<_id>` do último evento mostrado. A ordem é pelo `timestamp` (o que a tela
+ * mostra), com o `_id` só como desempate: eventos com `_id` que não segue o tempo (ex.: o id derivado da chave das
+ * auditorias publicadas depois, `auditIdOf`) ficam na posição da data deles e nenhuma página pula ou repete evento.
+ */
+export const encodeAuditCursor = (row: { timestamp: Date | string; _id: unknown }) => `${new Date(row.timestamp).getTime()}_${String(row._id)}`
+
+export function decodeAuditCursor(cursor: string): { timestamp: Date; id: Types.ObjectId } {
+    const [ms, id] = cursor.split("_")
+    return { timestamp: new Date(Number(ms)), id: new Types.ObjectId(id) }
+}
+
+/** Auditoria, da mais nova para a mais antiga (`timestamp`, depois `_id`), paginada por cursor, com o nome de quem fez. */
 export async function listAudit(query: AuditQuery): Promise<AuditPageDto> {
     await dbConnect()
     const filter: Record<string, unknown> = {}
     if (query.entidade) filter.entidade = query.entidade
     if (query.acao) filter.acao = query.acao
     if (query.userId) filter.userId = query.userId
-    if (query.cursor) filter._id = { $lt: new Types.ObjectId(query.cursor) }
-    const rows = await AuditLog.find(filter).sort({ _id: -1 }).limit(query.limit + 1).lean()
+    if (query.cursor) {
+        const after = decodeAuditCursor(query.cursor)
+        filter.$or = [{ timestamp: { $lt: after.timestamp } }, { timestamp: after.timestamp, _id: { $lt: after.id } }]
+    }
+    const rows = await AuditLog.find(filter).sort({ timestamp: -1, _id: -1 }).limit(query.limit + 1).lean()
     const page = rows.slice(0, query.limit)
     const userIds = [...new Set(page.map((row) => row.userId))].filter((id) => Types.ObjectId.isValid(id))
     const users = userIds.length ? await User.find({ _id: { $in: userIds } }).select({ nome: 1 }).lean<IUser[]>() : []
@@ -30,6 +45,6 @@ export async function listAudit(query: AuditQuery): Promise<AuditPageDto> {
             antes: row.dadosAnteriores ?? null,
             depois: row.dadosNovos ?? null,
         })),
-        nextCursor: rows.length > query.limit ? String(page[page.length - 1]!._id) : null,
+        nextCursor: rows.length > query.limit ? encodeAuditCursor(page[page.length - 1]!) : null,
     }
 }
