@@ -1,22 +1,30 @@
 "use client"
 
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useEffect, useRef, useState } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
-import { Camera, CameraOff, RotateCcw, SwitchCamera, X } from "lucide-react"
+import { Camera, CameraOff, RotateCcw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { CameraFocusRing } from "@/components/ui/camera/camera-focus-ring"
+import { CameraReticle } from "@/components/ui/camera/camera-reticle"
+import { CameraZoomBadge } from "@/components/ui/camera/camera-zoom-badge"
+import { captureVideoFrame } from "@/components/ui/camera/capture-frame"
+import { useCameraFocus } from "@/components/ui/camera/use-camera-focus"
+import { useCameraGestures, type GesturePoint } from "@/components/ui/camera/use-camera-gestures"
+import { useCameraStream, type CaptureError } from "@/components/ui/camera/use-camera-stream"
+import { useCameraZoom } from "@/components/ui/camera/use-camera-zoom"
 import { usePortalContainer } from "@/components/ui/portal-container"
 import { CLOSING_STYLE, useReturnFocus } from "@/components/ui/responsive-panel"
-import { cameraErrorOf, countVideoInputs, openCameraStream, type CameraError, type CameraFacing } from "@/lib/camera"
+import { deviceSensorRotation } from "@/lib/camera"
+import { viewPointToFrame, visibleFrameRect } from "@/lib/camera-frame"
 import { cn } from "@/lib/utils"
 
-/**
- * Câmera própria da foto, em tela cheia: abre **sempre na traseira**, permite alternar para a frontal e tira a foto do
- * quadro exibido. A lente vive dentro do conteúdo do diálogo, que só existe aberto: fechar e reabrir começa na traseira
- * de novo. Sem câmera possível, quem usa cai no `<input capture>` do aparelho (o botão "Usar câmera do aparelho").
- */
+export { PHOTO_JPEG_FALLBACK_QUALITY, PHOTO_JPEG_QUALITY, captureVideoFrame } from "@/components/ui/camera/capture-frame"
 
-/** Erro da câmera ou da prévia (`reproducao`: o stream abriu, mas o vídeo não reproduz). */
-type CaptureError = CameraError | "reproducao"
+/**
+ * Câmera própria da foto, em tela cheia como a do celular: sempre a traseira, prévia cobrindo a tela, mira no centro,
+ * foco ao tocar, zoom por pinça (duplo toque volta a 1×) e a foto com o enquadramento da tela. Sem câmera possível,
+ * quem usa cai no `<input capture>` do aparelho (o botão "Usar câmera do aparelho").
+ */
 
 export const CAMERA_CAPTURE_ERROR_MESSAGES: Record<CaptureError, string> = {
     inseguro: "A câmera só funciona em conexão segura (HTTPS).",
@@ -26,110 +34,14 @@ export const CAMERA_CAPTURE_ERROR_MESSAGES: Record<CaptureError, string> = {
     reproducao: "Não foi possível mostrar a imagem da câmera.",
 }
 
-/** Qualidade do JPEG e a segunda tentativa quando a primeira passa do limite. */
-export const PHOTO_JPEG_QUALITY = 0.9
-export const PHOTO_JPEG_FALLBACK_QUALITY = 0.75
-
-const toJpeg = (canvas: HTMLCanvasElement, quality: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality))
-
-/** Foto do quadro atual do vídeo (sem espelhar), em JPEG; refeita com qualidade menor se passar de `maxBytes`. */
-export async function captureVideoFrame(video: HTMLVideoElement, maxBytes: number): Promise<File | null> {
-    const width = video.videoWidth
-    const height = video.videoHeight
-    if (!width || !height) return null
-    const canvas = document.createElement("canvas")
-    canvas.width = width
-    canvas.height = height
-    const context = canvas.getContext("2d")
-    if (!context) return null
-    context.drawImage(video, 0, 0, width, height)
-    let blob = await toJpeg(canvas, PHOTO_JPEG_QUALITY)
-    if (blob && blob.size > maxBytes) blob = (await toJpeg(canvas, PHOTO_JPEG_FALLBACK_QUALITY)) ?? blob
-    if (!blob) return null
-    return new File([blob], `camera-${Date.now()}.jpg`, { type: "image/jpeg", lastModified: Date.now() })
-}
-
-/** Stream da lente pedida: para os tracks ao trocar de lente, ao desmontar, com `active=false` e com a aba oculta. */
-function useCameraStream(videoRef: RefObject<HTMLVideoElement | null>, facing: CameraFacing, active: boolean) {
-    const [error, setError] = useState<CaptureError | null>(null)
-    const [running, setRunning] = useState(false)
-    const [cameras, setCameras] = useState(0)
-    const [attempt, setAttempt] = useState(0)
-    const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
-
-    useEffect(() => {
-        const update = () => setVisible(document.visibilityState !== "hidden")
-        const hide = () => setVisible(false)
-        document.addEventListener("visibilitychange", update)
-        window.addEventListener("pagehide", hide)
-        window.addEventListener("pageshow", update)
-        return () => {
-            document.removeEventListener("visibilitychange", update)
-            window.removeEventListener("pagehide", hide)
-            window.removeEventListener("pageshow", update)
-        }
-    }, [])
-
-    useEffect(() => {
-        if (!active || !visible) return
-        let stopped = false
-        let stream: MediaStream | null = null
-        const video = videoRef.current
-        // Só com um quadro na prévia o disparo fica habilitado.
-        const markReady = () => {
-            if (stopped) return
-            setError(null)
-            setRunning(true)
-        }
-        const release = () => {
-            stream?.getTracks().forEach((track) => track.stop())
-            if (video && stream && video.srcObject === stream) video.srcObject = null
-        }
-        void (async () => {
-            try {
-                const opened = await openCameraStream(facing, () => !stopped)
-                // Resposta atrasada (lente trocada, diálogo fechado, aba oculta): descarta sem exibir.
-                if (stopped) {
-                    opened.getTracks().forEach((track) => track.stop())
-                    return
-                }
-                stream = opened
-                if (!video) return
-                video.srcObject = opened
-                try {
-                    await video.play()
-                } catch {
-                    // WebView que entrega o stream mas não reproduz inline: tela preta sem foto possível.
-                    if (stopped) return
-                    release()
-                    setError("reproducao")
-                    return
-                }
-                if (stopped) return
-                if (video.readyState >= 2) markReady()
-                else video.addEventListener("loadeddata", markReady, { once: true })
-                const count = await countVideoInputs()
-                if (!stopped) setCameras(count)
-            } catch (failure) {
-                if (!stopped) setError(cameraErrorOf(failure))
-            }
-        })()
-        return () => {
-            stopped = true
-            video?.removeEventListener("loadeddata", markReady)
-            // Para antes de abrir a outra lente: muitos aparelhos não abrem duas câmeras ao mesmo tempo.
-            release()
-            setRunning(false)
-        }
-    }, [active, visible, facing, attempt, videoRef])
-
-    const retry = () => {
-        setError(null)
-        setAttempt((current) => current + 1)
-    }
-
-    return { error, running: running && active && visible, cameras, retry }
-}
+/** Fechar: canto superior direito, compensando a área segura de cima e da direita. */
+export const CAMERA_CLOSE_BAR_CLASS = "pointer-events-none absolute right-0 top-0 z-10 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))]"
+/**
+ * Disparo: centralizado embaixo, compensando a área segura de baixo e dos lados. As barras não recebem toques (só os
+ * botões): a imagem em volta continua na prévia, para o foco e a pinça.
+ */
+const CAMERA_SHUTTER_BAR_CLASS =
+    "pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-[max(1.5rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]"
 
 interface CameraViewProps {
     active: boolean
@@ -141,10 +53,13 @@ interface CameraViewProps {
 
 function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: CameraViewProps) {
     const videoRef = useRef<HTMLVideoElement>(null)
-    const [facing, setFacing] = useState<CameraFacing>("environment")
+    const previewRef = useRef<HTMLDivElement>(null)
     const [capturing, setCapturing] = useState(false)
     const [captureFailed, setCaptureFailed] = useState(false)
-    const { error, running, cameras, retry } = useCameraStream(videoRef, facing, active)
+    const [ring, setRing] = useState<{ id: number; x: number; y: number } | null>(null)
+    const { error, running, track, retry } = useCameraStream(videoRef, active)
+    const zoom = useCameraZoom(track)
+    const focusAt = useCameraFocus(track)
     // Esta abertura ainda vale? Fechar ou desmontar invalida a foto que ainda estiver sendo codificada.
     const live = useRef(active)
     useEffect(() => {
@@ -154,13 +69,31 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
         }
     }, [active])
 
+    const ready = running && !error
+    const gestures = useCameraGestures({
+        onTap: (point: GesturePoint) => {
+            if (!ready) return
+            setRing((previous) => ({ id: (previous?.id ?? 0) + 1, x: point.x, y: point.y }))
+            const video = videoRef.current
+            const shown = video ? viewPointToFrame(point, { videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: point.width, viewHeight: point.height, digitalZoom: zoom.digitalZoom }) : null
+            // Só manda o ponto quando os eixos do sensor são conhecidos; senão, só um novo ciclo do contínuo.
+            focusAt(shown && deviceSensorRotation() === 0 ? shown : null)
+        },
+        onDoubleTap: () => ready && zoom.reset(),
+        onPinchStart: () => ready && zoom.start(),
+        onPinch: (scale) => ready && zoom.pinch(scale),
+        onPinchEnd: () => ready && zoom.end(),
+    })
+
     const shoot = async () => {
         const video = videoRef.current
         if (capturing || !running || !video || video.readyState < 2) return
         setCapturing(true)
         setCaptureFailed(false)
         try {
-            const file = await captureVideoFrame(video, maxBytes)
+            const view = previewRef.current?.getBoundingClientRect()
+            const crop = visibleFrameRect({ videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: view?.width ?? 0, viewHeight: view?.height ?? 0, digitalZoom: zoom.digitalZoom })
+            const file = await captureVideoFrame(video, maxBytes, crop ?? undefined)
             if (!live.current) return
             if (!file) {
                 setCaptureFailed(true)
@@ -174,10 +107,22 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
         }
     }
 
-    const front = facing === "user"
     return (
         <>
-            <video ref={videoRef} className="absolute inset-0 h-full w-full object-contain" playsInline muted autoPlay aria-hidden data-testid="camera-capture-video" />
+            <div ref={previewRef} className="absolute inset-0 touch-none select-none overflow-hidden" data-testid="camera-capture-preview" {...gestures}>
+                <video
+                    ref={videoRef}
+                    className="absolute inset-0 h-full w-full origin-center object-cover"
+                    style={zoom.digitalZoom > 1 ? { transform: `scale(${zoom.digitalZoom})` } : undefined}
+                    playsInline
+                    muted
+                    autoPlay
+                    aria-hidden
+                    data-testid="camera-capture-video"
+                />
+                {ready && <CameraReticle />}
+                {ready && ring && <CameraFocusRing key={ring.id} x={ring.x} y={ring.y} />}
+            </div>
             {error && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/70 px-6 text-center" data-testid="camera-capture-error">
                     <CameraOff className="h-10 w-10" aria-hidden />
@@ -197,43 +142,31 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
                 </div>
             )}
             {captureFailed && !error && (
-                <p role="alert" className="absolute inset-x-6 top-[max(1rem,env(safe-area-inset-top))] text-center text-base font-medium drop-shadow-md">
+                <p role="alert" className="pointer-events-none absolute inset-x-6 top-[calc(max(0.75rem,env(safe-area-inset-top))+3.75rem)] text-center text-base font-medium drop-shadow-md">
                     Não foi possível tirar a foto. Tente de novo.
                 </p>
             )}
-            <div className="absolute inset-x-0 bottom-0 z-10 grid grid-cols-3 items-center pb-[max(1.5rem,env(safe-area-inset-bottom))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
-                <div className="flex justify-start">
-                    <Button type="button" variant="secondary" size="icon" className="h-11 w-11 rounded-full shadow-md" aria-label="Fechar câmera" onClick={onClose}>
-                        <X className="h-5 w-5" aria-hidden />
-                    </Button>
-                </div>
-                <div className="flex justify-center">
-                    <button
-                        type="button"
-                        aria-label="Tirar foto"
-                        disabled={!running || capturing}
-                        onClick={() => void shoot()}
-                        className="h-16 w-16 rounded-full border-4 border-white bg-white/30 shadow-md transition-transform active:scale-95 disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black"
-                    />
-                </div>
-                <div className="flex justify-end">
-                    {cameras >= 2 && (
-                        <Button
-                            type="button"
-                            variant="secondary"
-                            size="icon"
-                            className="h-11 w-11 rounded-full shadow-md"
-                            aria-label={front ? "Usar câmera traseira" : "Usar câmera frontal"}
-                            disabled={capturing}
-                            onClick={() => setFacing(front ? "environment" : "user")}
-                        >
-                            <SwitchCamera className="h-5 w-5" aria-hidden />
-                        </Button>
+            {ready && <CameraZoomBadge factor={zoom.factor} visible={zoom.badge} />}
+            <div className={CAMERA_CLOSE_BAR_CLASS} data-testid="camera-capture-close-bar">
+                <Button type="button" variant="secondary" size="icon" className={cn("h-11 w-11 rounded-full shadow-md", active && "pointer-events-auto")} aria-label="Fechar câmera" onClick={onClose}>
+                    <X className="h-5 w-5" aria-hidden />
+                </Button>
+            </div>
+            <div className={CAMERA_SHUTTER_BAR_CLASS} data-testid="camera-capture-shutter-bar">
+                <button
+                    type="button"
+                    aria-label="Tirar foto"
+                    disabled={!running || capturing}
+                    onClick={() => void shoot()}
+                    className={cn(
+                        "h-16 w-16 rounded-full border-4 border-white bg-white/30 shadow-md transition-transform active:scale-95 disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black",
+                        // Fechando (fade de saída), os botões herdam o `pointer-events: none` do diálogo.
+                        active && "pointer-events-auto",
                     )}
-                </div>
+                />
             </div>
             <p className="sr-only" role="status" aria-live="polite">
-                {running ? (front ? "Câmera frontal" : "Câmera traseira") : ""}
+                {running ? "Câmera pronta" : ""}
             </p>
         </>
     )
