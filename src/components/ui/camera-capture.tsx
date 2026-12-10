@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { CameraDiagnostics, useCameraDiagnostics } from "@/components/ui/camera/camera-diagnostics"
 import { CameraErrorOverlay } from "@/components/ui/camera/camera-error"
 import { CameraFocusRing } from "@/components/ui/camera/camera-focus-ring"
 import { CameraHighlight } from "@/components/ui/camera/camera-highlight"
@@ -65,6 +66,7 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
     const zoom = useCameraZoom(track)
     const focus = useTapToFocus({ videoRef, track, digitalZoom: zoom.digitalZoom })
     const ring = focus.ring
+    const diagnostics = useCameraDiagnostics()
     // Esta abertura ainda vale? Fechar ou desmontar invalida a foto que ainda estiver sendo codificada.
     const live = useRef(active)
     useEffect(() => {
@@ -157,6 +159,7 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
                 </p>
             )}
             {ready && <CameraZoomBadge factor={zoom.factor} visible={zoom.badge} />}
+            {diagnostics && <CameraDiagnostics track={track} extra={() => ({ "zoom atual": `${zoom.factor.toFixed(1)}× (${zoom.digitalZoom > 1 ? "digital" : "sensor ou 1×"})` })} />}
             <div className={CAMERA_CLOSE_BAR_CLASS} data-testid="camera-capture-close-bar">
                 <Button type="button" variant="secondary" size="icon" className={cn("h-11 w-11 rounded-full shadow-md", active && "pointer-events-auto")} aria-label="Fechar câmera" onClick={onClose}>
                     <X className="h-5 w-5" aria-hidden />

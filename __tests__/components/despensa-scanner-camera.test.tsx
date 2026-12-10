@@ -27,7 +27,7 @@ vi.mock("@/features/despensa/scanner/detector", () => ({
 }))
 
 const { PantryScannerScreen } = await import("@/features/despensa/components/PantryScannerScreen")
-const { SCANNER_DISTANCE_HINT, SCANNER_INSTRUCTION } = await import("@/features/despensa/components/ScannerOverlay")
+const { SCANNER_DISTANCE_HINT, SCANNER_INSTRUCTION, SCANNER_TOO_CLOSE, scannerDistanceHint } = await import("@/features/despensa/components/ScannerOverlay")
 
 interface FakeTrack {
     stop: ReturnType<typeof vi.fn>
@@ -83,6 +83,37 @@ const pinch = (scale: number) => {
 }
 const nextFrame = () => act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 
+const rect = (left: number, top: number, width: number, height: number) => ({ x: left, y: top, left, top, right: left + width, bottom: top + height, width, height, toJSON: () => ({}) }) as DOMRect
+/**
+ * Medidas de um celular em retrato antes da abertura: prévia 390×844 e mira 342 px (px-6). Com o quadro 1080×1920, a
+ * mira cobre ~72% da largura do quadro.
+ */
+const layoutPhone = () =>
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const id = this.getAttribute("data-testid")
+        if (id === "scanner-preview") return rect(0, 0, 390, 844)
+        if (id === "scanner-frame") return rect(24, 326, 342, 192)
+        return rect(0, 0, 0, 0)
+    })
+
+/** Imagem que o canvas da nitidez devolve: barras nítidas ou lisa (conta como borrada). */
+const canvasImage = vi.hoisted(() => ({ sharp: false }))
+const sampleImage = (width: number, height: number) => {
+    const data = new Uint8ClampedArray(width * height * 4)
+    for (let i = 0; i < width * height; i++) {
+        const tone = canvasImage.sharp && Math.floor((i % width) / 3) % 3 === 0 ? 20 : 230
+        data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = canvasImage.sharp ? tone : 128
+        data[i * 4 + 3] = 255
+    }
+    return { data, width, height }
+}
+const fakeCanvas = () =>
+    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        configurable: true,
+        value: () => ({ drawImage: vi.fn(), getImageData: (_x: number, _y: number, width: number, height: number) => sampleImage(width, height) }),
+    })
+const focusModeCalls = (mode: string) => tracks[0]!.applyConstraints.mock.calls.filter(([constraints]) => (constraints as { advanced: { focusMode?: string }[] }).advanced[0]?.focusMode === mode).length
+
 describe("Câmera do escaneador", () => {
     beforeEach(() => {
         resetFakeApi()
@@ -99,9 +130,13 @@ describe("Câmera do escaneador", () => {
         Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: vi.fn(async () => undefined) })
         Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, get: () => 1080 })
         Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, get: () => 1920 })
+        Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { configurable: true, value: () => null })
+        canvasImage.sharp = false
+        window.history.replaceState(null, "", "/minha-despensa/escanear")
     })
     afterEach(() => {
         vi.useRealTimers()
+        vi.restoreAllMocks()
         cleanup()
     })
 
@@ -198,14 +233,17 @@ describe("Câmera do escaneador", () => {
         expect(screen.queryByTestId("camera-zoom-badge")).toBeNull()
     })
 
-    it("sem zoom do sensor: a prévia abre em scale(2), a pinça amplia e o duplo toque volta a 2×", async () => {
+    it("sem zoom do sensor: a prévia abre em scale(2), o digital não passa de 2× (a prévia amoleceria) e o duplo toque volta a 2×", async () => {
         renderScanner()
         await waitRunning()
         expect(video().style.transform).toBe("scale(2)")
         sizePreview(390, 844)
         pinch(1.5)
-        await waitFor(() => expect(video().style.transform).toBe("scale(3)"))
-        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("3,0×")
+        await waitFor(() => expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("2,0×"))
+        expect(video().style.transform).toBe("scale(2)")
+        pinch(0.5)
+        await waitFor(() => expect(video().style.transform).toBe(""))
+        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("1,0×")
         tap(50, 50)
         tap(52, 52)
         await waitFor(() => expect(video().style.transform).toBe("scale(2)"))
@@ -255,5 +293,112 @@ describe("Câmera do escaneador", () => {
         fireEvent.click(screen.getByRole("button", { name: "Digitar código" }))
         await act(() => vi.advanceTimersByTimeAsync(5000))
         expect(instruction()).toBe(SCANNER_INSTRUCTION)
+    })
+
+    it("lente que foca a partir de 20 cm: abre no zoom em que o código enche a mira a ~26 cm (2,3×, não 2×) e o duplo toque volta a ele", async () => {
+        capabilities = { zoom: { min: 1, max: 10, step: 0.1 }, focusDistance: { min: 0.2, max: 10 } }
+        supported = { zoom: true }
+        layoutPhone()
+        renderScanner()
+        await waitRunning()
+        await waitFor(() => expect(zoomCalls()).toEqual([{ advanced: [{ zoom: 2.3 }] }]))
+        pinch(2)
+        await waitFor(() => expect(zoomCalls().at(-1)).toEqual({ advanced: [{ zoom: 4.6 }] }))
+        tap(50, 50)
+        tap(52, 52)
+        await nextFrame()
+        await waitFor(() => expect(zoomCalls().at(-1)).toEqual({ advanced: [{ zoom: 2.3 }] }))
+    })
+
+    it("dica de distância com a distância mínima de foco conhecida diz os centímetros", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true })
+        capabilities = { focusDistance: { min: 0.18, max: 10 } }
+        renderScanner()
+        await waitRunning()
+        await act(() => vi.advanceTimersByTimeAsync(4200))
+        expect(screen.getByTestId("scanner-instruction").textContent).toBe(scannerDistanceHint(20))
+        expect(scannerDistanceHint(20)).toBe("Não leu? Afaste o celular: esta câmera foca a partir de ~20 cm.")
+    })
+
+    it("imagem da mira borrada: 'Muito perto' em 1,5 s, refoco sozinho em 2 s (manual → contínuo) e no máximo um a cada 3 s; nítida, sai o 'Muito perto' e o refoco para", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        fakeCanvas()
+        layoutPhone()
+        renderScanner()
+        await waitRunning()
+        const instruction = () => screen.getByTestId("scanner-instruction").textContent
+        await act(() => vi.advanceTimersByTimeAsync(1000))
+        expect(instruction()).toBe(SCANNER_INSTRUCTION)
+        await act(() => vi.advanceTimersByTimeAsync(900))
+        expect(instruction()).toBe(SCANNER_TOO_CLOSE)
+        expect(focusModeCalls("manual")).toBe(0)
+        await act(() => vi.advanceTimersByTimeAsync(600))
+        expect(focusModeCalls("manual")).toBe(1)
+        await act(() => vi.advanceTimersByTimeAsync(200))
+        expect(focusModeCalls("continuous")).toBeGreaterThanOrEqual(1)
+        await act(() => vi.advanceTimersByTimeAsync(2000))
+        expect(focusModeCalls("manual")).toBe(1)
+        await act(() => vi.advanceTimersByTimeAsync(1200))
+        expect(focusModeCalls("manual")).toBe(2)
+        canvasImage.sharp = true
+        await act(() => vi.advanceTimersByTimeAsync(400))
+        // Passou dos 4 s sem leitura: fica a dica de distância (nítida não é leitura).
+        expect(instruction()).toBe(scannerDistanceHint(20))
+        await act(() => vi.advanceTimersByTimeAsync(4000))
+        expect(focusModeCalls("manual")).toBe(2)
+    })
+
+    it("durante a pinça o refoco espera; uma leitura zera a contagem", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true })
+        capabilities = { focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        fakeCanvas()
+        layoutPhone()
+        renderScanner()
+        await waitRunning()
+        // Uma leitura (código que não vale como produto, e não abre painel) aos ~1,5 s recomeça a contagem.
+        await act(() => vi.advanceTimersByTimeAsync(1300))
+        frame.codes = ["X".repeat(41)]
+        await act(() => vi.advanceTimersByTimeAsync(300))
+        frame.codes = []
+        await act(() => vi.advanceTimersByTimeAsync(1200))
+        expect(focusModeCalls("manual")).toBe(0)
+        // Dedos na tela (pinça sem soltar): passa dos 2 s borrada e nada de refoco.
+        touch("pointerDown", 1, 100, 400)
+        touch("pointerDown", 2, 200, 400)
+        touch("pointerMove", 2, 220, 400)
+        await act(() => vi.advanceTimersByTimeAsync(2500))
+        expect(focusModeCalls("manual")).toBe(0)
+        touch("pointerUp", 2, 220, 400)
+        touch("pointerUp", 1, 100, 400)
+        await act(() => vi.advanceTimersByTimeAsync(400))
+        expect(focusModeCalls("manual")).toBe(1)
+    })
+
+    it("painel de diagnóstico: só com ?diagnostico=camera, sem receber toques, com foco, zoom e câmeras traseiras", async () => {
+        capabilities = { zoom: { min: 1, max: 10, step: 0.1 }, focusMode: ["continuous", "manual"], focusDistance: { min: 0.2, max: 10 } }
+        supported = { zoom: true }
+        renderScanner()
+        await waitRunning()
+        expect(screen.queryByTestId("camera-diagnostics")).toBeNull()
+        cleanup()
+
+        window.history.replaceState(null, "", "/minha-despensa/escanear?diagnostico=camera")
+        const enumerateDevices = vi.fn(async () => [
+            { kind: "videoinput", label: "camera2 1, facing front", deviceId: "f" },
+            { kind: "videoinput", label: "camera2 0, facing back", deviceId: "b0" },
+            { kind: "videoinput", label: "camera2 2, facing back", deviceId: "b2" },
+        ])
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, getSupportedConstraints: () => supported, enumerateDevices } })
+        renderScanner()
+        await waitRunning()
+        const panel = await screen.findByTestId("camera-diagnostics")
+        // O happy-dom não faz hit-test: a classe no ponto de montagem é a prova possível; o toque real fica para o aparelho.
+        expect(panel.className).toContain("pointer-events-none")
+        await waitFor(() => expect(panel.textContent).toContain("traseiras (2): camera2 0, facing back | camera2 2, facing back"))
+        expect(panel.textContent).toContain("modos: continuous, manual")
+        expect(panel.textContent).toContain("foco mínimo usado: 0.20 m")
+        expect(panel.textContent).toContain("zoom do sensor: — · faixa 1.00–10.00")
+        expect(panel.textContent).toContain("zoom de abertura:")
     })
 })

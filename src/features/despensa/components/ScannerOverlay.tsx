@@ -1,5 +1,6 @@
 "use client"
 
+import type { Ref } from "react"
 import Link from "next/link"
 import { motion } from "framer-motion"
 import { ArrowLeft, CameraOff, Keyboard } from "lucide-react"
@@ -20,6 +21,18 @@ import { PANTRY_HREF } from "../scanner/routes"
 export const SCANNER_HINT_MS = 4000
 export const SCANNER_INSTRUCTION = "Aponte para o código de barras"
 export const SCANNER_DISTANCE_HINT = "Não leu? Afaste um pouco o celular e use o zoom."
+export const SCANNER_TOO_CLOSE = "Muito perto: afaste o celular até a imagem ficar nítida."
+/** Dica de distância com a distância mínima de foco conhecida (cm). */
+export const scannerDistanceHint = (cm: number) => `Não leu? Afaste o celular: esta câmera foca a partir de ~${cm} cm.`
+
+/** Mensagem embaixo da mira: a normal, "muito perto" (imagem borrada) ou a dica de distância (nada lido há um tempo). */
+export type ScannerHint = "normal" | "perto" | "distancia"
+
+export function scannerInstruction(hint: ScannerHint, focusFromCm: number | null): string {
+    if (hint === "perto") return SCANNER_TOO_CLOSE
+    if (hint === "distancia") return focusFromCm === null ? SCANNER_DISTANCE_HINT : scannerDistanceHint(focusFromCm)
+    return SCANNER_INSTRUCTION
+}
 
 /** Barra do topo: área segura de cima e dos lados. */
 export const SCANNER_TOP_BAR_CLASS = "absolute inset-x-0 top-0 z-10 flex items-center pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]"
@@ -38,12 +51,16 @@ interface ScannerOverlayProps {
     announcement: string
     typeOpen: boolean
     onType: () => void
-    /** Troca a instrução pela dica de distância (nada lido há `SCANNER_HINT_MS`). */
-    hint?: boolean
+    /** Mensagem embaixo da mira (`scannerInstruction`). */
+    hint?: ScannerHint
+    /** Distância mínima de foco em cm, para a dica de distância; `null` sem ela (fica o texto genérico). */
+    focusFromCm?: number | null
+    /** A janela de mira, medida pelo leitor (zoom de abertura e recorte da nitidez). */
+    aimRef?: Ref<HTMLDivElement>
 }
 
-export function ScannerOverlay({ error, running, announcement, typeOpen, onType, hint = false }: ScannerOverlayProps) {
-    const instruction = hint ? SCANNER_DISTANCE_HINT : SCANNER_INSTRUCTION
+export function ScannerOverlay({ error, running, announcement, typeOpen, onType, hint = "normal", focusFromCm = null, aimRef }: ScannerOverlayProps) {
+    const instruction = scannerInstruction(hint, focusFromCm)
     return (
         <div role="region" aria-label="Escaneador de código de barras" className="pointer-events-none absolute inset-0 text-white" data-testid="scanner-overlay">
             <div className={SCANNER_TOP_BAR_CLASS}>
@@ -65,7 +82,7 @@ export function ScannerOverlay({ error, running, announcement, typeOpen, onType,
             ) : (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-6 px-6">
                     {/* Janela de mira: o `box-shadow` gigante escurece tudo em volta. */}
-                    <div className="relative aspect-[16/9] w-full max-w-sm rounded-lg shadow-[0_0_0_100vmax] shadow-black/50" data-testid="scanner-frame" aria-hidden>
+                    <div ref={aimRef} className="relative aspect-[16/9] w-full max-w-sm rounded-lg shadow-[0_0_0_100vmax] shadow-black/50" data-testid="scanner-frame" aria-hidden>
                         <span className={cn(CORNER, "left-0 top-0 rounded-tl-lg border-l-4 border-t-4")} />
                         <span className={cn(CORNER, "right-0 top-0 rounded-tr-lg border-r-4 border-t-4")} />
                         <span className={cn(CORNER, "bottom-0 left-0 rounded-bl-lg border-b-4 border-l-4")} />

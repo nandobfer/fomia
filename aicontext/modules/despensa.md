@@ -671,16 +671,46 @@ termos, permissões e tempo real) e sem menu, cabeçalho móvel, padding ou anim
 - **Gestos (como na câmera da foto, FOM-7 revisão pós-merge):** o vídeo fica numa camada com `useCameraGestures`
   (`touch-action: none`). Toque → anel e foco ao tocar (`useTapToFocus`, a mesma reinício da busca com `manual` →
   `continuous` e o ponto nos eixos do sensor; ver "Câmera da foto"); pinça → `useCameraZoom` (zoom do sensor, ou
-  digital até 4× com `scale()` na prévia) e o fator na tela; duplo toque → volta ao zoom de abertura. O anel e o
-  fator ficam acima da máscara.
-- **Distância:** abaixo da distância mínima de foco da lente (cerca de 10 a 20 cm) nenhum foco resolve, e o
-  `getUserMedia` não troca para a lente macro. Por isso o leitor **abre em 2×** (`SCANNER_INITIAL_ZOOM`, opção
-  `initial` do `useCameraZoom`): no sensor, limitado ao máximo dele (sensor até 1,5× abre em 1,5×); sem zoom do
-  sensor, 2× digitais na prévia (o detector continua lendo o quadro inteiro em resolução nativa, mas só vale o código
-  que a pessoa vê; ver "Leitura"). A pessoa afasta o
-  celular naturalmente. Com a câmera ligada e nenhum código no quadro por `SCANNER_HINT_MS` (4 s), a instrução
-  troca (com `textSwap`) para "Não leu? Afaste um pouco o celular e use o zoom."; cada quadro com algum código
-  recomeça a espera, e com a câmera desligada (painel aberto) volta a instrução normal.
+  digital até **2×** com `scale()` na prévia: `SCANNER_DIGITAL_ZOOM_MAX`, opção `digitalMax`, porque acima disso a
+  prévia ampliada fica mole) e o fator na tela; duplo toque → volta ao zoom de abertura. O anel e o fator ficam acima
+  da máscara.
+- **Distância (FOM-7, 2ª reabertura):** abaixo da distância mínima de foco da lente nenhum foco resolve, e o
+  `getUserMedia` entrega uma lente só (o app nativo troca sozinho para a ultra-angular perto; a Web não). Com a mira
+  grande, a pessoa aproximava até o código enchê-la e caía abaixo dessa distância. Por isso o **zoom de abertura é
+  calculado pela lente** (`scannerOpeningZoom`, em `src/lib/camera.ts`): o zoom em que um EAN-13
+  (`BARCODE_WIDTH_M` = 37 mm) enche `SCANNER_FILL` (60%) da mira com o celular a `minFocus × SCANNER_FOCUS_MARGIN`
+  (1,3). Entram a distância mínima de foco (`minFocusDistanceOf`: `focusDistance.min` do track, que o Chromium já
+  entrega em metros como `1 / LENS_INFO_MINIMUM_FOCUS_DISTANCE`; só vale entre 0,03 e 0,6 m, porque lente de foco fixo
+  dá 0 e lente não calibrada dá valor sem sentido), a fração do quadro que a mira cobre na tela (parte visível do
+  quadro × largura da mira na prévia, medidas no DOM quando o track chega, pelo `onTrack` do `useBarcodeScanner`, no
+  mesmo lote do track) e `FRAME_WIDTH_PER_METER` (0,75: largura do quadro a 1× por metro, campo de visão típico da
+  lente principal; **valor de partida, a calibrar no aparelho**). Fica entre 1× e o teto (máximo do sensor e
+  `SCANNER_MAX_OPENING_ZOOM` = 4×; sem zoom do sensor, 2×), arredondado a 0,1. Sem a distância mínima ou sem as
+  medidas, abre nos 2× de reserva (`SCANNER_DEFAULT_OPENING_ZOOM`). Exemplo (prévia 390×844, quadro 1080×1920): foco
+  mínimo de 15 cm → 1,7×; de 20 cm → 2,3×; de 25 cm → 2,8×. Assim **a mira só fica cheia onde a lente foca**. O
+  detector continua lendo o quadro inteiro em resolução nativa, mas só vale o código que a pessoa vê (ver "Leitura").
+- **Nitidez e refoco automático** (`useScannerSharpness`, `focusScore` em `src/lib/camera-sharpness.ts`): a Web não
+  informa o estado do foco, então a cada 300 ms o recorte da mira (mesma geometria da prévia: cover e zoom digital)
+  é reduzido a 160 px num canvas e medido: variância do Laplaciano dividida pela variância dos tons (não muda com
+  brilho nem contraste; imagem sem contraste, desvio < 6, vale 0). Abaixo de `SCANNER_BLUR_SCORE` (0,08, **a calibrar
+  no aparelho**) por 1,5 s, a instrução vira "Muito perto: afaste o celular até a imagem ficar nítida."; por 2 s
+  sem leitura, o leitor reinicia a busca de foco sozinho no centro (`useTapToFocus().refocus`: o mesmo `manual` →
+  `continuous` do toque, sem anel), no máximo um a cada 3 s e nunca durante a pinça. Cada leitura zera a contagem.
+  Parede lisa também conta como borrada (a dica aparece, sem dano). Sem canvas utilizável, nada dispara.
+- **Mensagem embaixo da mira** (`scannerInstruction`), por prioridade: borrada → "Muito perto…"; nenhum código no
+  quadro por `SCANNER_HINT_MS` (4 s) → "Não leu? Afaste o celular: esta câmera foca a partir de ~N cm." (N =
+  distância mínima arredondada para cima de 5 em 5; sem ela, "Não leu? Afaste um pouco o celular e use o zoom.");
+  senão, "Aponte para o código de barras". Troca com `textSwap`; cada quadro com algum código recomeça a espera, e
+  com a câmera desligada (painel aberto) volta a instrução normal.
+- **Limite da lente única:** ficar a ~7 cm como na câmera nativa só é possível se o Chrome expuser outra traseira
+  de foco curto. Trocar de lente (automático ou botão) fica para depois do diagnóstico no aparelho (D1 do plano).
+- **Painel de diagnóstico** (`?diagnostico=camera`, `CameraDiagnostics` em
+  `src/components/ui/camera/camera-diagnostics.tsx`; também na câmera da foto): caixa em texto mono abaixo da barra
+  do topo (`pointer-events-none`, área segura), atualizada a cada 500 ms, com o rótulo da câmera, a resolução
+  efetiva, `focusMode` efetivo e os modos, `focusDistance` (atual e faixa), o foco mínimo usado, o zoom do sensor
+  (efetivo e faixa), `pointsOfInterest`, as câmeras traseiras do `enumerateDevices` e, no leitor, o zoom de abertura,
+  o zoom atual, a nota de nitidez e o tempo do último `detect`. Serve para calibrar `FRAME_WIDTH_PER_METER` e
+  `SCANNER_BLUR_SCORE` com números reais; não mostra dado pessoal nem grava nada.
 - Região "Escaneador de código de barras" e um `aria-live` que anuncia "Código <x> lido", "Câmera pausada" e "Câmera
   lendo". A máscara é preta sobre a câmera e o texto, branco com sombra (precisam ler sobre qualquer imagem).
 - **Leitura** (`useBarcodeScanner`): a mesma abertura da câmera da foto (`openCameraStream(stillWanted, {
