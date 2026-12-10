@@ -6,8 +6,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { framerMotionMock } from "../helpers/framer-motion"
 
 /**
- * Câmera própria do `PhotoPicker`: sempre abre na traseira (também depois de fechar com a frontal), alterna parando a
- * lente anterior, descarta a resposta atrasada, tira a foto do quadro exibido, para com a aba oculta e cai no input
+ * Câmera própria do `PhotoPicker`: sempre na traseira e sem trocar de lente, em tela cheia (fechar no canto de cima),
+ * com a foto no enquadramento da tela, mira, foco ao tocar e zoom por pinça; para com a aba oculta e cai no input
  * nativo sem `getUserMedia` ou com erro.
  */
 
@@ -22,10 +22,15 @@ type Facing = "environment" | "user"
 interface FakeTrack {
     facing: Facing
     stop: ReturnType<typeof vi.fn>
+    getCapabilities: () => Record<string, unknown>
+    getSettings: () => Record<string, unknown>
+    applyConstraints: ReturnType<typeof vi.fn>
 }
 
 let tracks: FakeTrack[] = []
-let videoInputs = 2
+/** O que o track da câmera aceita (`getCapabilities`) e o que o navegador conhece (`getSupportedConstraints`). */
+let capabilities: Record<string, unknown> = {}
+let supported: Record<string, boolean> = {}
 /** Quando definido, segura a próxima abertura até o teste liberar. */
 let hold: ((release: () => void) => void) | null = null
 /** Lentes que o aparelho tem. */
@@ -46,7 +51,7 @@ const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
         if (!lenses.includes(lens.facing)) throw overconstrained()
         facing = lens.facing
     } else facing = idealPick ?? (lenses.includes(lens.facing) ? lens.facing : lenses[0]!)
-    const track: FakeTrack = { facing, stop: vi.fn() }
+    const track: FakeTrack = { facing, stop: vi.fn(), getCapabilities: () => capabilities, getSettings: () => ({}), applyConstraints: vi.fn(async () => undefined) }
     tracks.push(track)
     if (hold) {
         const wait = hold
@@ -56,10 +61,16 @@ const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
     // O `srcObject` do happy-dom só aceita um `MediaStream` de verdade.
     const stream = new MediaStream()
     Object.defineProperty(stream, "getTracks", { value: () => [track] })
+    Object.defineProperty(stream, "getVideoTracks", { value: () => [track] })
     Object.defineProperty(stream, "facing", { value: track.facing })
     return stream
 })
-const enumerateDevices = vi.fn(async () => Array.from({ length: videoInputs }, (_, index) => ({ kind: "videoinput", deviceId: `cam-${index}` })))
+const enumerateDevices = vi.fn(async () => [
+    { kind: "videoinput", deviceId: "cam-0" },
+    { kind: "videoinput", deviceId: "cam-1" },
+])
+const getSupportedConstraints = () => supported
+const mediaDevices = () => ({ getUserMedia, enumerateDevices, getSupportedConstraints })
 const activeTracks = () => tracks.filter((track) => track.stop.mock.calls.length === 0)
 const requested = () => getUserMedia.mock.calls.map(([constraints]) => facingOf(constraints))
 const video = () => screen.getByTestId("camera-capture-video") as HTMLVideoElement
@@ -89,22 +100,44 @@ function setup(maxBytes = 100) {
 const openCamera = () => fireEvent.click(screen.getByRole("button", { name: /Câmera/ }))
 const shutter = () => screen.getByRole("button", { name: "Tirar foto" }) as HTMLButtonElement
 const waitRunning = () => waitFor(() => expect(shutter().disabled).toBe(false))
+const preview = () => screen.getByTestId("camera-capture-preview")
+/** A prévia medida na tela (o happy-dom não faz layout). */
+const sizePreview = (width: number, height: number) =>
+    vi.spyOn(preview(), "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect)
+const setVideoSize = (width: number, height: number) => {
+    Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, get: () => width })
+    Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, get: () => height })
+}
+const touch = (type: "pointerDown" | "pointerMove" | "pointerUp", pointerId: number, clientX: number, clientY: number, target: Element = preview()) =>
+    fireEvent[type](target, { pointerId, clientX, clientY, pointerType: "touch", button: 0, isPrimary: pointerId === 1 })
+const tap = (x: number, y: number, target?: Element) => {
+    touch("pointerDown", 1, x, y, target)
+    touch("pointerUp", 1, x, y, target)
+}
+/** Pinça com os dedos indo de 100 px para `100 × scale` px de distância. */
+const pinch = (scale: number) => {
+    touch("pointerDown", 1, 100, 400)
+    touch("pointerDown", 2, 200, 400)
+    touch("pointerMove", 2, 100 + 100 * scale, 400)
+    touch("pointerUp", 2, 100 + 100 * scale, 400)
+    touch("pointerUp", 1, 100, 400)
+}
 
 describe("Câmera própria do PhotoPicker", () => {
     beforeEach(() => {
         vi.clearAllMocks()
         tracks = []
-        videoInputs = 2
+        capabilities = {}
+        supported = {}
         hold = null
         blobSizes = []
         lenses = ["environment", "user"]
         idealPick = null
-        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices } })
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: mediaDevices() })
         Object.defineProperty(window, "isSecureContext", { configurable: true, value: true })
         Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => 4 })
         Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: vi.fn(async () => undefined) })
-        Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, get: () => 1920 })
-        Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, get: () => 1080 })
+        setVideoSize(1920, 1080)
         Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { configurable: true, value: () => ({ drawImage }) })
         Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", { configurable: true, value: toBlob })
         setVisibility("visible")
@@ -125,34 +158,50 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(screen.getByTestId("camera-capture").className).toContain("focus:outline-none")
     })
 
-    it("alterna para a frontal parando a traseira antes, e volta", async () => {
+    it("não tem botão de trocar lente, nem com duas câmeras, e reabre na traseira", async () => {
         setup()
         openCamera()
         await waitRunning()
-        fireEvent.click(await screen.findByRole("button", { name: "Usar câmera frontal" }))
-        expect(tracks[0]!.stop).toHaveBeenCalled()
-        await waitFor(() => expect(shownFacing()).toBe("user"))
-        fireEvent.click(await screen.findByRole("button", { name: "Usar câmera traseira" }))
-        await waitFor(() => expect(shownFacing()).toBe("environment"))
-        expect(requested()).toEqual(["environment", "user", "environment"])
-        expect(activeTracks().map((track) => track.facing)).toEqual(["environment"])
-    })
-
-    it("fechar com a frontal e reabrir começa de novo na traseira", async () => {
-        setup()
-        openCamera()
-        await waitRunning()
-        fireEvent.click(await screen.findByRole("button", { name: "Usar câmera frontal" }))
-        await waitFor(() => expect(shownFacing()).toBe("user"))
+        await act(async () => undefined)
+        expect(screen.queryByRole("button", { name: /Usar câmera (frontal|traseira)/ })).toBeNull()
+        expect(enumerateDevices).not.toHaveBeenCalled()
         fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         expect(activeTracks()).toEqual([])
-        getUserMedia.mockClear()
         openCamera()
         await waitRunning()
-        expect(requested()).toEqual(["environment"])
+        expect(requested()).toEqual(["environment", "environment"])
         expect(shownFacing()).toBe("environment")
-        expect(screen.getByRole("button", { name: "Usar câmera frontal" })).toBeTruthy()
+    })
+
+    it("tela cheia: a prévia cobre a tela e o fechar fica no canto de cima, com a área segura", async () => {
+        setup()
+        openCamera()
+        await waitRunning()
+        expect(video().className).toContain("object-cover")
+        expect(video().className).not.toContain("object-contain")
+        const close = screen.getByRole("button", { name: "Fechar câmera" })
+        const bar = screen.getByTestId("camera-capture-close-bar")
+        expect(bar.contains(close)).toBe(true)
+        expect(bar.className).toContain("top-0")
+        expect(bar.className).toContain("right-0")
+        expect(bar.className).toContain("env(safe-area-inset-top)")
+        expect(bar.className).toContain("env(safe-area-inset-right)")
+        expect(bar.contains(shutter())).toBe(false)
+        expect(preview().className).toContain("touch-none")
+    })
+
+    it("a mira fica no centro, não intercepta toques e o toque sobre ela chega à prévia", async () => {
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        const reticle = screen.getByTestId("camera-reticle")
+        expect(reticle.className).toContain("pointer-events-none")
+        expect(reticle.className).toContain("left-1/2")
+        expect(reticle.className).toContain("top-1/2")
+        tap(195, 422, reticle)
+        expect(screen.getByTestId("camera-focus-ring")).toBeTruthy()
     })
 
     it("Esc fecha e para a câmera", async () => {
@@ -174,7 +223,8 @@ describe("Câmera própria do PhotoPicker", () => {
         const [photo] = onAdd.mock.calls[0]![0] as File[]
         expect(photo!.type).toBe("image/jpeg")
         expect(photo!.name).toMatch(/^camera-\d+\.jpg$/)
-        expect(drawImage).toHaveBeenCalledWith(shown, 0, 0, 1920, 1080)
+        // Sem medida da prévia (happy-dom), o quadro inteiro.
+        expect(drawImage).toHaveBeenCalledWith(shown, 0, 0, 1920, 1080, 0, 0, 1920, 1080)
         expect(toBlob.mock.calls.map((call) => call[2])).toEqual([PHOTO_JPEG_QUALITY])
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         expect(activeTracks()).toEqual([])
@@ -209,7 +259,7 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(screen.queryByRole("dialog")).toBeNull()
         cleanup()
 
-        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices } })
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: mediaDevices() })
         Object.defineProperty(window, "isSecureContext", { configurable: true, value: false })
         const insecure = setup()
         openCamera()
@@ -228,45 +278,150 @@ describe("Câmera própria do PhotoPicker", () => {
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     })
 
-    it("com uma câmera só, o botão de alternar não aparece", async () => {
-        videoInputs = 1
+    it("a resposta atrasada de uma abertura já fechada é parada e não vai para o vídeo", async () => {
         setup()
+        let releaseFirst: () => void = () => undefined
+        hold = (release) => (releaseFirst = release)
+        openCamera()
+        await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         openCamera()
         await waitRunning()
-        await waitFor(() => expect(enumerateDevices).toHaveBeenCalled())
-        expect(screen.queryByRole("button", { name: /Usar câmera (frontal|traseira)/ })).toBeNull()
+        const shown = video().srcObject
+        await act(async () => releaseFirst())
+        await waitFor(() => expect(tracks[0]!.stop).toHaveBeenCalled())
+        expect(video().srcObject).toBe(shown)
+        expect(activeTracks()).toEqual([tracks[1]])
     })
 
-    it("a resposta atrasada da lente anterior é parada e não vai para o vídeo", async () => {
+    it("com a aba oculta a câmera para e volta ao mostrar, na traseira", async () => {
         setup()
         openCamera()
         await waitRunning()
-        let releaseUser: () => void = () => undefined
-        hold = (release) => (releaseUser = release)
-        fireEvent.click(screen.getByRole("button", { name: "Usar câmera frontal" }))
-        await waitFor(() => expect(requested()).toEqual(["environment", "user"]))
-        // A frontal ainda não respondeu e a pessoa já voltou para a traseira.
-        fireEvent.click(screen.getByRole("button", { name: "Usar câmera traseira" }))
-        await waitFor(() => expect(requested()).toEqual(["environment", "user", "environment"]))
-        await waitFor(() => expect(shownFacing()).toBe("environment"))
-        await act(async () => releaseUser())
-        await waitFor(() => expect(tracks[1]!.stop).toHaveBeenCalled())
-        expect(shownFacing()).toBe("environment")
-        expect(activeTracks().map((track) => track.facing)).toEqual(["environment"])
-    })
-
-    it("com a aba oculta a câmera para e volta ao mostrar, na mesma lente", async () => {
-        setup()
-        openCamera()
-        await waitRunning()
-        fireEvent.click(screen.getByRole("button", { name: "Usar câmera frontal" }))
-        await waitFor(() => expect(shownFacing()).toBe("user"))
         act(() => setVisibility("hidden"))
         expect(activeTracks()).toEqual([])
         act(() => setVisibility("visible"))
         await waitRunning()
-        expect(requested()).toEqual(["environment", "user", "user"])
-        expect(activeTracks().map((track) => track.facing)).toEqual(["user"])
+        expect(requested()).toEqual(["environment", "environment"])
+        expect(activeTracks().map((track) => track.facing)).toEqual(["environment"])
+    })
+
+    it("a foto é o enquadramento da tela: recorte do cover em pixels nativos", async () => {
+        setVideoSize(1080, 1920)
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        const shown = video()
+        fireEvent.click(shutter())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1))
+        // 390×844 sobre 1080×1920: a altura inteira e a faixa central de 1920·390/844 ≈ 887 px.
+        expect(drawImage).toHaveBeenCalledWith(shown, 96, 0, 887, 1920, 0, 0, 887, 1920)
+    })
+
+    it("sem zoom do sensor, a pinça amplia a prévia, mostra o fator e a foto recorta o mesmo; duplo toque volta a 1×", async () => {
+        setVideoSize(1080, 1920)
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        pinch(2)
+        expect(video().style.transform).toBe("scale(2)")
+        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("2,0×")
+        expect(tracks[0]!.applyConstraints).not.toHaveBeenCalled()
+        expect(toBlob).not.toHaveBeenCalled()
+
+        tap(50, 50)
+        tap(52, 52)
+        expect(video().style.transform).toBe("")
+        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("1,0×")
+
+        pinch(9)
+        expect(video().style.transform).toBe("scale(4)")
+        pinch(0.5)
+        expect(video().style.transform).toBe("scale(2)")
+        const shown = video()
+        fireEvent.click(shutter())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1))
+        expect(drawImage).toHaveBeenCalledWith(shown, 318, 480, 444, 960, 0, 0, 444, 960)
+    })
+
+    it("com zoom do sensor, a pinça aplica o zoom no track e a foto recorta só o cover", async () => {
+        setVideoSize(1080, 1920)
+        capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        pinch(2)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 2 }] }))
+        expect(video().style.transform).toBe("")
+        expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("2,0×")
+        const shown = video()
+        fireEvent.click(shutter())
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1))
+        expect(drawImage).toHaveBeenCalledWith(shown, 96, 0, 887, 1920, 0, 0, 887, 1920)
+    })
+
+    it("se o sensor recusar o zoom, cai no zoom digital", async () => {
+        capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        tracks[0]!.applyConstraints.mockRejectedValueOnce(Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" }))
+        pinch(2)
+        await waitFor(() => expect(video().style.transform).toBe("scale(2)"))
+    })
+
+    it("tocar mostra o anel no ponto, foca ali no quadro e volta ao contínuo depois; não tira foto", async () => {
+        setVideoSize(1080, 1920)
+        capabilities = { focusMode: ["continuous", "single-shot"] }
+        supported = { pointsOfInterest: true }
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            tap(195, 211)
+            const ring = screen.getByTestId("camera-focus-ring")
+            expect(ring.style.left).toBe("159px")
+            expect(ring.style.top).toBe("175px")
+            const [constraints] = tracks[0]!.applyConstraints.mock.calls[0]! as [{ advanced: { focusMode: string; pointsOfInterest: { x: number; y: number }[] }[] }]
+            expect(constraints.advanced[0]!.focusMode).toBe("single-shot")
+            expect(constraints.advanced[0]!.pointsOfInterest[0]!.x).toBeCloseTo(0.5)
+            expect(constraints.advanced[0]!.pointsOfInterest[0]!.y).toBeCloseTo(0.25)
+            expect(tracks[0]!.applyConstraints).toHaveBeenCalledTimes(1)
+            vi.advanceTimersByTime(3000)
+            expect(tracks[0]!.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ focusMode: "continuous" }] })
+        } finally {
+            vi.useRealTimers()
+        }
+        expect(toBlob).not.toHaveBeenCalled()
+    })
+
+    it("sem foco por ponto, o anel aparece igual e só pede um novo ciclo do contínuo; sem nada, não chama o track", async () => {
+        capabilities = { focusMode: ["continuous"] }
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        tap(100, 100)
+        expect(screen.getByTestId("camera-focus-ring")).toBeTruthy()
+        expect(tracks[0]!.applyConstraints).toHaveBeenCalledWith({ advanced: [{ focusMode: "continuous" }] })
+        cleanup()
+
+        capabilities = {}
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        tap(100, 100)
+        expect(screen.getByTestId("camera-focus-ring")).toBeTruthy()
+        expect(tracks.at(-1)!.applyConstraints).not.toHaveBeenCalled()
+        expect(toBlob).not.toHaveBeenCalled()
     })
 
     it("o item Câmera do menu do envio fechado abre a câmera própria", async () => {

@@ -32,9 +32,11 @@ barras, ou leva um produto novo pelo mesmo envio e conferência.
   - `hooks/useBarcodeScanner.ts`: câmera e laço de leitura do escaneador.
 - `src/components/ui/photo-picker.tsx`: `PhotoPicker` genérico, com as opções **Galeria** e **Câmera**, e o hook
   `usePhotoInputs` (inputs e triagem de tipo e tamanho, ponto único também para os atalhos do envio fechado).
-- `src/components/ui/camera-capture.tsx` (`CameraCapture`) e `src/lib/camera.ts`: a câmera própria da foto (FOM-6) e
-  as funções de câmera compartilhadas com o escaneador (`cameraSupportError`, `cameraErrorOf`, `openCameraStream`,
-  `countVideoInputs`). Ver "Câmera da foto" abaixo.
+- `src/components/ui/camera-capture.tsx` (`CameraCapture`), `src/components/ui/camera/` (stream, gestos, zoom, foco,
+  mira, anel de foco, fator de zoom e captura), `src/lib/camera.ts` e `src/lib/camera-frame.ts`: a câmera própria da
+  foto (FOM-6, FOM-7), as funções de câmera compartilhadas com o escaneador (`cameraSupportError`, `cameraErrorOf`) e
+  as da foto (`openCameraStream`, `cameraControls`, constraints de foco e zoom, geometria da prévia). Ver "Câmera da
+  foto" abaixo.
 - `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
   partir de `md`).
 - `src/lib/db/models/PantryItem.ts` (`pantry_items`) e `PantrySubmission.ts` (`pantry_submissions`).
@@ -316,36 +318,58 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Fotos subindo:** cada miniatura mostra o percentual real (`onUploadProgress` do axios, repassado por
   `useAddPantryPhoto({ onProgress })`). Continuam os bloqueios e as mensagens de hoje.
 
-### Câmera da foto (`CameraCapture`, FOM-6)
+### Câmera da foto (`CameraCapture`, FOM-6 e FOM-7)
 
 - **Por que existe:** o `<input type="file" capture="environment">` não escolhe a lente no Android. O Chrome e o
   WebView só repassam sim/não ao app de câmera do sistema, que costuma reabrir na última lente usada (a selfie). Por
   isso o botão **Câmera** (do `PhotoPicker`, do menu do envio fechado e do produto desconhecido do escaneador) abre a
   câmera própria, decidida em um ponto só: `usePhotoInputs.openCamera`.
-- **Sempre na traseira:** cada abertura exige a lente primeiro: `getUserMedia({ video: { facingMode: { exact:
-  "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })`. Com `ideal`, o navegador
-  pesaria a lente junto com a resolução e poderia entregar a frontal. Só quando a lente não existe
-  (`OverconstrainedError` ou `NotFoundError`: webcam, aparelho de uma câmera) a segunda tentativa relaxa para
-  `facingMode: { ideal }` e recebe a câmera que houver; permissão negada não tenta de novo, nem a abertura que já
-  foi fechada ou trocada de lente enquanto a primeira tentativa era avaliada (`openCameraStream(facing, stillWanted)`). A lente vive dentro do
-  conteúdo do diálogo, que ganha uma `key` nova a cada abertura: fechar com a frontal e reabrir volta à traseira.
-  Nada é guardado entre aberturas.
-- **Tela:** tela cheia preta com a prévia (sem espelhar), "Fechar câmera", "Tirar foto" (habilitado só quando a
-  prévia reproduz e tem quadro: `readyState >= 2` ou `loadeddata`) e o alternar ("Usar câmera frontal"/"Usar câmera
-  traseira"), que só aparece com 2 ou mais câmeras em `enumerateDevices`. O foco inicial fica no próprio diálogo.
+- **Sempre na traseira, sem trocar de lente (FOM-7):** não há botão de alternar para a frontal nem contagem de
+  câmeras. Cada abertura exige a lente primeiro: `getUserMedia({ video: { facingMode: { exact: "environment" }, width:
+  { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })`. Com `ideal`, o navegador pesaria a lente junto com a
+  resolução e poderia entregar a frontal. Só quando a lente não existe (`OverconstrainedError` ou `NotFoundError`:
+  webcam, aparelho de uma câmera) a segunda tentativa relaxa para `facingMode: { ideal }` e recebe a câmera que
+  houver; permissão negada não tenta de novo, nem a abertura que já foi fechada enquanto a primeira tentativa era
+  avaliada (`openCameraStream(stillWanted)`). O conteúdo do diálogo ganha uma `key` nova a cada abertura: zoom e
+  foco recomeçam do zero, nada é guardado entre aberturas.
+- **Tela cheia:** a prévia (sem espelhar) cobre a tela inteira (`object-cover`), sem faixas pretas. "Fechar câmera"
+  fica no canto superior direito, compensando `env(safe-area-inset-top)` e `env(safe-area-inset-right)` no próprio
+  elemento; "Tirar foto" fica centralizado embaixo (habilitado só quando a prévia reproduz e tem quadro:
+  `readyState >= 2` ou `loadeddata`). O foco inicial fica no próprio diálogo; o leitor de tela ouve "Câmera pronta".
+- **Mira:** uma cruz fina no centro (`CameraReticle`, branca com sombra escura, sem interceptar toques). É um
+  componente próprio porque a parte 2 (FOM-8) reconhece o produto no centro.
+- **Gestos** (`useCameraGestures`, Pointer Events sobre a prévia com `touch-action: none`: a página não faz zoom nem
+  rola):
+  - **toque** (até 10 px e 500 ms, um dedo só): na hora, sem esperar o duplo toque, aparece o anel de foco animado
+    no ponto (`CameraFocusRing`: entra encolhendo em ~200 ms e some em fade; com movimento reduzido, só opacidade).
+    Quando o track aceita foco por ponto (`getSupportedConstraints().pointsOfInterest` ou o campo em
+    `getSettings()`), aplica `{ advanced: [{ focusMode: "single-shot", pointsOfInterest: [ponto] }] }` (sem
+    `single-shot`, o `continuous` com o ponto) e volta a `focusMode: "continuous"` depois de `FOCUS_HOLD_MS` (3 s).
+    Sem foco por ponto, o anel aparece igual e só é pedido um novo ciclo do `continuous` (quando existe). O ponto
+    tocado é convertido para o quadro (0–1) considerando o cover e o zoom digital (`viewPointToFrame`). `manual` não
+    é usado. Falha do `applyConstraints` é ignorada. Tocar nunca tira foto;
+  - **pinça:** aproxima e afasta. Com `getCapabilities().zoom`, usa o zoom do sensor (de 1×, ou do mínimo se for
+    maior, até o máximo do aparelho, arredondado pelo `step`), aplicando só o último valor por quadro
+    (`requestAnimationFrame`, sem enfileirar `applyConstraints`). Sem zoom do sensor, ou se ele recusar, zoom digital
+    de 1× a 4× (`DIGITAL_ZOOM_MAX`): a prévia escala em torno do centro. Durante o gesto, o fator aparece discreto
+    acima do disparo ("2,0×") e some cerca de 1 s depois;
+  - **duplo toque** (segundo toque em até 300 ms e a até 40 px): volta a 1×, no lugar do segundo foco. Um gesto que
+    teve dois dedos nunca vira toque.
 - **Foco ao fechar:** aberto por estado, o diálogo recebe de quem abriu o alvo do retorno (`openCamera(returnFocus)`,
   com o `useReturnFocus` do `ResponsivePanel`): o botão Câmera do `PhotoPicker` ou, no atalho do envio fechado, o
   botão que abriu o menu (o item do menu já saiu da página).
 - **Saída:** durante o fade de saída, overlay e conteúdo ficam com `pointer-events: none` (o mesmo `CLOSING_STYLE` do
   `ResponsivePanel`): o primeiro toque na tela de origem já chega ao controle.
-- **Alternar:** para os tracks da lente atual antes de abrir a outra; resposta atrasada de uma lente já trocada é
-  parada e nunca vai para o vídeo.
-- **Foto:** o quadro exibido vira JPEG (qualidade 0,9; refeito em 0,75 se passar do limite de tamanho) chamado
+- **Resposta atrasada:** a câmera que responde depois de a abertura ter sido fechada é parada e nunca vai para o
+  vídeo.
+- **Foto = tela:** a foto é o enquadramento da prévia: o recorte visível do quadro (`visibleFrameRect`: o cover
+  centralizado e, com zoom digital, a parte ampliada; o zoom do sensor já chega no quadro) desenhado em pixels
+  nativos, sem ampliar, para manter a maior resolução possível daquele enquadramento. Esse recorte vira JPEG (qualidade 0,9; refeito em 0,75 se passar do limite de tamanho) chamado
   `camera-<timestamp>.jpg`, entra pela mesma triagem (`screenPhotos`) e pelo mesmo `onAdd` da Galeria, e o diálogo
   fecha (uma foto por abertura). Ainda grande demais: recusa por tamanho, como hoje. Fechar ou desmontar durante a
   codificação invalida a foto: ela não é enviada nem fecha uma nova abertura.
-- **Câmera desligada:** os tracks param ao fechar, ao desmontar, com a aba oculta e no `pagehide`, e reabrem na mesma
-  lente ao voltar.
+- **Câmera desligada:** os tracks param ao fechar, ao desmontar, com a aba oculta e no `pagehide`, e reabrem na
+  traseira ao voltar.
 - **Erros e reserva nativa:** sem `getUserMedia` ou fora de HTTPS, o botão Câmera aciona direto o input nativo de
   antes (`capture="environment"`). Com erro na câmera própria ("Permita o acesso à câmera para tirar a foto.",
   "Nenhuma câmera encontrada.", "Não foi possível abrir a câmera." ou, quando o stream abre mas o vídeo não
@@ -442,6 +466,10 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   menu do envio fechado (retorno de foco e toques liberados ao fechar), pelo `PhotoPicker` expandido e pelo produto
   desconhecido do escaneador (com o leitor parado); a barra inferior fora da barra de gestos; webcam no desktop;
   permissão negada caindo no "Usar câmera do aparelho"; modos Claro e Escuro.
+- (FOM-7, câmera da foto) **em aparelho real** (Chrome Android e iOS Safari): prévia sem faixas pretas em retrato;
+  "Fechar câmera" fora do entalhe; mira centralizada e legível sobre fundo claro e escuro; anel de foco no ponto e
+  refoco real no Chrome Android; pinça suave (zoom do sensor e digital), fator visível, duplo toque em 1× e a página
+  sem zoom nem rolagem; a foto com o mesmo enquadramento da tela, inclusive com zoom; movimento reduzido.
 
 ## Escaneador (FOM-5)
 
@@ -644,12 +672,18 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-scanner.test.ts`: códigos lidos e digitados, bloqueio de repetição, situação e etapa do envio e o
     hash do `.wasm`;
   - `despensa-permission.test.ts`: migração única e seed.
+- `__tests__/lib/`:
+  - `camera-frame.test.ts`: recorte visível (cover e zoom digital) e ponto tela → quadro;
+  - `camera-controls.test.ts`: capacidades do track, constraints de foco e zoom com e sem suporte, lente da foto.
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);
-  - `camera-capture.test.tsx`: câmera própria sempre na traseira (inclusive ao reabrir depois da frontal), alternar,
-    resposta atrasada, foto do quadro e segunda qualidade, aba oculta, reserva nativa e o item do menu; lente exigida
-    (`exact`) e a queda para a câmera disponível, foto invalidada ao fechar, retorno de foco (picker e menu), prévia
-    que não reproduz e a saída sem interceptar toques;
+  - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no
+    canto com a área segura), mira, foto com o recorte da tela (cover, zoom digital e do sensor), pinça, duplo toque
+    e queda para o zoom digital, foco ao tocar (com e sem suporte, volta ao contínuo), resposta atrasada, segunda
+    qualidade, aba oculta, reserva nativa e o item do menu; lente exigida (`exact`) e a queda para a câmera
+    disponível, foto invalidada ao fechar, retorno de foco (picker e menu), prévia que não reproduz e a saída sem
+    interceptar toques;
+  - `camera-gestures.test.tsx`: toque, arraste, pinça, duplo toque e ponteiro cancelado;
   - `responsive-panel.test.tsx` (`ResponsivePanel` e `ConfirmDialog` com `touch`);
   - `despensa-composer.test.tsx`: envio fechado, expandido e retomado, menu Galeria/Câmera e percentual;
   - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
