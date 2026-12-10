@@ -1,5 +1,7 @@
 "use client"
 
+import { AnimatePresence, motion } from "framer-motion"
+import { PRESS_FEEDBACK_CLASS, popIn } from "@/components/motion/presets"
 import { cn } from "@/lib/utils"
 
 interface CategoryChipsProps {
@@ -8,11 +10,12 @@ interface CategoryChipsProps {
     onChange: (next: string[]) => void
 }
 
-const CHIP_CLASS = "inline-flex h-11 shrink-0 items-center rounded-full border px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9"
+const CHIP_CLASS = cn("inline-flex h-11 shrink-0 items-center rounded-full border px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9", PRESS_FEEDBACK_CLASS)
 
 /**
  * Filtro por categorias em faixa horizontal rolável, com seleção múltipla; "Todas" limpa a seleção. Sem categorias,
- * nada aparece. `min-w-0` mantém a rolagem dentro da faixa (a página não rola na horizontal).
+ * nada aparece. `min-w-0` mantém a rolagem dentro da faixa (a página não rola na horizontal). A seleção troca de cor
+ * com transição, o toque afunda o chip e categorias novas ou removidas entram/saem com `popIn`.
  */
 export function CategoryChips({ categories, selected, onChange }: CategoryChipsProps) {
     if (categories.length === 0) return null
@@ -24,11 +27,13 @@ export function CategoryChips({ categories, selected, onChange }: CategoryChipsP
                 <button type="button" className={chip(selected.length === 0)} aria-pressed={selected.length === 0} onClick={() => onChange([])}>
                     Todas
                 </button>
-                {categories.map((value) => (
-                    <button key={value} type="button" className={chip(selected.includes(value))} aria-pressed={selected.includes(value)} onClick={() => toggle(value)}>
-                        {value}
-                    </button>
-                ))}
+                <AnimatePresence initial={false}>
+                    {categories.map((value) => (
+                        <motion.button key={value} type="button" className={chip(selected.includes(value))} aria-pressed={selected.includes(value)} onClick={() => toggle(value)} variants={popIn} initial="hidden" animate="visible" exit="exit">
+                            {value}
+                        </motion.button>
+                    ))}
+                </AnimatePresence>
             </div>
         </div>
     )

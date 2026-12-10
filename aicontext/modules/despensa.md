@@ -225,6 +225,43 @@ Mesma hierarquia em todas as larguras, centralizada (`max-w-3xl`, `lg:max-w-5xl`
 que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); indicadores giratórios têm
 `motion-reduce:animate-none`.
 
+### Movimento (FOM-4)
+
+Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers de `src/components/motion`
+(`use-para-atualizar-tema-e-componentes-ui.md`, seção Animações), em 150–300 ms, sem atrasar o toque:
+
+- **Etapas** (`MinhaDespensaScreen`): lista ↔ conferência com `tabSwap` (`PresenceSwap`, a etapa que sai fica `inert`).
+  A etapa da conferência é uma coluna `min-h-full` e o contêiner cresce nela (`flex-1`), para a barra de ações
+  continuar na base. Dentro de cada etapa, carregando → erro → conteúdo com `fadeUp`; o envio mantém a mesma chave
+  enquanto aparece (nenhuma animação o desmonta).
+- **Painéis e menus:** `ResponsivePanel` desliza de baixo no celular (`sheet` inteiro; `fullscreen` 1 rem, entrada e
+  saída simétricas) e faz zoom 95% → 100% na janela a partir de `md`; a saída dura 150 ms e o overlay deixa de
+  interceptar toques ao fechar. O menu Galeria/Câmera, os `Select` do editor e o `ConfirmDialog` animam pelas classes
+  dos compartilhados (`tw-animate-css`).
+- **Envio:** "Lendo o envio…" ↔ formulário com `fadeUp`; erro de leitura, avisos, atalhos compactos, resumo do
+  rascunho e as dicas de fotos subindo/envio desatualizado entram e saem com `Collapse` (o resumo troca com `TextSwap`).
+- **Lista:** carregando/erro/vazio/lista com `fadeUp`; grupos entram e saem com `collapse`; itens com `listItem` (o item
+  removido sai animado quando a lista é relida); contadores ("N itens", "Grãos · 4") e a linha "2 pacotes de 5 kg"
+  trocam com `TextSwap`; o selo "Em falta" e os chips entram/saem com `popIn`; linha, chips e − / + afundam ao toque
+  (`PRESS_FEEDBACK_CLASS`).
+- **Busca e filtro:** `usePantryItems` usa `placeholderData: keepPreviousData`. Ao trocar a busca ou as categorias, o
+  resultado anterior fica na tela esmaecido (`opacity-60`, `aria-busy`) até o novo chegar; o skeleton fica só na
+  primeira carga.
+- **Painel do item:** cada − / + pulsa o campo (`usePulse`); "Em falta" entra com `popIn` e a dica/erro da quantidade
+  troca com `TextSwap`. Ajustar ou remover que falha (exceto 404) treme as ações do rodapé (`useShake`); na remoção, a
+  confirmação fecha antes. O 404 continua fechando o painel. Sucesso: toast e o painel fecha animado.
+- **Conferência:** avisos do cartão e do editor (fora da nota, "Será somado a…", divergência, pendências) e "Complete
+  os itens destacados" com `Collapse`; o resumo do topo troca com `TextSwap` dentro do `role="status"`; fotos da
+  embalagem trocam de posição com animação de layout (`layout="position"`) e o selo "Capa" entra com `popIn`; linhas
+  extras de nutrição só animam a entrada (a chave é a posição; uma saída animaria a última linha). Salvar que falha
+  treme a barra de ações.
+- **Informações nutricionais** (painel do item e editor): `AnimatedDetails`, o conteúdo entra ao abrir; fechar é
+  instantâneo (o `<details>` nativo não anima a saída).
+- **Aba do agente:** carregando/erro/formulário com `fadeUp`; aviso de modalidade desconhecida e erros de campo com
+  `Collapse`.
+- **Movimento reduzido:** nada desliza, escala nem atrasa; trocas e blocos aparecem na hora e as entradas/saídas CSS
+  ficam desligadas pela regra global do `globals.css`.
+
 ### Envio (`SubmissionComposer`)
 
 - No topo, logo abaixo do cabeçalho "Minha despensa" e do aviso "Não foi possível atualizar o envio…" (quando
@@ -315,6 +352,13 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
 - (FOM-3) os quatro campos da embalagem na edição da conferência em 360 px e em tela larga, o aviso de código com
   outra embalagem e textos longos como "2 porções a granel de 1,234 kg · Marca" na linha e no cartão, nos modos Claro
   e Escuro.
+- (FOM-4) movimento no navegador, no celular e no desktop, com movimento reduzido ligado e desligado (preset do
+  DevTools): painel do item e editor da conferência entrando/saindo sem corte nem "pulo" (inclusive a barra da
+  conferência na base depois da troca de etapa), menu Galeria/Câmera, troca envio → conferência → lista, busca/filtro
+  com o resultado anterior esmaecido, grupos e itens entrando/saindo, item removido saindo, tremida das ações na
+  falha, fotos da conferência trocando de posição sem distorcer a imagem; e as telas fora da despensa que passaram a
+  animar pelo `tw-animate-css` (Integrações, Perfis/usuários, Termos, Landing e Auditoria: diálogos, selects,
+  popovers, tooltips e menus), nos modos Claro e Escuro.
 
 ## Regras de soma (`planMerge`)
 
@@ -417,9 +461,15 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `responsive-panel.test.tsx` (`ResponsivePanel` e `ConfirmDialog` com `touch`);
   - `despensa-composer.test.tsx`: envio fechado, expandido e retomado, menu Galeria/Câmera e percentual;
   - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
-  - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição e barra;
-  - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404);
+  - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição, barra e a tremida quando
+    salvar falha;
+  - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404), resultado anterior
+    esmaecido na busca, item removido saindo e a tremida quando ajustar ou remover falha;
   - `despensa-screen.test.tsx`;
+  - `despensa-motion.test.tsx`: presets que chegam aos nós animados (etapas, estados, grupos, itens, chips, textos) e
+    a troca na hora com movimento reduzido;
+  - `motion-helpers.test.tsx`: `Collapse`, `PresenceSwap`, `TextSwap`, `AnimatedDetails`, `useShake` e `usePulse` nos
+    dois modos de movimento;
   - `pantry-agent-tab.test.tsx`.
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos
   simulados (`memoryModel({ unique })`, E11000).

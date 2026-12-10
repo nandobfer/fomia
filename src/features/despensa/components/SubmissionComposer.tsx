@@ -7,6 +7,8 @@ import { Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { Collapse } from "@/components/motion/Collapse"
+import { PresenceSwap } from "@/components/motion/PresenceSwap"
 import { DURATION } from "@/components/motion/presets"
 import { Label } from "@/components/ui/label"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
@@ -171,69 +173,83 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
 
     return (
         <section aria-label="Adicionar à despensa" className="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm">
-            {processing ? (
-                <ComposerReading />
-            ) : (
-                <>
-                    {status === "erro" && <ComposerReadError disabled={locked || stale} onRetry={submit} />}
-                    {status === "rascunho" && submission?.semItens && <ComposerNotice>{PANTRY_MESSAGES.noItems}</ComposerNotice>}
-                    {unavailable && <ComposerNotice>{PANTRY_MESSAGES.agentUnavailable}</ComposerNotice>}
-                    <div className="flex flex-col gap-3 p-4">
-                        <div className="flex flex-col gap-1.5">
-                            <Label htmlFor={`${id}-texto`} className="flex items-center gap-2 text-sm font-semibold">
-                                <Sparkles className="h-4 w-4 text-primary" aria-hidden />
-                                O que você comprou?
-                            </Label>
-                            <Textarea
-                                id={`${id}-texto`}
-                                rows={expanded ? 4 : 1}
-                                maxLength={PANTRY_TEXT_MAX_LENGTH}
-                                value={texto}
-                                disabled={locked}
-                                className={expanded ? undefined : "min-h-11 resize-none"}
-                                placeholder='Ex.: "comprei 2 kg de arroz e uma dúzia de ovos" ou "comprei 3 destes"'
-                                onFocus={() => setExpanded(true)}
-                                onChange={(event) => {
-                                    setTexto(event.target.value)
-                                    setExpanded(true)
-                                }}
-                            />
-                        </div>
-                        {!expanded && <ComposerCompact summary={summary} disabled={locked} onAdd={upload} onReject={rejectPhoto} />}
-                        <AnimatePresence initial={false}>
-                            {expanded && (
-                                <motion.div
-                                    key="expandido"
-                                    className="flex flex-col gap-5 overflow-hidden"
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ height: "auto", opacity: 1 }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    transition={{ duration: DURATION.base, ease: "easeOut" }}
-                                >
-                                    {picker("nota", "Nota fiscal", "Fonte de verdade para o nome e a quantidade de cada item.")}
-                                    {picker("embalagem", "Embalagens", "Frente, verso ou os dois. Completam marca, categorias, código de barras e informações nutricionais.")}
-                                    {uploading && <p className="text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>}
-                                    {stale && <p className="text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>}
-                                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                                        <Button type="button" variant="ghost" className={ACTION_CLASS} onClick={() => setExpanded(false)}>
-                                            Fechar
-                                        </Button>
-                                        {submission && (
-                                            <Button type="button" variant="outline" className={ACTION_CLASS} disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
-                                                Descartar envio
+            <PresenceSwap swapKey={processing ? "lendo" : "envio"}>
+                {processing ? (
+                    <ComposerReading />
+                ) : (
+                    <>
+                        <Collapse show={status === "erro"}>
+                            <ComposerReadError disabled={locked || stale} onRetry={submit} />
+                        </Collapse>
+                        <Collapse show={status === "rascunho" && Boolean(submission?.semItens)}>
+                            <ComposerNotice>{PANTRY_MESSAGES.noItems}</ComposerNotice>
+                        </Collapse>
+                        <Collapse show={unavailable}>
+                            <ComposerNotice>{PANTRY_MESSAGES.agentUnavailable}</ComposerNotice>
+                        </Collapse>
+                        <div className="flex flex-col gap-3 p-4">
+                            <div className="flex flex-col gap-1.5">
+                                <Label htmlFor={`${id}-texto`} className="flex items-center gap-2 text-sm font-semibold">
+                                    <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+                                    O que você comprou?
+                                </Label>
+                                <Textarea
+                                    id={`${id}-texto`}
+                                    rows={expanded ? 4 : 1}
+                                    maxLength={PANTRY_TEXT_MAX_LENGTH}
+                                    value={texto}
+                                    disabled={locked}
+                                    className={expanded ? undefined : "min-h-11 resize-none"}
+                                    placeholder='Ex.: "comprei 2 kg de arroz e uma dúzia de ovos" ou "comprei 3 destes"'
+                                    onFocus={() => setExpanded(true)}
+                                    onChange={(event) => {
+                                        setTexto(event.target.value)
+                                        setExpanded(true)
+                                    }}
+                                />
+                            </div>
+                            <Collapse show={!expanded} className="-mt-3 pt-3">
+                                <ComposerCompact summary={summary} disabled={locked} onAdd={upload} onReject={rejectPhoto} />
+                            </Collapse>
+                            <AnimatePresence initial={false}>
+                                {expanded && (
+                                    <motion.div
+                                        key="expandido"
+                                        className="flex flex-col gap-5 overflow-hidden"
+                                        initial={{ height: 0, opacity: 0 }}
+                                        animate={{ height: "auto", opacity: 1 }}
+                                        exit={{ height: 0, opacity: 0 }}
+                                        transition={{ duration: DURATION.base, ease: "easeOut" }}
+                                    >
+                                        {picker("nota", "Nota fiscal", "Fonte de verdade para o nome e a quantidade de cada item.")}
+                                        {picker("embalagem", "Embalagens", "Frente, verso ou os dois. Completam marca, categorias, código de barras e informações nutricionais.")}
+                                        <Collapse show={uploading} className="-mt-5 pt-5">
+                                            <p className="text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>
+                                        </Collapse>
+                                        <Collapse show={stale} className="-mt-5 pt-5">
+                                            <p className="text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>
+                                        </Collapse>
+                                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                                            <Button type="button" variant="ghost" className={ACTION_CLASS} onClick={() => setExpanded(false)}>
+                                                Fechar
                                             </Button>
-                                        )}
-                                        <Button type="button" className={ACTION_CLASS} disabled={locked || uploading || stale || !hasContent} onClick={submit}>
-                                            <Sparkles className="mr-2 h-4 w-4" aria-hidden />
-                                            Ler com IA
-                                        </Button>
-                                    </div>
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-                    </div>
-                </>
-            )}
+                                            {submission && (
+                                                <Button type="button" variant="outline" className={ACTION_CLASS} disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
+                                                    Descartar envio
+                                                </Button>
+                                            )}
+                                            <Button type="button" className={ACTION_CLASS} disabled={locked || uploading || stale || !hasContent} onClick={submit}>
+                                                <Sparkles className="mr-2 h-4 w-4" aria-hidden />
+                                                Ler com IA
+                                            </Button>
+                                        </div>
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>
+                        </div>
+                    </>
+                )}
+            </PresenceSwap>
             <ConfirmDialog
                 open={confirmDiscard}
                 onOpenChange={setConfirmDiscard}

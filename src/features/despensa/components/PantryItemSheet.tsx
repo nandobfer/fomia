@@ -3,7 +3,11 @@
 import { useId, useState } from "react"
 import axios from "axios"
 import { useQueryClient } from "@tanstack/react-query"
+import { AnimatePresence, motion } from "framer-motion"
 import { Trash2 } from "lucide-react"
+import { TextSwap } from "@/components/motion/PresenceSwap"
+import { popIn } from "@/components/motion/presets"
+import { useShake } from "@/components/motion/useShake"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Label } from "@/components/ui/label"
@@ -40,9 +44,18 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }:
     const [confirmRemove, setConfirmRemove] = useState(false)
     const error = value === null ? "Informe a quantidade" : value < 0 ? "A quantidade não pode ser negativa" : null
     const busy = adjust.isPending || remove.isPending
-    /** O item sumiu (removido em outra aba): fecha o painel e relê a lista; o aviso de erro já saiu no hook. */
+    const [footerRef, shakeFooter] = useShake()
+    /**
+     * O item sumiu (removido em outra aba): fecha o painel e relê a lista; o aviso de erro já saiu no hook. Outra falha
+     * (ex.: 500) deixa o painel aberto e treme as ações (`shakeOnError`); na remoção, a confirmação fecha antes, para a
+     * tremida aparecer.
+     */
     const closeIfGone = (failure: unknown) => {
-        if (!axios.isAxiosError(failure) || failure.response?.status !== 404) return
+        if (!axios.isAxiosError(failure) || failure.response?.status !== 404) {
+            setConfirmRemove(false)
+            shakeFooter()
+            return
+        }
         onRemoved?.()
         setConfirmRemove(false)
         onClose()
@@ -58,7 +71,7 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }:
             returnFocus={returnFocus}
             title={item.nome}
             footer={
-                <>
+                <div ref={footerRef} className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end" data-testid="pantry-item-actions">
                     <Button type="button" variant="outline" className={`${FOOTER_BUTTON} text-destructive hover:text-destructive sm:mr-auto`} disabled={busy} onClick={() => setConfirmRemove(true)}>
                         <Trash2 className="mr-1 h-4 w-4" aria-hidden />
                         Remover
@@ -71,19 +84,27 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }:
                     >
                         {adjust.isPending ? "Salvando…" : "Salvar"}
                     </Button>
-                </>
+                </div>
             }
         >
         <div className="flex min-w-0 flex-col gap-5">
             <div className="flex min-w-0 items-center gap-4">
                 <PantryItemThumbnail item={item} size="lg" />
-                {value === 0 && <p className="text-sm font-medium text-destructive">{PANTRY_MESSAGES.outOfStock}</p>}
+                <AnimatePresence initial={false}>
+                    {value === 0 && (
+                        <motion.p key="em-falta" className="text-sm font-medium text-destructive" variants={popIn} initial="hidden" animate="visible" exit="exit">
+                            {PANTRY_MESSAGES.outOfStock}
+                        </motion.p>
+                    )}
+                </AnimatePresence>
             </div>
             <PantryItemDetails item={item} />
             <div className="flex flex-col gap-1.5">
                 <Label htmlFor={`${id}-qtd`}>Quantidade ({PANTRY_PACKAGE_LABELS[item.embalagem].plural})</Label>
                 <QuantityStepper id={`${id}-qtd`} value={value} label={PANTRY_PACKAGE_LABELS[item.embalagem].plural} disabled={busy} invalid={error !== null} onChange={setValue} />
-                {error ? <p className="text-xs text-destructive">{error}</p> : <p className="text-xs text-muted-foreground">Com zero, o item continua na lista como &ldquo;Em falta&rdquo;.</p>}
+                <p className={error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                    <TextSwap value={error ?? "dica"}>{error ?? <>Com zero, o item continua na lista como &ldquo;Em falta&rdquo;.</>}</TextSwap>
+                </p>
             </div>
             <ConfirmDialog
                 open={confirmRemove}

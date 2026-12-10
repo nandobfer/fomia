@@ -7,6 +7,9 @@ import { framerMotionMock } from "../helpers/framer-motion"
 import { fakeApi, fakeApiState, pantryItem, resetFakeApi, withQuery } from "../helpers/despensa-api"
 
 vi.mock("framer-motion", () => framerMotionMock())
+/** A tremida de erro (`shakeOnError`) é conferida pela chamada; o movimento em si fica no teste dos helpers. */
+const feedback = vi.hoisted(() => ({ shake: vi.fn() }))
+vi.mock("@/components/motion/useShake", () => ({ useShake: () => [{ current: null }, feedback.shake], usePulse: () => [{ current: null }, () => undefined] }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
 
 const { PantryList, PANTRY_STICKY_CLASS } = await import("@/features/despensa/components/PantryList")
@@ -21,10 +24,12 @@ const renderList = () => render(withQuery(<PantryList />))
 const groupTrigger = (name: RegExp) => screen.getByRole("button", { name })
 const itemUrls = () => fakeApiState.calls.filter((call) => call.method === "get" && call.url.startsWith("/despensa/itens")).map((call) => call.url)
 const notFound = () => Object.assign(new Error("404"), { isAxiosError: true, response: { status: 404, data: { success: false, error: "Item não encontrado" } } })
+const serverError = () => Object.assign(new Error("500"), { isAxiosError: true, response: { status: 500, data: { success: false, error: "Falha no servidor" } } })
 
 describe("Lista da despensa", () => {
     beforeEach(() => {
         resetFakeApi()
+        feedback.shake.mockReset()
         fakeApiState.items = ITEMS
         fakeApiState.categories = ["Grãos", "Laticínios"]
     })
@@ -237,5 +242,76 @@ describe("Lista da despensa", () => {
         } finally {
             fakeApi.get.mockImplementation(originalGet)
         }
+        expect(feedback.shake).not.toHaveBeenCalled()
+    })
+
+    it("buscar mantém o resultado anterior esmaecido até o novo chegar (sem voltar ao skeleton)", async () => {
+        renderList()
+        await screen.findByRole("button", { name: "Abrir Arroz" })
+        let release: () => void = () => undefined
+        const originalGet = fakeApi.get.getMockImplementation()!
+        fakeApi.get.mockImplementation(async (url: string) => {
+            if (url.startsWith("/despensa/itens?")) {
+                fakeApiState.calls.push({ method: "get", url })
+                await new Promise<void>((resolve) => (release = resolve))
+                return { data: { success: true, data: ITEMS.filter((item) => item.nome === "Leite") } }
+            }
+            return originalGet(url)
+        })
+        try {
+            fireEvent.change(screen.getByLabelText("Buscar na despensa"), { target: { value: "lei" } })
+            await waitFor(() => expect(itemUrls().some((url) => url.includes("busca=lei"))).toBe(true))
+            const results = screen.getByTestId("pantry-results")
+            expect(results.getAttribute("aria-busy")).toBe("true")
+            expect(results.className).toContain("opacity-60")
+            expect(screen.getByRole("button", { name: "Abrir Arroz" })).toBeTruthy()
+            expect(screen.queryByLabelText("Carregando a despensa")).toBeNull()
+            release()
+            await waitFor(() => expect(screen.queryByRole("button", { name: "Abrir Arroz" })).toBeNull())
+            expect(screen.getByRole("button", { name: "Abrir Leite" })).toBeTruthy()
+            expect(screen.getByTestId("pantry-results").hasAttribute("aria-busy")).toBe(false)
+        } finally {
+            fakeApi.get.mockImplementation(originalGet)
+        }
+    })
+
+    it("item removido sai da lista quando ela é relida", async () => {
+        renderList()
+        fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
+        const panel = await screen.findByRole("dialog", { name: "Arroz" })
+        fakeApiState.items = ITEMS.filter((item) => item.id !== "a")
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remover" }))
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Abrir Arroz" })).toBeNull())
+        expect(screen.getByRole("button", { name: "Abrir Leite" })).toBeTruthy()
+        expect(feedback.shake).not.toHaveBeenCalled()
+    })
+
+    it("ajustar falha (500): o painel continua aberto e as ações tremem", async () => {
+        renderList()
+        fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
+        const panel = await screen.findByRole("dialog", { name: "Arroz" })
+        fakeApi.patch.mockImplementationOnce(async () => {
+            throw serverError()
+        })
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
+        fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(feedback.shake).toHaveBeenCalledTimes(1))
+        expect(screen.getByRole("dialog", { name: "Arroz" })).toBeTruthy()
+        expect((within(panel).getByLabelText("Quantidade (pacotes)") as HTMLInputElement).value).toBe("3")
+    })
+
+    it("remover falha (500): a confirmação fecha, o painel fica e as ações tremem", async () => {
+        renderList()
+        fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
+        const panel = await screen.findByRole("dialog", { name: "Arroz" })
+        fakeApi.delete.mockImplementationOnce(async () => {
+            throw serverError()
+        })
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remover" }))
+        await waitFor(() => expect(feedback.shake).toHaveBeenCalledTimes(1))
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(screen.getByRole("dialog", { name: "Arroz" })).toBeTruthy()
     })
 })

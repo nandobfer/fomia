@@ -16,17 +16,21 @@ import { usePortalContainer } from "@/components/ui/portal-container"
 export type ResponsivePanelMobile = "sheet" | "fullscreen"
 
 const BASE_CLASS =
-    "fixed z-50 flex flex-col bg-background shadow-lg outline-none duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 motion-reduce:animate-none"
+    "fixed z-50 flex flex-col bg-background shadow-lg outline-none duration-200 data-[state=closed]:duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 motion-reduce:animate-none"
 
 /** Celular: posição, altura e área segura de cada modo. */
 export const RESPONSIVE_PANEL_MOBILE_CLASS: Record<ResponsivePanelMobile, string> = {
     sheet: "inset-x-0 bottom-0 max-h-[85dvh] rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] data-[state=open]:slide-in-from-bottom data-[state=closed]:slide-out-to-bottom",
-    fullscreen: "inset-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] data-[state=open]:slide-in-from-bottom-4",
+    fullscreen: "inset-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] data-[state=open]:slide-in-from-bottom-4 data-[state=closed]:slide-out-to-bottom-4",
 }
 
 /** A partir de `md`: janela central com altura limitada (o rodapé nunca sai da tela). */
 export const RESPONSIVE_PANEL_DESKTOP_CLASS =
     "md:inset-auto md:left-1/2 md:top-1/2 md:max-h-[85dvh] md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-lg md:border md:pt-0 md:pb-0 md:data-[state=open]:slide-in-from-bottom-0 md:data-[state=open]:zoom-in-95 md:data-[state=closed]:slide-out-to-bottom-0 md:data-[state=closed]:zoom-out-95"
+
+/** Overlay: esmaece junto com o painel e, ao fechar, já não intercepta toques durante a saída. */
+export const RESPONSIVE_PANEL_OVERLAY_CLASS =
+    "fixed inset-0 z-50 bg-black/80 duration-200 data-[state=closed]:pointer-events-none data-[state=closed]:duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none"
 
 /** Botão de fechar: alvo de toque de 44 px. */
 export const RESPONSIVE_PANEL_CLOSE_CLASS = "h-11 w-11"
@@ -78,7 +82,7 @@ export function ResponsivePanel({ open, onOpenChange, title, description, mobile
     return (
         <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
             <DialogPrimitive.Portal container={container}>
-                <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none" />
+                <DialogPrimitive.Overlay className={RESPONSIVE_PANEL_OVERLAY_CLASS} />
                 <DialogPrimitive.Content
                     className={cn(BASE_CLASS, RESPONSIVE_PANEL_MOBILE_CLASS[mobile], RESPONSIVE_PANEL_DESKTOP_CLASS, className)}
                     data-mobile={mobile}

@@ -1,6 +1,8 @@
 "use client"
 
 import { Package, ReceiptText } from "lucide-react"
+import { Collapse } from "@/components/motion/Collapse"
+import { TextSwap } from "@/components/motion/PresenceSwap"
 import type { PhotoRejection } from "@/components/ui/photo-picker"
 import type { PantryPhotoKind } from "../constants"
 import { PhotoSourceMenu } from "./PhotoSourceMenu"
@@ -28,7 +30,11 @@ export function ComposerCompact({ summary, disabled, onAdd, onReject }: Composer
                 <PhotoSourceMenu label="Nota fiscal" section="Nota fiscal" icon={<ReceiptText className="h-4 w-4" aria-hidden />} disabled={disabled} onAdd={(files) => onAdd(files, "nota")} onReject={onReject} />
                 <PhotoSourceMenu label="Embalagem" section="Embalagens" icon={<Package className="h-4 w-4" aria-hidden />} disabled={disabled} onAdd={(files) => onAdd(files, "embalagem")} onReject={onReject} />
             </div>
-            {summary && <p className="text-xs text-muted-foreground">{summary}</p>}
+            <Collapse show={summary !== null} className="-mt-2 pt-2">
+                <p className="text-xs text-muted-foreground">
+                    <TextSwap value={summary ?? ""} />
+                </p>
+            </Collapse>
         </div>
     )
 }

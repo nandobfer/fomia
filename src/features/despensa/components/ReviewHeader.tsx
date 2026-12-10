@@ -1,6 +1,7 @@
 import { ClipboardCheck } from "lucide-react"
+import { TextSwap } from "@/components/motion/PresenceSwap"
 
-/** Topo da conferência: título, descrição e o resumo de progresso ("N itens · M incompletos"). */
+/** Topo da conferência: título, descrição e o resumo de progresso ("N itens · M incompletos"), que troca com `TextSwap`. */
 export function ReviewHeader({ summary, hasIssues }: { summary: string; hasIssues: boolean }) {
     return (
         <header className="flex flex-col gap-1">
@@ -9,8 +10,9 @@ export function ReviewHeader({ summary, hasIssues }: { summary: string; hasIssue
                 Conferência
             </h1>
             <p className="text-sm text-muted-foreground">Confira o que a IA leu. Edite ou remova o que precisar e salve tudo de uma vez.</p>
-            <p className={hasIssues ? "text-sm font-medium text-destructive" : "text-sm font-medium text-foreground"} role="status" data-testid="review-summary">
-                {summary}
+            {/* A região `status` fica; só o texto troca (sem números intermediários lidos em voz alta). */}
+            <p className={hasIssues ? "text-sm font-medium text-destructive motion-safe:transition-colors" : "text-sm font-medium text-foreground motion-safe:transition-colors"} role="status" data-testid="review-summary">
+                <TextSwap value={summary} />
             </p>
         </header>
     )

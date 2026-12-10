@@ -46,6 +46,29 @@
 
 - Framer Motion (`src/components/motion`) para entrada/saída e trocas de estado, 150–300 ms, respeitando
   `prefers-reduced-motion`.
+- Vocabulário único (`presets.ts`): `fadeUp` (estados: carregando → erro → vazio → conteúdo), `tabSwap` (abas e
+  etapas), `listItem` + `listContainer` (itens de lista), `collapse` (bloco que aparece empurrando o resto: aviso, erro,
+  dica), `textSwap` (texto ou contador que troca de valor), `popIn` (selo, chip ou marcador no lugar), `pulse` e
+  `shakeOnError` (confirmação e falha) e `PRESS_FEEDBACK_CLASS` (retorno de toque em CSS, só `motion-safe`).
+- Helpers (use-os em vez de repetir `AnimatePresence`):
+  - `Collapse` / `CollapseItem` (`Collapse.tsx`): bloco condicional ou item de lista com altura; `as="span"` dentro de
+    conteúdo de frase (ex.: dentro de `<button>`). O corte (`overflow: hidden`) só vale durante a animação.
+  - `PresenceSwap` (`PresenceSwap.tsx`): troca por chave em `mode="wait"`; o conteúdo que sai fica `inert` e sem toques.
+    A mesma chave nunca desmonta (use uma chave estável para o que guarda estado, ex.: um formulário).
+  - `TextSwap`: texto/contador; só o novo valor entra (sem saída). Dentro de `role="status"`, a região continua e só
+    o valor final é anunciado; não use contador rolando (`AnimatedNumber`) em região viva.
+  - `AnimatedDetails`: `<details>` nativo com o conteúdo entrando ao abrir (fechar é instantâneo).
+  - `useShake` / `usePulse` (`useShake.ts`): `ref` + disparo sob demanda (falha de ação, passo do − / +).
+- Movimento reduzido: o `MotionConfig reducedMotion="user"` tira deslocamento e escala dos presets; o que muda altura
+  ou atrasa a troca (`Collapse`, `PresenceSwap`, `TextSwap`) lê `useReducedMotion()` e troca na hora (`initial={false}`,
+  sem `animate`, `exit` nem `transition`); `useShake`/`usePulse` não fazem nada.
+- Componentes Radix (Dialog, AlertDialog, Sheet, `ResponsivePanel`, DropdownMenu, ContextMenu, Popover, Select,
+  Tooltip) animam por classes do `tw-animate-css` (`data-[state=open]:animate-in`, `fade-in-0`, `zoom-in-95`,
+  `slide-in-from-*`), importado no `globals.css`: o Radix espera a animação CSS para desmontar, então foco, Esc e
+  `aria-*` não mudam. A regra global `@media (prefers-reduced-motion: reduce)` do `globals.css` desliga `animate-in` e
+  `animate-out`. Sem `tw-animate-css` essas classes não fazem nada (painéis e menus abrem secos).
+- Testes: o dublê `framerMotionMock` (`__tests__/helpers/framer-motion.tsx`) aceita `reducedMotion` e `recordProps`
+  (`data-motion` + `motionPropsOf`) para conferir o preset que chega ao nó animado nos dois modos.
 
 ## Formulários
 
