@@ -65,6 +65,10 @@ describe("Minha despensa", () => {
         expect(screen.queryByLabelText("Buscar na despensa")).toBeNull()
         expect(screen.getByText("Nenhum item na conferência. Cancele para fazer um novo envio.")).toBeTruthy()
         expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
+        // A conferência preenche a altura útil da área que rola (a barra vai à base mesmo sem itens).
+        const container = screen.getByTestId("review-screen")
+        expect(container.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-h-full", "flex", "flex-col"]))
+        expect(screen.getByTestId("review-panel").parentElement).toBe(container)
     })
 
     it("não descarta com fotos subindo; depois descarta o envio mostrado", async () => {

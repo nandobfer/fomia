@@ -12,7 +12,7 @@ import { withBasePath } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import { PANTRY_MESSAGES, PANTRY_UNITS, PANTRY_UNIT_LABELS, willMergeMessage, type PantryUnit } from "../constants"
 import type { MergeTarget } from "../merge"
-import { NUTRITION_FIELDS, type ReviewItem } from "../schemas"
+import { NUTRITION_FIELDS, reviewItemSchema, type ReviewItem } from "../schemas"
 import type { PantrySubmissionPhotoDto } from "../types"
 import { formatQuantity, unitLabel } from "../units"
 import { DecimalInput } from "./DecimalInput"
@@ -20,12 +20,40 @@ import { DecimalInput } from "./DecimalInput"
 /** Item da conferência em edição: a quantidade pode ficar vazia enquanto a pessoa digita. */
 export type ReviewDraft = Omit<ReviewItem, "quantidade"> & { quantidade: number | null }
 
-/** Problemas que impedem salvar (nome, quantidade maior que zero e unidade da lista). */
+/** O que vai ao servidor: as linhas extras sem nome saem. */
+export const reviewDraftPayload = (draft: ReviewDraft) => ({ ...draft, nutricionalExtra: draft.nutricionalExtra.filter((row) => row.nome.trim()) })
+
+/** Mensagem de cada campo que falha no schema (além de nome, quantidade e unidade, que têm a própria mensagem). */
+const SCHEMA_FIELD_MESSAGES: Record<string, string> = {
+    nome: "Revise o nome (até 120 caracteres)",
+    categorias: "Revise as categorias (até 20, com até 40 caracteres cada)",
+    marca: "Revise a marca (até 80 caracteres)",
+    codigoBarras: "Revise o código de barras (até 40 caracteres)",
+    nutricional: "Revise as informações nutricionais",
+    nutricionalExtra: "Revise os outros dados da embalagem",
+    fotos: "Revise as fotos do item",
+}
+const BASIC_FIELDS = new Set(["quantidade", "unidade"])
+
+/**
+ * Problemas que impedem salvar: nome, quantidade maior que zero, unidade da lista e qualquer outro campo que o schema
+ * do salvar recusa. Fonte única: o destaque do cartão, o editor, o resumo e o botão de salvar usam esta lista.
+ */
 export function reviewDraftIssues(item: ReviewDraft): string[] {
     const issues: string[] = []
     if (!item.nome.trim()) issues.push("Informe o nome")
     if (item.quantidade === null || !(item.quantidade > 0)) issues.push("Informe uma quantidade maior que zero")
     if (!(PANTRY_UNITS as readonly string[]).includes(item.unidade)) issues.push("Escolha a unidade")
+    const parsed = reviewItemSchema.safeParse(reviewDraftPayload(item))
+    if (parsed.success) return issues
+    for (const issue of parsed.error.issues) {
+        const field = String(issue.path[0] ?? "")
+        if (BASIC_FIELDS.has(field) || (field === "nome" && !item.nome.trim())) continue
+        const message = SCHEMA_FIELD_MESSAGES[field] ?? "Revise os dados do item"
+        if (!issues.includes(message)) issues.push(message)
+    }
+    // Recusa sem campo reconhecido e sem mensagem básica: nunca fica "incompleto" sem explicação.
+    if (issues.length === 0) issues.push("Revise os dados do item")
     return issues
 }
 
@@ -44,6 +72,8 @@ export const REVIEW_EDITOR_GRID = "grid grid-cols-1 gap-3 sm:grid-cols-[repeat(2
 export const REVIEW_EXTRA_ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_5rem_auto]"
 /** Botões pequenos do editor (fotos, linhas): 44 px no celular. */
 const TOUCH_SMALL = "h-11 md:h-8"
+/** Campos (texto, número, unidade): 44 px no celular, altura padrão a partir de `md`. */
+export const TOUCH_FIELD = "h-11 md:h-9"
 
 const photoUrl = (id: string) => withBasePath(`/api/despensa/envio/fotos/${id}`)
 const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
@@ -84,16 +114,16 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
             <div className={cn("mt-4", REVIEW_EDITOR_GRID)}>
                 <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
                     <Label htmlFor={`${id}-nome`}>Nome</Label>
-                    <Input id={`${id}-nome`} value={item.nome} maxLength={120} disabled={disabled} aria-invalid={!item.nome.trim()} onChange={(event) => set("nome", event.target.value)} />
+                    <Input className={TOUCH_FIELD} id={`${id}-nome`} value={item.nome} maxLength={120} disabled={disabled} aria-invalid={!item.nome.trim()} onChange={(event) => set("nome", event.target.value)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-qtd`}>Quantidade</Label>
-                    <DecimalInput id={`${id}-qtd`} value={item.quantidade} disabled={disabled} aria-invalid={item.quantidade === null || !(item.quantidade > 0)} onValueChange={(value) => set("quantidade", value)} />
+                    <DecimalInput className={TOUCH_FIELD} id={`${id}-qtd`} value={item.quantidade} disabled={disabled} aria-invalid={item.quantidade === null || !(item.quantidade > 0)} onValueChange={(value) => set("quantidade", value)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-un`}>Unidade</Label>
                     <Select value={item.unidade} disabled={disabled} onValueChange={(value) => set("unidade", value as PantryUnit)}>
-                        <SelectTrigger id={`${id}-un`} className="w-full">
+                        <SelectTrigger id={`${id}-un`} className={cn("w-full", TOUCH_FIELD)}>
                             <SelectValue placeholder="Unidade" />
                         </SelectTrigger>
                         <SelectContent>
@@ -107,16 +137,17 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-marca`}>Marca</Label>
-                    <Input id={`${id}-marca`} value={item.marca ?? ""} maxLength={80} disabled={disabled} onChange={(event) => set("marca", event.target.value || null)} />
+                    <Input className={TOUCH_FIELD} id={`${id}-marca`} value={item.marca ?? ""} maxLength={80} disabled={disabled} onChange={(event) => set("marca", event.target.value || null)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-ean`}>Código de barras</Label>
-                    <Input id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
+                    <Input className={TOUCH_FIELD} id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
                     <Label htmlFor={`${id}-cat`}>Categorias</Label>
                     <ChipInput
                         id={`${id}-cat`}
+                        touch
                         value={item.categorias}
                         disabled={disabled}
                         max={20}
@@ -132,18 +163,18 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 <div className={cn("mt-3", REVIEW_EDITOR_GRID)}>
                     <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor={`${id}-porcao`}>Porção</Label>
-                        <DecimalInput id={`${id}-porcao`} value={item.nutricional.porcaoValor} disabled={disabled} onValueChange={(value) => set("nutricional", { ...item.nutricional, porcaoValor: value })} />
+                        <DecimalInput className={TOUCH_FIELD} id={`${id}-porcao`} value={item.nutricional.porcaoValor} disabled={disabled} onValueChange={(value) => set("nutricional", { ...item.nutricional, porcaoValor: value })} />
                     </div>
                     <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor={`${id}-porcao-un`}>Unidade da porção</Label>
-                        <Input id={`${id}-porcao-un`} value={item.nutricional.porcaoUnidade ?? ""} maxLength={20} placeholder="g, ml…" disabled={disabled} onChange={(event) => set("nutricional", { ...item.nutricional, porcaoUnidade: event.target.value || null })} />
+                        <Input className={TOUCH_FIELD} id={`${id}-porcao-un`} value={item.nutricional.porcaoUnidade ?? ""} maxLength={20} placeholder="g, ml…" disabled={disabled} onChange={(event) => set("nutricional", { ...item.nutricional, porcaoUnidade: event.target.value || null })} />
                     </div>
                     {NUTRITION_FIELDS.map((field) => (
                         <div key={field.key} className="flex min-w-0 flex-col gap-1.5">
                             <Label htmlFor={`${id}-${field.key}`}>
                                 {field.label} ({field.unidade})
                             </Label>
-                            <DecimalInput id={`${id}-${field.key}`} value={item.nutricional[field.key]} disabled={disabled} onValueChange={(value) => set("nutricional", { ...item.nutricional, [field.key]: value !== null && value >= 0 ? value : null })} />
+                            <DecimalInput className={TOUCH_FIELD} id={`${id}-${field.key}`} value={item.nutricional[field.key]} disabled={disabled} onValueChange={(value) => set("nutricional", { ...item.nutricional, [field.key]: value !== null && value >= 0 ? value : null })} />
                         </div>
                     ))}
                 </div>
@@ -151,9 +182,9 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                     <p className="text-xs font-medium text-muted-foreground">Outros dados da embalagem (vitaminas, minerais…)</p>
                     {item.nutricionalExtra.map((row, index) => (
                         <div key={index} className={REVIEW_EXTRA_ROW_GRID}>
-                            <Input className="col-span-3 sm:col-span-1" aria-label="Nome" value={row.nome} maxLength={80} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, nome: event.target.value } : current)))} />
-                            <DecimalInput aria-label="Valor" value={row.valor} disabled={disabled} onValueChange={(value) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, valor: value ?? 0 } : current)))} />
-                            <Input aria-label="Unidade" value={row.unidade} maxLength={20} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, unidade: event.target.value } : current)))} />
+                            <Input className={cn("col-span-3 sm:col-span-1", TOUCH_FIELD)} aria-label="Nome" value={row.nome} maxLength={80} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, nome: event.target.value } : current)))} />
+                            <DecimalInput className={TOUCH_FIELD} aria-label="Valor" value={row.valor} disabled={disabled} onValueChange={(value) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, valor: value ?? 0 } : current)))} />
+                            <Input className={TOUCH_FIELD} aria-label="Unidade" value={row.unidade} maxLength={20} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, unidade: event.target.value } : current)))} />
                             <Button type="button" size="icon" variant="ghost" className="h-11 w-11 md:h-9 md:w-9" disabled={disabled} aria-label={`Remover ${row.nome || "linha"}`} onClick={() => set("nutricionalExtra", item.nutricionalExtra.filter((_, i) => i !== index))}>
                                 <X className="h-4 w-4" aria-hidden />
                             </Button>

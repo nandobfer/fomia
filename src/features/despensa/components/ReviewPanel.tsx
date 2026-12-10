@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { listItem } from "@/components/motion/presets"
@@ -11,11 +11,14 @@ import { useCancelPantrySubmission, useSavePantryReview } from "../hooks/usePant
 import { ReviewActionBar } from "./ReviewActionBar"
 import { ReviewHeader } from "./ReviewHeader"
 import { ReviewItemCard } from "./ReviewItemCard"
-import { reviewDraftIssues, type ReviewDraft } from "./ReviewItemEditor"
+import { reviewDraftIssues, reviewDraftPayload, type ReviewDraft } from "./ReviewItemEditor"
 import { ReviewItemSheet } from "./ReviewItemSheet"
 
-/** Item incompleto: falta nome, quantidade maior que zero ou unidade, ou não passa no schema. */
-const incomplete = (draft: ReviewDraft) => reviewDraftIssues(draft).length > 0 || draftToReviewItem(draft) === null
+/**
+ * Item incompleto: a mesma lista que destaca o cartão e explica no editor (nome, quantidade, unidade e o schema do
+ * salvar). `reviewDraftIssues` nunca fica vazia quando o schema recusa, então salvar e destaque não divergem.
+ */
+const incomplete = (draft: ReviewDraft) => reviewDraftIssues(draft).length > 0
 
 /**
  * Ordem da tela (chaves): incompletos primeiro, mantendo a ordem relativa. Calculada UMA vez, ao abrir a conferência;
@@ -32,7 +35,7 @@ export function reviewSummary(total: number, incompletos: number): string {
 }
 /** Item da conferência pronto para salvar (linhas extras sem nome saem); `null` se ainda estiver incompleto. */
 export function draftToReviewItem(draft: ReviewDraft): ReviewItem | null {
-    const parsed = reviewItemSchema.safeParse({ ...draft, nutricionalExtra: draft.nutricionalExtra.filter((row) => row.nome.trim()) })
+    const parsed = reviewItemSchema.safeParse(reviewDraftPayload(draft))
     return parsed.success ? parsed.data : null
 }
 
@@ -67,6 +70,8 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
     const [order] = useState(() => reviewDisplayOrder(submission.propostas))
     const [editing, setEditing] = useState<string | null>(null)
     const [confirmCancel, setConfirmCancel] = useState(false)
+    /** Foco ao fechar a edição de um item removido (o cartão que a abriu sumiu). */
+    const panelRef = useRef<HTMLDivElement>(null)
     const save = useSavePantryReview()
     const cancel = useCancelPantrySubmission()
     const busy = save.isPending || cancel.isPending
@@ -86,7 +91,7 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
     }
 
     return (
-        <div className="flex flex-col gap-4">
+        <div ref={panelRef} tabIndex={-1} className="flex flex-1 flex-col gap-4 outline-none" data-testid="review-panel">
             <ReviewHeader summary={reviewSummary(drafts.length, incompletos)} hasIssues={incompletos > 0} />
             {drafts.length === 0 ? (
                 <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Nenhum item na conferência. Cancele para fazer um novo envio.</p>
@@ -117,6 +122,7 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
                     setEditing(null)
                 }}
                 onClose={() => setEditing(null)}
+                returnFocusFallback={panelRef}
             />
             <ConfirmDialog
                 open={confirmCancel}

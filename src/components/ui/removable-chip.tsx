@@ -18,13 +18,18 @@ interface ChipListProps {
     disabled?: boolean
     className?: string
     "aria-label"?: string
+    /** Chip e "X" com 44 px de altura no celular (tamanho padrão a partir de `md`). Sem ela, nada muda. */
+    touch?: boolean
 }
+
+/** Botão de remover com `touch`: alvo de 44 px no celular. */
+export const CHIP_REMOVE_TOUCH_CLASS = "inline-flex h-11 w-11 items-center justify-center md:h-auto md:w-auto"
 
 /**
  * Chips dos valores escolhidos, cada um com "X" para remover (usado por `MultiAutocomplete` e
  * `ChipInput`). Entrada e saída animadas.
  */
-export function ChipList({ items, onRemove, disabled, className, "aria-label": ariaLabel }: ChipListProps) {
+export function ChipList({ items, onRemove, disabled, className, "aria-label": ariaLabel, touch = false }: ChipListProps) {
     if (items.length === 0) return null
     return (
         <ul aria-label={ariaLabel} className={cn("flex flex-wrap gap-1.5", className)}>
@@ -36,7 +41,10 @@ export function ChipList({ items, onRemove, disabled, className, "aria-label": a
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.85 }}
                         transition={{ duration: 0.15 }}
-                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-primary"
+                        className={cn(
+                            "inline-flex max-w-full items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-2.5 pr-1 text-xs font-medium text-primary",
+                            touch && "py-0 pl-3 pr-0 text-sm md:py-0.5 md:pl-2.5 md:pr-1 md:text-xs",
+                        )}
                     >
                         <span className="truncate">{item.label}</span>
                         {!disabled && (
@@ -44,7 +52,7 @@ export function ChipList({ items, onRemove, disabled, className, "aria-label": a
                                 type="button"
                                 onClick={() => onRemove(item.value)}
                                 aria-label={`Remover ${item.text ?? (typeof item.label === "string" ? item.label : item.value)}`}
-                                className="rounded-full p-0.5 transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className={cn("rounded-full p-0.5 transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", touch && CHIP_REMOVE_TOUCH_CLASS)}
                             >
                                 <X className="h-3 w-3" aria-hidden />
                             </button>

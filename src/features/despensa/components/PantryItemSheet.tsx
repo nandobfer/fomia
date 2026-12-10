@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState } from "react"
+import { useId, useState, type RefObject } from "react"
 import axios from "axios"
 import { useQueryClient } from "@tanstack/react-query"
 import { Trash2 } from "lucide-react"
@@ -22,13 +22,15 @@ interface PantryItemSheetProps {
     item: PantryItemDto
     open: boolean
     onClose: () => void
+    /** Foco ao fechar quando a linha que abriu o painel sumiu (item removido). */
+    returnFocusFallback?: RefObject<HTMLElement | null>
 }
 
 /**
  * Painel do item salvo: painel inferior no celular, janela a partir de `md`. Quem usa monta um painel novo (`key`) a
  * cada abertura, então fechar sem salvar descarta a mudança; o item continua montado durante a animação de saída.
  */
-export function PantryItemSheet({ item, open, onClose }: PantryItemSheetProps) {
+export function PantryItemSheet({ item, open, onClose, returnFocusFallback }: PantryItemSheetProps) {
     const id = useId()
     const queryClient = useQueryClient()
     const adjust = useAdjustPantryQuantity()
@@ -51,6 +53,7 @@ export function PantryItemSheet({ item, open, onClose }: PantryItemSheetProps) {
             open={open}
             onOpenChange={(next) => !next && !busy && onClose()}
             mobile="sheet"
+            returnFocusFallback={returnFocusFallback}
             title={item.nome}
             footer={
                 <>
@@ -72,7 +75,7 @@ export function PantryItemSheet({ item, open, onClose }: PantryItemSheetProps) {
         <div className="flex min-w-0 flex-col gap-5">
             <div className="flex min-w-0 items-center gap-4">
                 <PantryItemThumbnail item={item} size="lg" />
-                {item.quantidade === 0 && <p className="text-sm font-medium text-destructive">{PANTRY_MESSAGES.outOfStock}</p>}
+                {value === 0 && <p className="text-sm font-medium text-destructive">{PANTRY_MESSAGES.outOfStock}</p>}
             </div>
             <PantryItemDetails item={item} />
             <div className="flex flex-col gap-1.5">

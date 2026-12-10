@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -43,11 +43,37 @@ interface ResponsivePanelProps {
     /** Classes extras do painel (ex.: `md:max-w-2xl`). */
     className?: string
     closeLabel?: string
+    /**
+     * Onde o foco vai ao fechar quando o controle que abriu o painel não existe mais (ex.: o item foi removido). Sem o
+     * controle e sem este alvo, o foco fica onde o navegador deixar.
+     */
+    returnFocusFallback?: RefObject<HTMLElement | null>
     children: ReactNode
 }
 
-export function ResponsivePanel({ open, onOpenChange, title, description, mobile = "sheet", footer, className, closeLabel = "Fechar", children }: ResponsivePanelProps) {
+/**
+ * O painel é aberto por estado (sem `Dialog.Trigger`), então o Radix não sabe a quem devolver o foco. Guarda o elemento
+ * focado no momento da abertura (efeito de layout: roda antes do foco automático do Radix, que é um efeito comum) e o
+ * devolve ao fechar, seja pela ação principal, pelo "Fechar", por Esc ou por clique fora.
+ */
+function useReturnFocus(open: boolean, fallback: RefObject<HTMLElement | null> | undefined) {
+    const opener = useRef<HTMLElement | null>(null)
+    useLayoutEffect(() => {
+        if (!open) return
+        const active = document.activeElement
+        opener.current = active instanceof HTMLElement && active !== document.body ? active : null
+    }, [open])
+    return (event: Event) => {
+        event.preventDefault()
+        const target = opener.current?.isConnected ? opener.current : (fallback?.current ?? null)
+        opener.current = null
+        target?.focus({ preventScroll: false })
+    }
+}
+
+export function ResponsivePanel({ open, onOpenChange, title, description, mobile = "sheet", footer, className, closeLabel = "Fechar", returnFocusFallback, children }: ResponsivePanelProps) {
     const container = usePortalContainer()
+    const onCloseAutoFocus = useReturnFocus(open, returnFocusFallback)
     return (
         <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
             <DialogPrimitive.Portal container={container}>
@@ -55,6 +81,7 @@ export function ResponsivePanel({ open, onOpenChange, title, description, mobile
                 <DialogPrimitive.Content
                     className={cn(BASE_CLASS, RESPONSIVE_PANEL_MOBILE_CLASS[mobile], RESPONSIVE_PANEL_DESKTOP_CLASS, className)}
                     data-mobile={mobile}
+                    onCloseAutoFocus={onCloseAutoFocus}
                     {...(description ? {} : { "aria-describedby": undefined })}
                 >
                     <div className="flex shrink-0 items-start gap-2 border-b px-4 py-2 md:px-6">

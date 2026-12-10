@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { Package, Refrigerator } from "lucide-react"
 import { Accordion } from "@/components/ui/accordion"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -40,16 +40,26 @@ export function PantryList() {
     const filtered = busca.trim().length > 0 || categorias.length > 0
     const filterKey = `${busca.trim()}|${[...categorias].sort().join("|")}`
     const groups = useMemo(() => groupPantryItems(items.data ?? []), [items.data])
-    /** Grupos fechados pela pessoa (só nesta tela). Com busca ou filtro, todos abrem; o que ela fechar vale até o filtro mudar. */
+    /**
+     * Grupos fechados pela pessoa (só nesta tela). Com busca ou filtro, todos abrem: o que ela fechar com o filtro ativo
+     * vale só até o filtro efetivo mudar (aplicar, trocar, limpar ou reaplicar o mesmo zera).
+     */
     const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
-    const [closedFiltered, setClosedFiltered] = useState<{ key: string; closed: ReadonlySet<string> }>({ key: "", closed: new Set() })
-    const hidden = filtered ? (closedFiltered.key === filterKey ? closedFiltered.closed : new Set<string>()) : closed
+    const [closedFiltered, setClosedFiltered] = useState<ReadonlySet<string>>(new Set())
+    const [seenFilterKey, setSeenFilterKey] = useState(filterKey)
+    if (seenFilterKey !== filterKey) {
+        setSeenFilterKey(filterKey)
+        setClosedFiltered(new Set())
+    }
+    const hidden = filtered ? closedFiltered : closed
     const openGroups = groups.map((group) => group.key).filter((key) => !hidden.has(key))
     const setOpenGroups = (open: string[]) => {
         const next = new Set(groups.map((group) => group.key).filter((key) => !open.includes(key)))
-        if (filtered) setClosedFiltered({ key: filterKey, closed: next })
+        if (filtered) setClosedFiltered(next)
         else setClosed(next)
     }
+    /** Foco ao fechar o painel de um item que sumiu (removido). */
+    const headingRef = useRef<HTMLHeadingElement>(null)
     /** Item do painel; `session` sobe a cada abertura (painel novo: fechar sem salvar descarta a mudança). */
     const [panel, setPanel] = useState<{ item: PantryItemDto; open: boolean; session: number } | null>(null)
     const openItem = (item: PantryItemDto) => setPanel((current) => ({ item, open: true, session: (current?.session ?? 0) + 1 }))
@@ -59,7 +69,7 @@ export function PantryList() {
         <section aria-labelledby="despensa-itens" className="flex flex-col">
             <div className={PANTRY_STICKY_CLASS}>
                 <div className="flex items-baseline justify-between gap-2 pb-2">
-                    <h2 id="despensa-itens" className="text-base font-semibold">
+                    <h2 id="despensa-itens" ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
                         Itens
                     </h2>
                     {total !== undefined && <span className="text-sm text-muted-foreground">{plural(total)}</span>}
@@ -103,7 +113,7 @@ export function PantryList() {
                     </Accordion>
                 )}
             </div>
-            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
+            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocusFallback={headingRef} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
         </section>
     )
 }

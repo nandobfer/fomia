@@ -43,6 +43,19 @@ describe("passo do − / + no painel do item", () => {
         expect(stepQuantity(Number.MAX_VALUE, "g", 1)).toBe(Number.MAX_VALUE)
         expect(stepQuantity(Number.POSITIVE_INFINITY, "g", -1)).toBe(Number.POSITIVE_INFINITY)
     })
+
+    it("o arredondamento nunca inverte o sentido do toque (saldos com mais de 15 dígitos)", () => {
+        // + : 1234567890123451 + 1 arredondaria para …450 (menor que o saldo).
+        expect(stepQuantity(1234567890123451, "unidade", 1)).toBe(1234567890123452)
+        // − : 1234567890123449 − 1 arredondaria para …450 (maior que o saldo).
+        expect(stepQuantity(1234567890123449, "unidade", -1)).toBe(1234567890123448)
+        for (const value of [1234567890123451, 1234567890123449, 2251799813685001, 123456789012345.6]) {
+            expect(stepQuantity(value, "unidade", 1)).toBeGreaterThan(value)
+            expect(stepQuantity(value, "unidade", -1)).toBeLessThan(value)
+            expect(stepQuantity(value, "kg", 1)).toBeGreaterThan(value)
+            expect(stepQuantity(value, "kg", -1)).toBeLessThan(value)
+        }
+    })
 })
 
 describe("unidades", () => {

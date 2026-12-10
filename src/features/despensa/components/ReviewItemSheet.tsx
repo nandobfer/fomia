@@ -1,5 +1,6 @@
 "use client"
 
+import type { RefObject } from "react"
 import { Check, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ResponsivePanel } from "@/components/ui/responsive-panel"
@@ -17,17 +18,20 @@ interface ReviewItemSheetProps {
     onChange: (next: ReviewDraft) => void
     onRemove: () => void
     onClose: () => void
+    /** Foco ao fechar quando o cartão que abriu foi removido. */
+    returnFocusFallback?: RefObject<HTMLElement | null>
 }
 
 const FOOTER_BUTTON = "h-11 w-full sm:w-auto md:h-9"
 
 /** Edição completa de um item da conferência: tela cheia no celular, janela a partir de `md`. Cada mudança vale na hora. */
-export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, disabled, onChange, onRemove, onClose }: ReviewItemSheetProps) {
+export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, disabled, onChange, onRemove, onClose, returnFocusFallback }: ReviewItemSheetProps) {
     return (
         <ResponsivePanel
             open={item !== null}
             onOpenChange={(open) => !open && onClose()}
             mobile="fullscreen"
+            returnFocusFallback={returnFocusFallback}
             className="md:max-w-2xl"
             title={item ? item.nome.trim() || "Item sem nome" : ""}
             footer={

@@ -17,9 +17,10 @@ interface ReviewActionBarProps {
 /**
  * Barra presa à base da área que rola (`sticky`): fica depois do último cartão, então nunca o cobre. A área segura do
  * aparelho já está no padding da casca (`SAFE_AREA_PADDING` do `AppShell`), por isso não é somada de novo aqui.
- * `-mb-6` encosta a barra na base, por cima do `py-6` do conteúdo.
+ * `-mb-6` encosta a barra na base, por cima do `py-6` do conteúdo. `mt-auto` a empurra para a base quando a lista é
+ * curta (a conferência preenche a altura da área que rola).
  */
-export const REVIEW_ACTION_BAR_CLASS = cn("sticky bottom-0 z-10 -mb-6 border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80", CONTENT_BLEED_X)
+export const REVIEW_ACTION_BAR_CLASS = cn("sticky bottom-0 z-10 -mb-6 mt-auto border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80", CONTENT_BLEED_X)
 
 export function ReviewActionBar({ ready, busy, saving, pendingIssues, onCancel, onSave }: ReviewActionBarProps) {
     return (

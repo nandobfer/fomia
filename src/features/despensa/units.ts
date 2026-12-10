@@ -55,9 +55,16 @@ export const formatAmount = (quantidade: number, unidade: PantryUnit) => `${form
 /** Passo dos botões − / + no painel do item: 1 unidade, 100 g ou ml, 0,5 kg ou L. */
 export const QUANTITY_STEPS: Record<PantryUnit, number> = { unidade: 1, g: 100, ml: 100, kg: 0.5, l: 0.5 }
 
-/** Quantidade depois de um toque em − (`-1`) ou + (`1`): nunca abaixo de 0; resultado não finito mantém o valor. */
+/**
+ * Quantidade depois de um toque em − (`-1`) ou + (`1`): nunca abaixo de 0; resultado não finito mantém o valor. Como
+ * em `addQuantity`, o arredondamento nunca inverte o sentido do toque: se ele levaria o + a um valor menor ou igual ao
+ * atual (ou o − a um maior ou igual), fica o resultado exato.
+ */
 export function stepQuantity(value: number, unit: PantryUnit, direction: 1 | -1): number {
-    const next = roundQuantity(value + direction * QUANTITY_STEPS[unit])
-    if (!Number.isFinite(next)) return value
+    const exact = value + direction * QUANTITY_STEPS[unit]
+    if (!Number.isFinite(exact)) return value
+    const rounded = roundQuantity(exact)
+    const keepsDirection = direction > 0 ? rounded > value : rounded < value
+    const next = keepsDirection ? rounded : exact
     return Math.max(0, next)
 }

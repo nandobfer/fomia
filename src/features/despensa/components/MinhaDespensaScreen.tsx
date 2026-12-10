@@ -13,6 +13,11 @@ const ALL = { busca: "", categorias: [] }
 
 /** Largura confortável e centralizada (mesma hierarquia em todas as telas; a lista ganha 2 colunas a partir de `lg`). */
 export const DESPENSA_CONTAINER_CLASS = "mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-5 lg:max-w-5xl"
+/**
+ * Conferência: preenche a altura útil da área que rola (`min-h-full` do `<main>` da casca), para a barra de ações
+ * (`mt-auto` + `sticky bottom-0`) ficar na base também com poucos itens; com muitos, ela acompanha a rolagem.
+ */
+export const REVIEW_CONTAINER_CLASS = `${DESPENSA_CONTAINER_CLASS} min-h-full`
 
 /**
  * Minha despensa (mobile first): Envio → Conferência → Lista. O envio compacto fica no topo, com a lista logo abaixo;
@@ -27,7 +32,7 @@ export function MinhaDespensaScreen({ userId }: { userId: string }) {
 
     if (reviewing && submission.data)
         return (
-            <div className={DESPENSA_CONTAINER_CLASS}>
+            <div className={REVIEW_CONTAINER_CLASS} data-testid="review-screen">
                 {existing.isPending ? (
                     <Skeleton className="h-72 w-full" aria-label="Carregando a conferência" />
                 ) : existing.isError ? (

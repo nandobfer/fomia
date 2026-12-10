@@ -133,6 +133,67 @@ describe("Lista da despensa", () => {
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     })
 
+    it("reaplicar o filtro abre de novo os grupos fechados com ele", async () => {
+        renderList()
+        await screen.findByText("4 itens")
+        fireEvent.click(screen.getByRole("button", { name: "Grãos" }))
+        await waitFor(() => expect(itemUrls()).toContain("/despensa/itens?categorias=Gr%C3%A3os"))
+        fireEvent.click(await screen.findByRole("button", { name: /^Grãos ·/ }))
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Abrir Arroz" })).toBeNull())
+        fireEvent.click(screen.getByRole("button", { name: "Todas" }))
+        expect(await screen.findByRole("button", { name: "Abrir Arroz" })).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Grãos" }))
+        expect(await screen.findByRole("button", { name: "Abrir Arroz" })).toBeTruthy()
+    })
+
+    it("o selo Em falta acompanha a quantidade em edição", async () => {
+        fakeApiState.items = [pantryItem({ id: "m", nome: "Macarrão", quantidade: 0.5, unidade: "kg" }), pantryItem({ id: "o", nome: "Óleo", quantidade: 0, unidade: "l" })]
+        renderList()
+        fireEvent.click(await screen.findByRole("button", { name: "Abrir Macarrão" }))
+        let panel = await screen.findByRole("dialog", { name: "Macarrão" })
+        expect(within(panel).queryByText("Em falta")).toBeNull()
+        fireEvent.click(within(panel).getByRole("button", { name: "Diminuir (kg)" }))
+        expect(within(panel).getByText("Em falta")).toBeTruthy()
+        fireEvent.click(within(panel).getByRole("button", { name: "Fechar" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        fireEvent.click(screen.getByRole("button", { name: "Abrir Óleo" }))
+        panel = await screen.findByRole("dialog", { name: "Óleo" })
+        expect(within(panel).getByText("Em falta")).toBeTruthy()
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (L)" }))
+        expect(within(panel).queryByText("Em falta")).toBeNull()
+    })
+
+    it("fechar o painel devolve o foco à linha; item removido foca o título da lista", async () => {
+        renderList()
+        const row = await screen.findByRole("button", { name: "Abrir Arroz" })
+        row.focus()
+        fireEvent.click(row)
+        let panel = await screen.findByRole("dialog", { name: "Arroz" })
+        fireEvent.keyDown(document.activeElement ?? panel, { key: "Escape" })
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        await waitFor(() => expect(document.activeElement).toBe(row))
+        row.focus()
+        fireEvent.click(row)
+        panel = await screen.findByRole("dialog", { name: "Arroz" })
+        fakeApiState.items = ITEMS.filter((item) => item.id !== "a")
+        fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))
+        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remover" }))
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Abrir Arroz" })).toBeNull())
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Itens" })))
+    })
+
+    it("grupos só animam sem movimento reduzido (abrir, fechar e a seta)", async () => {
+        const { PANTRY_GROUP_CONTENT_CLASS, PANTRY_GROUP_CHEVRON_CLASS } = await import("@/features/despensa/components/PantryGroup")
+        const tokens = [...PANTRY_GROUP_CONTENT_CLASS.split(" "), ...PANTRY_GROUP_CHEVRON_CLASS.split(" ")]
+        const animated = tokens.filter((token) => /animate|transition|duration/.test(token))
+        expect(animated.length).toBeGreaterThan(0)
+        for (const token of animated) expect(token.startsWith("motion-safe:")).toBe(true)
+        renderList()
+        await screen.findByText("4 itens")
+        const region = screen.getByRole("button", { name: "Abrir Arroz" }).closest("[data-state]") as HTMLElement
+        expect(region.className).toBe(PANTRY_GROUP_CONTENT_CLASS)
+    })
+
     it("item removido em outra aba (404): fecha o painel e relê a lista", async () => {
         renderList()
         fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
