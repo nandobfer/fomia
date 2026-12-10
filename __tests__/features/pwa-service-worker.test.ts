@@ -182,6 +182,67 @@ describe("service worker do app instalável", () => {
         expect(sw.fetch).not.toHaveBeenCalled()
     })
 
+    it("instalado antes de entrar: a lista do build cobre a casca autenticada; a primeira abertura com sessão sai do cache", async () => {
+        const sw = boot()
+        const html = (body: string) => ({ ok: true, text: async () => body })
+        const authChunk = "/_next/static/chunks/app/(app)/layout-abc.js"
+        const signIn = '<script src="/_next/static/chunks/app/(auth)/sign-in/page-x.js"></script>'
+        sw.fetch.mockImplementation(async (...args: unknown[]) => {
+            const target = String(args[0])
+            // Sem sessão, o proxy leva as páginas logadas à entrada.
+            if (target === "/inicio" || target === "/minha-despensa" || target === "/sign-in") return html(signIn)
+            if (target === "/") return html("")
+            if (target === "/sw-shell.json") return { ok: true, json: async () => ({ assets: [authChunk, "https://cdn.outro.com/x.js", "/api/despensa/itens"] }) }
+            return response()
+        })
+        await sw.dispatch("install")
+        expect(sw.fetch).toHaveBeenCalledWith("/sw-shell.json", expect.objectContaining({ credentials: "omit" }))
+        const cached = [...sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)!.keys()].sort()
+        expect(cached).toEqual(["/offline.html?v=b1.abc", `https://app.test${authChunk}`, "https://app.test/_next/static/chunks/app/(auth)/sign-in/page-x.js"].sort())
+        // Entrou: /inicio chega pela rede, o chunk exclusivo da área logada falha na rede e sai do cache.
+        sw.fetch.mockReset().mockImplementation(async (...args: unknown[]) => {
+            if ((args[0] as { url?: string })?.url === "https://app.test/inicio") return html("<html>início</html>")
+            throw new TypeError("Failed to fetch")
+        })
+        expect((await sw.dispatch("fetch", { mode: "navigate", method: "GET", url: "https://app.test/inicio" })).intercepted).toBe(true)
+        const chunk = await sw.dispatch("fetch", { mode: "no-cors", method: "GET", url: `https://app.test${authChunk}` })
+        expect((chunk.responded as { ok: boolean }).ok).toBe(true)
+    })
+
+    it("página logada pendente não segura as públicas: os arquivos de cada página são gravados assim que o HTML dela chega", async () => {
+        vi.useFakeTimers()
+        try {
+            const sw = boot()
+            sw.fetch.mockImplementation(async (...args: unknown[]) => {
+                const target = String(args[0])
+                const signal = (args[1] as { signal?: AbortSignal } | undefined)?.signal
+                // Transferência iniciada com o sinal já abortado falha, como no navegador.
+                if (signal?.aborted) throw new DOMException("Aborted", "AbortError")
+                if (target === "/") return { ok: true, text: async () => '<link rel="stylesheet" href="/_next/static/css/app.css">' }
+                if (target === "/sign-in") return { ok: true, text: async () => '<script src="/_next/static/chunks/main.js"></script>' }
+                if (target === "/minha-despensa") {
+                    // O HTML chega, mas o corpo para no meio: só termina quando abortado.
+                    return { ok: true, text: () => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))) }
+                }
+                if (target.startsWith("https://app.test/_next/static/")) return response()
+                return { ok: false }
+            })
+            const install = sw.dispatch("install")
+            await vi.advanceTimersByTimeAsync(10)
+            const cache = sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)!
+            // Antes do prazo, com /minha-despensa ainda pendente, os arquivos públicos já estão gravados.
+            expect(cache.has("https://app.test/_next/static/css/app.css")).toBe(true)
+            expect(cache.has("https://app.test/_next/static/chunks/main.js")).toBe(true)
+            expect(sw.self.skipWaiting).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(PRECACHE_TIMEOUT_MS)
+            await install
+            expect(sw.self.skipWaiting).toHaveBeenCalled()
+            expect(cache.has("https://app.test/_next/static/css/app.css")).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it("pré-carga com transferência que não termina: no prazo, aborta o pendente e assume com o que já salvou", async () => {
         vi.useFakeTimers()
         try {

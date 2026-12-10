@@ -31,6 +31,8 @@ export const SHELL_PAGES = ["/", "/sign-in"] as const
 export const AUTHENTICATED_SHELL_PAGES = [APP_HOME_PATH, "/minha-despensa"] as const
 /** Prazo da pré-carga (opcional): vencido, as transferências pendentes são abortadas e o worker assume assim mesmo. */
 export const PRECACHE_TIMEOUT_MS = 15_000
+/** Lista pública dos arquivos do build da casca autenticada (`src/app/sw-shell.json/route.ts`). */
+export const SHELL_ASSETS_PATH = "/sw-shell.json"
 
 /** Versão válida para o código e o nome do cache; qualquer outra coisa vira `fallback`. */
 export function safePwaVersion(value: string | null | undefined, fallback: string): string {
@@ -60,6 +62,7 @@ var ASSETS = ${assets};
 var ICONS = ${icons};
 var SHELL_PAGES = ${shellPages};
 var PRECACHE_TIMEOUT_MS = ${PRECACHE_TIMEOUT_MS};
+var SHELL_ASSETS = ${JSON.stringify(withBasePath(SHELL_ASSETS_PATH, basePath))};
 
 /** Arquivo público da casca que pode ir para o cache: o caminho e, para os ícones, só a resposta imutável. */
 function shellAsset(url) {
@@ -76,11 +79,12 @@ function keep(kind, response) {
 }
 
 /**
- * Pré-carga da casca: baixa as páginas públicas (sem cookie) e as da área logada (com a sessão), só para ler os
- * arquivos /_next/static e /brand que elas referenciam (CSS, JS, fontes pré-carregadas, marca), e guarda esses
- * arquivos no cache da versão. O HTML nunca é guardado. Sem rede, a instalação segue: a casca entra no cache conforme
- * for usada. Com prazo: vencido, aborta o que estiver pendente (inclusive a leitura dos corpos) e libera a ativação
- * com a página offline e os arquivos já salvos.
+ * Pré-carga da casca, sem esperar uma fonte pela outra: cada página (públicas sem cookie; da área logada com a
+ * sessão) tem os arquivos /_next/static e /brand que cita guardados assim que o HTML dela chega, e a lista do build da
+ * casca autenticada (SHELL_ASSETS, pública, sem sessão) cobre a área logada mesmo instalando antes de entrar. As URLs
+ * não se repetem entre as fontes. O HTML nunca é guardado. Sem rede, a instalação segue: a casca entra no cache
+ * conforme for usada. Com prazo: vencido, aborta o que estiver pendente (inclusive a leitura dos corpos) e libera a
+ * ativação com a página offline e os arquivos já salvos.
  */
 function precacheShell(cache) {
   var controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -92,26 +96,38 @@ function precacheShell(cache) {
       resolve();
     }, PRECACHE_TIMEOUT_MS);
   });
-  var work = Promise.all(SHELL_PAGES.map(function (page) {
-    return fetch(page.url, { credentials: page.credentials, cache: "reload", signal: signal })
-      .then(function (response) { return response.ok ? response.text() : ""; })
-      .catch(function () { return ""; });
-  })).then(function (pages) {
-    var urls = {};
-    var pattern = /(?:src|href)="([^"]+)"/g;
-    var html = pages.join("");
-    var match;
-    while ((match = pattern.exec(html))) {
-      var url = new URL(match[1].replace(/&amp;/g, "&"), self.location.origin);
-      if (shellAsset(url) === "asset") urls[url.href] = true;
-    }
-    return Promise.all(Object.keys(urls).map(function (href) {
-      return fetch(href, { credentials: "omit", signal: signal })
-        .then(function (response) { if (keep("asset", response)) return cache.put(href, response); })
+  var seen = {};
+  function store(hrefs) {
+    return Promise.all(hrefs.map(function (raw) {
+      var url;
+      try { url = new URL(String(raw).replace(/&amp;/g, "&"), self.location.origin); } catch (e) { return; }
+      if (shellAsset(url) !== "asset" || seen[url.href]) return;
+      seen[url.href] = true;
+      return fetch(url.href, { credentials: "omit", signal: signal })
+        .then(function (response) { if (keep("asset", response)) return cache.put(url.href, response); })
         .catch(function () {});
     }));
+  }
+  function referenced(html) {
+    var hrefs = [];
+    var pattern = /(?:src|href)="([^"]+)"/g;
+    var match;
+    while ((match = pattern.exec(html))) hrefs.push(match[1]);
+    return hrefs;
+  }
+  var sources = SHELL_PAGES.map(function (page) {
+    return fetch(page.url, { credentials: page.credentials, cache: "reload", signal: signal })
+      .then(function (response) { return response.ok ? response.text() : ""; })
+      .then(function (html) { return store(referenced(html)); })
+      .catch(function () {});
   });
-  return Promise.race([work, deadline]).then(function () { clearTimeout(timer); });
+  sources.push(
+    fetch(SHELL_ASSETS, { credentials: "omit", cache: "reload", signal: signal })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) { return store(data && Array.isArray(data.assets) ? data.assets : []); })
+      .catch(function () {})
+  );
+  return Promise.race([Promise.all(sources), deadline]).then(function () { clearTimeout(timer); });
 }
 
 self.addEventListener("install", function (event) {

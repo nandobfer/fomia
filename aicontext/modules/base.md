@@ -31,7 +31,7 @@ fica em `modules/despensa.md`.
 | `GET` | `/termos`, `/privacidade` | Documentos legais públicos |
 | `GET` | `/api/health` | Saúde do processo |
 | `GET` | `/api/openapi.json`, `/api/docs` | Especificação e documentação da API interna |
-| `GET` | `/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/api/tema/pwa-icon/{variante}` | App instalável, públicas (`modules/pwa.md`) |
+| `GET` | `/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/sw-shell.json`, `/api/tema/pwa-icon/{variante}` | App instalável, públicas (`modules/pwa.md`) |
 
 ## Health check
 

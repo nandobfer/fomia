@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
     outputFileTracingIncludes: {
         "/api/tema/pwa-icon/[variant]": ["./public/brand/*"],
         "/offline.html": ["./public/brand/*"],
+        // Lista dos arquivos da casca autenticada para a pré-carga do service worker (manifests de cliente do build).
+        "/sw-shell.json": ["./.next/server/app/(app)/**/page_client-reference-manifest.js"],
     },
     experimental: {
         // `forbidden()` nas páginas sem a permissão do Perfix (`src/lib/auth/page.ts`, `src/app/forbidden.tsx`).

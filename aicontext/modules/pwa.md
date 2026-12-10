@@ -30,12 +30,19 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
 - **Nunca guarda página, API, sessão nem dado.** A despensa é dado da pessoa e em tempo real (Pusher, TanStack Query):
   com a rede de volta, nada vem de cache velho.
 - `install`: guarda `${BASE}/offline.html?v=<versão>` (`cache: "reload"`), pré-carrega a casca e chama `skipWaiting`.
-  Pré-carga: lê o HTML das páginas públicas `SHELL_PAGES` (`/` e `/sign-in`, sem cookie) e das páginas da área logada
-  `AUTHENTICATED_SHELL_PAGES` (`/inicio`, o `start_url`, e `/minha-despensa`, com a sessão da pessoa; sem sessão o
-  proxy leva à entrada) só para descobrir os `/_next/static/*` e `/brand/*` referenciados (CSS, JS da casca e das
-  telas, fontes pré-carregadas, marca) e guarda esses arquivos no cache da versão; o HTML, a sessão e os dados nunca
-  são guardados. Assim a primeira abertura com sessão depois de instalar ou de atualizar já tem a casca autenticada no
-  cache. A pré-carga tem prazo (`PRECACHE_TIMEOUT_MS`, 15 s): vencido, as transferências pendentes (inclusive a leitura
+  Pré-carga, de três fontes e sem uma esperar a outra (os arquivos de cada fonte são gravados assim que ela chega, sem
+  repetir URL):
+  - o HTML das páginas públicas `SHELL_PAGES` (`/` e `/sign-in`, sem cookie);
+  - o HTML das páginas da área logada `AUTHENTICATED_SHELL_PAGES` (`/inicio`, o `start_url`, e `/minha-despensa`,
+    com a sessão da pessoa; sem sessão o proxy leva à entrada);
+  - a lista pública `GET /sw-shell.json` (`src/features/pwa/server/shell-assets.ts`): os `static/{chunks,css,media}`
+    dos manifests de cliente do build (`.next/server/app/(app)/{inicio,minha-despensa}/page_client-reference-manifest.js`),
+    com o layout e a página da área logada — cobre a casca autenticada mesmo instalando antes de entrar. Sem build
+    (dev) ou com manifest ilegível, a lista vem vazia.
+
+  Só os `/_next/static/*` e `/brand/*` citados (CSS, JS, fontes, marca) vão para o cache da versão; o HTML, a sessão e
+  os dados nunca são guardados. Assim a primeira abertura com sessão depois de instalar (logado ou não) ou de
+  atualizar já tem a casca autenticada no cache. A pré-carga tem prazo (`PRECACHE_TIMEOUT_MS`, 15 s): vencido, as transferências pendentes (inclusive a leitura
   dos corpos) são abortadas e o worker assume com a página offline e o que já foi salvo. Sem rede na pré-carga, a
   instalação segue e a casca entra no cache conforme for usada.
 - `activate`: apaga os caches `fomia-offline-*` de outra versão (não mexe em caches alheios), chama `clients.claim` e
@@ -91,7 +98,7 @@ landing (desktop e menu do celular), **sem banner**.
 
 ## Acesso sem sessão
 
-- `/manifest.webmanifest`, `/sw.js` e `/offline.html` (exatos) estão em `PUBLIC_ROUTE_PATTERNS` (`src/proxy.ts`). O
+- `/manifest.webmanifest`, `/sw.js`, `/offline.html` e `/sw-shell.json` (exatos) estão em `PUBLIC_ROUTE_PATTERNS` (`src/proxy.ts`). O
   `matcher` do proxy não exclui pela extensão, ao contrário do Zaturno. Os ícones ficam no padrão já público
   `/api/tema/(.*)`.
 - `start_url` `/inicio`: com sessão, o início do app; sem sessão, o proxy leva a `/sign-in`.
@@ -124,7 +131,7 @@ Exige build de produção e HTTPS (domínio publicado); ainda não feita:
 ## Testes
 
 `__tests__/lib/pwa.test.ts` (módulo puro e manifest com e sem subcaminho), `__tests__/features/pwa-service-worker.test.ts`
-(executa o service worker num `self` simulado), `__tests__/features/pwa-routes.test.ts` (manifest, `/sw.js`,
+(executa o service worker num `self` simulado), `__tests__/features/pwa-shell-assets.test.ts` (lista do build), `__tests__/features/pwa-routes.test.ts` (manifest, `/sw.js`,
 `/offline.html` e ícones com o `sharp` real), `__tests__/features/root-layout-pwa.test.ts` (viewport, `appleWebApp` e
 `apple-touch-icon`), `__tests__/components/pwa.test.tsx` (registro, cor da barra, "Instalar app", logo da casca e áreas
 seguras), `__tests__/components/offline-actions.test.tsx` (mutação sem rede com o QueryClient real), o caso sem

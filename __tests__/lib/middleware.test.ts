@@ -21,7 +21,7 @@ describe("proxy de autenticação", () => {
 
     it("app instalável (FOM-9): manifest, service worker, página offline e ícones sem sessão; parecidos continuam protegidos", async () => {
         getToken.mockResolvedValue(null)
-        for (const path of ["/manifest.webmanifest", "/sw.js", "/offline.html", "/api/tema/pwa-icon/192"]) {
+        for (const path of ["/manifest.webmanifest", "/sw.js", "/offline.html", "/sw-shell.json", "/api/tema/pwa-icon/192"]) {
             expect(isPublicRoute(path)).toBe(true)
             expect((await middleware(request(path))).headers.get("location")).toBeNull()
         }
