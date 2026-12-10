@@ -79,6 +79,8 @@ export function useCameraGestures(handlers: CameraGestureHandlers) {
         if (pointers.current.size === 1) multi.current = false
         if (pointers.current.size === 2) {
             multi.current = true
+            // Um toque antes da pinça não forma duplo toque com o que vier depois dela.
+            lastTap.current = null
             const start = spread()
             pinchStart.current = start > 0 ? start : null
             if (pinchStart.current !== null) latest.current.onPinchStart?.()

@@ -7,62 +7,101 @@ import { DIGITAL_ZOOM_MAX } from "@/lib/camera-frame"
 /** Quanto tempo o fator continua na tela depois do gesto (ms). */
 export const ZOOM_BADGE_MS = 1000
 
-const DIGITAL_RANGE: ZoomRange = { min: 1, max: DIGITAL_ZOOM_MAX, step: 0 }
+/** Fila do zoom do sensor de um track: só o último valor pendente, um `applyConstraints` por vez. */
+interface ZoomQueue {
+    track: MediaStreamTrack
+    pending: number | null
+    frame: number | null
+    busy: boolean
+    /** Último zoom que o sensor confirmou. */
+    applied: number
+}
+
+interface ZoomState {
+    track: MediaStreamTrack | null
+    factor: number
+    /** O sensor recusou: zoom digital por cima do zoom em que o sensor ficou (`base`). */
+    failed: boolean
+    base: number
+}
+
+const initial = (track: MediaStreamTrack | null): ZoomState => ({ track, factor: 1, failed: false, base: 1 })
+
+/** Zoom que o sensor está entregando: o efetivo do track, ou o último confirmado. */
+function sensorZoomOf(track: MediaStreamTrack, fallback: number): number {
+    try {
+        const zoom = (track.getSettings?.() as { zoom?: unknown } | undefined)?.zoom
+        return typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : fallback
+    } catch {
+        return fallback
+    }
+}
 
 /**
  * Zoom da prévia: o do sensor (`zoom` do track) quando houver, sem descer de 1× (o 1× é sempre a imagem de abertura);
- * sem ele, ou se o sensor recusar, zoom digital de 1× a 4× (escala da prévia + o mesmo recorte na foto). No sensor, a
- * pinça aplica só o último valor por quadro, sem enfileirar `applyConstraints`.
+ * sem ele, zoom digital de 1× a 4× (escala da prévia + o mesmo recorte na foto). Se o sensor recusar, o digital passa a
+ * valer por cima do zoom em que o sensor ficou: o fator mostrado é o total. No sensor, a pinça aplica só o último valor
+ * por quadro, sem enfileirar `applyConstraints`; a fila pertence ao track e o que chega de um track antigo é ignorado.
  */
 export function useCameraZoom(track: MediaStreamTrack | null) {
     const sensor = useMemo(() => cameraControls(track).zoom, [track])
     // O fator vale para o track em que foi escolhido: outro track (nova abertura, retry) volta a 1×.
-    const [state, setState] = useState<{ track: MediaStreamTrack | null; factor: number; failed: boolean }>({ track, factor: 1, failed: false })
+    const [state, setState] = useState<ZoomState>(() => initial(track))
     const [badge, setBadge] = useState(false)
-    const current = state.track === track ? state : { track, factor: 1, failed: false }
+    const current = state.track === track ? state : initial(track)
     const hardware = sensor && !current.failed ? sensor : null
-    const range = useMemo<ZoomRange>(() => (hardware ? { min: Math.min(Math.max(1, hardware.min), hardware.max), max: hardware.max, step: hardware.step } : DIGITAL_RANGE), [hardware])
+    const range = useMemo<ZoomRange>(() => {
+        if (hardware) return { min: Math.min(Math.max(1, hardware.min), hardware.max), max: hardware.max, step: hardware.step }
+        return { min: current.base, max: current.base * DIGITAL_ZOOM_MAX, step: 0 }
+    }, [hardware, current.base])
     const factor = clampZoom(current.factor, range)
 
     const pinchFrom = useRef(factor)
-    const pending = useRef<number | null>(null)
-    const frame = useRef<number | null>(null)
-    const busy = useRef(false)
+    const queue = useRef<ZoomQueue | null>(null)
     const badgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     useEffect(
         () => () => {
-            if (frame.current !== null) cancelAnimationFrame(frame.current)
+            if (queue.current?.frame != null) cancelAnimationFrame(queue.current.frame)
+            queue.current = null
             if (badgeTimer.current) clearTimeout(badgeTimer.current)
-            frame.current = null
-            pending.current = null
         },
         [track],
     )
 
-    const flush = () => {
-        frame.current = null
-        if (busy.current || pending.current === null || !track || !hardware) return
-        const value = pending.current
-        pending.current = null
-        busy.current = true
-        void applyTrackConstraints(track, zoomConstraints(value, hardware)).then((ok) => {
-            busy.current = false
+    const queueFor = (active: MediaStreamTrack) => {
+        if (queue.current?.track !== active) queue.current = { track: active, pending: null, frame: null, busy: false, applied: Math.min(Math.max(1, sensor?.min ?? 1), sensor?.max ?? 1) }
+        return queue.current
+    }
+
+    const flush = (owned: ZoomQueue, limits: ZoomRange) => {
+        owned.frame = null
+        if (queue.current !== owned || owned.busy || owned.pending === null) return
+        const value = owned.pending
+        owned.pending = null
+        owned.busy = true
+        void applyTrackConstraints(owned.track, zoomConstraints(value, limits)).then((ok) => {
+            owned.busy = false
+            // Resposta de um track que já saiu (aba oculta, nova abertura): não mexe na fila nem no estado do atual.
+            if (queue.current !== owned) return
             if (!ok) {
-                pending.current = null
-                setState((previous) => ({ track, factor: previous.track === track ? previous.factor : 1, failed: true }))
+                owned.pending = null
+                const base = sensorZoomOf(owned.track, owned.applied)
+                setState((previous) => ({ track: owned.track, factor: previous.track === owned.track ? previous.factor : 1, failed: true, base }))
                 return
             }
-            if (pending.current !== null) frame.current = requestAnimationFrame(flush)
+            owned.applied = value
+            if (owned.pending !== null) owned.frame = requestAnimationFrame(() => flush(owned, limits))
         })
     }
 
     const set = (next: number) => {
         const value = clampZoom(next, range)
-        setState({ track, factor: value, failed: current.failed })
+        setState({ ...current, track, factor: value })
         if (!hardware || !track) return
-        pending.current = value
-        if (frame.current === null) frame.current = requestAnimationFrame(flush)
+        const owned = queueFor(track)
+        owned.pending = value
+        if (owned.frame === null) owned.frame = requestAnimationFrame(() => flush(owned, hardware))
     }
 
     const showBadge = (hideLater: boolean) => {
@@ -74,8 +113,8 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
 
     return {
         factor,
-        /** Escala da prévia e do recorte da foto (1 com o zoom do sensor). */
-        digitalZoom: hardware ? 1 : factor,
+        /** Escala da prévia e do recorte da foto (1 com o zoom do sensor; sobre a base do sensor depois de uma recusa). */
+        digitalZoom: hardware ? 1 : factor / current.base,
         badge,
         start: () => {
             pinchFrom.current = factor

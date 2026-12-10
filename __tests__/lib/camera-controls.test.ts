@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { applyTrackConstraints, cameraControls, clampZoom, continuousFocusConstraints, focusAtConstraints, photoConstraints, zoomConstraints } from "@/lib/camera"
+import {
+    applyTrackConstraints,
+    cameraControls,
+    clampZoom,
+    continuousFocusConstraints,
+    displayToSensorPoint,
+    estimateSensorRotation,
+    focusAtConstraints,
+    photoConstraints,
+    zoomConstraints,
+} from "@/lib/camera"
 
 /** Controles do track da câmera da foto: leitura das capacidades e constraints de foco e zoom, com e sem suporte. */
 
@@ -47,15 +57,18 @@ describe("cameraControls", () => {
 describe("constraints de foco", () => {
     const point = { x: 0.3, y: 0.7 }
 
-    it("com single-shot e ponto: single-shot no ponto", () => {
+    it("com contínuo e single-shot anunciados: o contínuo no ponto (o single-shot não refoca a prévia no Android)", () => {
         expect(focusAtConstraints(point, { zoom: null, focusModes: ["continuous", "single-shot"], pointsOfInterest: true })).toEqual({
-            advanced: [{ focusMode: "single-shot", pointsOfInterest: [point] }],
+            advanced: [{ focusMode: "continuous", pointsOfInterest: [point] }],
+        })
+        expect(focusAtConstraints(point, { zoom: null, focusModes: ["single-shot", "continuous"], pointsOfInterest: true })).toEqual({
+            advanced: [{ focusMode: "continuous", pointsOfInterest: [point] }],
         })
     })
 
-    it("só contínuo com ponto: contínuo no ponto", () => {
-        expect(focusAtConstraints(point, { zoom: null, focusModes: ["continuous"], pointsOfInterest: true })).toEqual({
-            advanced: [{ focusMode: "continuous", pointsOfInterest: [point] }],
+    it("só single-shot com ponto: single-shot no ponto", () => {
+        expect(focusAtConstraints(point, { zoom: null, focusModes: ["single-shot"], pointsOfInterest: true })).toEqual({
+            advanced: [{ focusMode: "single-shot", pointsOfInterest: [point] }],
         })
     })
 
@@ -87,8 +100,36 @@ describe("zoom e aplicação", () => {
         await expect(applyTrackConstraints(track, { advanced: [] })).resolves.toBe(true)
     })
 
-    it("a foto pede sempre a traseira (exact e, na reserva, ideal)", () => {
+    it("a foto pede sempre a traseira (exact e, na reserva, ideal) e, quando pedido, o acesso ao zoom", () => {
         expect(photoConstraints()).toEqual({ video: { facingMode: { exact: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
         expect((photoConstraints("ideal").video as MediaTrackConstraints).facingMode).toEqual({ ideal: "environment" })
+        expect((photoConstraints("exact", true).video as { zoom?: unknown }).zoom).toBe(true)
+    })
+})
+
+describe("ponto no sensor", () => {
+    const point = { x: 0.2, y: 0.1 }
+
+    it("desfaz a rotação com pontos assimétricos", () => {
+        expect(displayToSensorPoint(point, 0)).toEqual({ x: 0.2, y: 0.1 })
+        // 90° horário: o canto de cima à esquerda do sensor aparece em cima à direita.
+        expect(displayToSensorPoint({ x: 1, y: 0 }, 90)).toEqual({ x: 0, y: 0 })
+        expect(displayToSensorPoint(point, 90)).toEqual({ x: 0.1, y: 0.8 })
+        expect(displayToSensorPoint(point, 180)).toEqual({ x: 0.8, y: 0.9 })
+        expect(displayToSensorPoint(point, 270)).toEqual({ x: 0.9, y: 0.2 })
+        expect(displayToSensorPoint(point, -90)).toEqual(displayToSensorPoint(point, 270))
+    })
+
+    it("estima a rotação pelo ângulo da tela e pelo formato do quadro, só no Android", () => {
+        const portrait = { frameWidth: 1080, frameHeight: 1920 }
+        const landscape = { frameWidth: 1920, frameHeight: 1080 }
+        expect(estimateSensorRotation({ android: false, screenAngle: 0, ...portrait })).toBe(0)
+        // Celular (sensor a 90°): em pé, deitado para a esquerda e para a direita.
+        expect(estimateSensorRotation({ android: true, screenAngle: 0, ...portrait })).toBe(90)
+        expect(estimateSensorRotation({ android: true, screenAngle: 90, ...landscape })).toBe(0)
+        expect(estimateSensorRotation({ android: true, screenAngle: 270, ...landscape })).toBe(180)
+        // Tablet deitado de fábrica (sensor a 0°) segurado em pé.
+        expect(estimateSensorRotation({ android: true, screenAngle: 90, ...portrait })).toBe(270)
+        expect(estimateSensorRotation({ android: true, screenAngle: 0, frameWidth: 0, frameHeight: 0 })).toBe(0)
     })
 })

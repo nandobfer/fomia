@@ -92,6 +92,23 @@ describe("useCameraGestures", () => {
         expect(handlers.onDoubleTap).toHaveBeenCalledTimes(1)
     })
 
+    it("toque, pinça curta e toque no mesmo lugar: o último é toque, não duplo toque", () => {
+        const handlers = setup()
+        fire("pointerDown", 1, 110, 220)
+        fire("pointerUp", 1, 110, 220)
+        now += 50
+        fire("pointerDown", 1, 100, 400)
+        fire("pointerDown", 2, 200, 400)
+        fire("pointerMove", 2, 220, 400)
+        fire("pointerUp", 2, 220, 400)
+        fire("pointerUp", 1, 100, 400)
+        now += 50
+        fire("pointerDown", 1, 112, 222)
+        fire("pointerUp", 1, 112, 222)
+        expect(handlers.onDoubleTap).not.toHaveBeenCalled()
+        expect(handlers.onTap).toHaveBeenCalledTimes(2)
+    })
+
     it("ponteiro cancelado não vira toque e encerra a pinça", () => {
         const handlers = setup()
         fire("pointerDown", 1, 100, 400)

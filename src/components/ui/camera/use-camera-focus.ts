@@ -1,35 +1,20 @@
 "use client"
 
-import { useCallback, useEffect, useRef } from "react"
-import { FOCUS_HOLD_MS, applyTrackConstraints, cameraControls, continuousFocusConstraints, focusAtConstraints, type FramePoint } from "@/lib/camera"
+import { useCallback } from "react"
+import { applyTrackConstraints, cameraControls, continuousFocusConstraints, focusAtConstraints, type FramePoint } from "@/lib/camera"
 
 /**
- * Foco ao tocar: foca no ponto do quadro quando o track aceita (`pointsOfInterest`) e volta ao contínuo depois de
- * `FOCUS_HOLD_MS`; sem foco por ponto, só pede um novo ciclo do contínuo. Falhas são ignoradas: o anel aparece igual.
+ * Foco ao tocar: com foco por ponto (`pointsOfInterest`), o contínuo passa a medir no ponto tocado (o `single-shot` só
+ * sem contínuo); sem foco por ponto, só pede um novo ciclo do contínuo. Falhas são ignoradas: o anel aparece igual.
+ * O ponto chega nos eixos do sensor.
  */
 export function useCameraFocus(track: MediaStreamTrack | null) {
-    const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-    const cancel = () => {
-        if (timer.current) clearTimeout(timer.current)
-        timer.current = null
-    }
-
-    useEffect(() => cancel, [track])
-
     return useCallback(
         (point: FramePoint | null) => {
-            cancel()
             if (!track) return
             const controls = cameraControls(track)
-            const continuous = continuousFocusConstraints(controls)
-            const atPoint = point ? focusAtConstraints(point, controls) : null
-            if (!atPoint) {
-                if (continuous) void applyTrackConstraints(track, continuous)
-                return
-            }
-            void applyTrackConstraints(track, atPoint)
-            if (continuous) timer.current = setTimeout(() => void applyTrackConstraints(track, continuous), FOCUS_HOLD_MS)
+            const constraints = (point ? focusAtConstraints(point, controls) : null) ?? continuousFocusConstraints(controls)
+            if (constraints) void applyTrackConstraints(track, constraints)
         },
         [track],
     )
