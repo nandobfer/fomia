@@ -1,10 +1,10 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react"
+import { cameraErrorOf, cameraSupportError, type CameraError } from "@/lib/camera"
 import { createCodeDetector } from "../scanner/detector"
 
-/** Por que a câmera não abriu (cada um tem a própria mensagem e oferece "Digitar código"). */
-export type CameraError = "inseguro" | "permissao" | "sem-camera" | "falha"
+export { cameraErrorOf, cameraSupportError, type CameraError }
 
 export const CAMERA_ERROR_MESSAGES: Record<CameraError, string> = {
     inseguro: "A câmera só funciona em conexão segura (HTTPS).",
@@ -13,21 +13,6 @@ export const CAMERA_ERROR_MESSAGES: Record<CameraError, string> = {
     falha: "Não foi possível abrir a câmera.",
 }
 
-/** Erro do `getUserMedia` → motivo mostrado. */
-export function cameraErrorOf(error: unknown): CameraError {
-    const name = error instanceof Error || (typeof error === "object" && error !== null && "name" in error) ? String((error as { name: unknown }).name) : ""
-    if (name === "NotAllowedError" || name === "SecurityError") return "permissao"
-    if (name === "NotFoundError" || name === "OverconstrainedError") return "sem-camera"
-    return "falha"
-}
-
-/** Ambiente sem câmera possível (sem HTTPS ou sem `getUserMedia`); `null` quando dá para tentar abrir. */
-export function cameraSupportError(): CameraError | null {
-    if (typeof window === "undefined") return null
-    if (window.isSecureContext === false) return "inseguro"
-    if (!navigator.mediaDevices?.getUserMedia) return "sem-camera"
-    return null
-}
 const noSubscription = () => () => undefined
 
 /** Folga entre o fim de uma leitura e a próxima (ms). */

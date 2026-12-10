@@ -4,10 +4,12 @@ import { useId, useRef, useState, type ChangeEvent, type ReactNode } from "react
 import { AnimatePresence, motion } from "framer-motion"
 import { Camera, ImageIcon, ImagePlus, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { CameraCapture } from "@/components/ui/camera-capture"
+import { cameraSupportError } from "@/lib/camera"
 import { cn } from "@/lib/utils"
 
 /**
- * Escolha de fotos pela **Galeria** (vários arquivos) ou pela **Câmera** (foto na hora, câmera traseira no celular).
+ * Escolha de fotos pela **Galeria** (vários arquivos) ou pela **Câmera** (foto na hora, sempre começando na traseira).
  * Componente genérico: confere tipo e tamanho e entrega os arquivos aceitos; quem usa envia e mostra as miniaturas.
  * Arquivo sem tipo informado pelo navegador (comum no HEIC) recebe o tipo pela extensão.
  */
@@ -78,30 +80,65 @@ interface PhotoInputsOptions {
 }
 
 /**
- * Inputs de arquivo da Galeria (vários) e da Câmera (traseira), com a mesma triagem de tipo e tamanho. Ponto único:
- * o `PhotoPicker` e qualquer atalho que abra a Galeria ou a Câmera de fora dele usam este hook.
+ * Inputs de arquivo da Galeria (vários) e da Câmera, com a mesma triagem de tipo e tamanho. Ponto único: o
+ * `PhotoPicker` e qualquer atalho que abra a Galeria ou a Câmera de fora dele usam este hook.
+ *
+ * A Câmera abre a câmera própria (`CameraCapture`), que sempre começa na traseira: o `capture="environment"` do input
+ * não escolhe a lente no Android (o app de câmera reabre na última usada). Sem `getUserMedia` ou fora de HTTPS, e no
+ * botão "Usar câmera do aparelho" da câmera própria, o input nativo continua sendo a reserva.
  */
 export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera" }: PhotoInputsOptions): { openGallery: () => void; openCamera: () => void; inputs: ReactNode } {
     const gallery = useRef<HTMLInputElement>(null)
     const camera = useRef<HTMLInputElement>(null)
+    const [cameraOpen, setCameraOpen] = useState(false)
+    // Cada abertura monta uma câmera nova: nenhuma lente escolhida antes sobrevive ao fechar.
+    const [cameraSession, setCameraSession] = useState(0)
     const accept = mimeTypes.join(",")
 
-    const handle = (event: ChangeEvent<HTMLInputElement>) => {
-        const files = Array.from(event.target.files ?? [])
-        event.target.value = ""
+    const deliver = (files: File[]) => {
         if (!files.length) return
         const { accepted, rejected } = screenPhotos(files, mimeTypes, maxBytes)
         rejected.forEach(({ file, reason }) => onReject?.(file, reason))
         if (accepted.length) onAdd(accepted)
     }
 
+    const handle = (event: ChangeEvent<HTMLInputElement>) => {
+        const files = Array.from(event.target.files ?? [])
+        event.target.value = ""
+        deliver(files)
+    }
+
+    const openNativeCamera = () => camera.current?.click()
+
     return {
         openGallery: () => gallery.current?.click(),
-        openCamera: () => camera.current?.click(),
+        openCamera: () => {
+            if (cameraSupportError()) {
+                openNativeCamera()
+                return
+            }
+            setCameraSession((current) => current + 1)
+            setCameraOpen(true)
+        },
         inputs: (
             <>
                 <input ref={gallery} type="file" accept={accept} multiple hidden aria-label={`${label}: ${galleryLabel}`} data-testid="photo-picker-gallery" onChange={handle} />
                 <input ref={camera} type="file" accept={accept} capture="environment" hidden aria-label={`${label}: ${cameraLabel}`} data-testid="photo-picker-camera" onChange={handle} />
+                <CameraCapture
+                    key={cameraSession}
+                    open={cameraOpen}
+                    label={label}
+                    maxBytes={maxBytes}
+                    onCapture={(file) => {
+                        setCameraOpen(false)
+                        deliver([file])
+                    }}
+                    onClose={() => setCameraOpen(false)}
+                    onFallback={() => {
+                        setCameraOpen(false)
+                        openNativeCamera()
+                    }}
+                />
             </>
         ),
     }
