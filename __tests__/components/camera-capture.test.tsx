@@ -593,7 +593,7 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(video().style.transform).toBe("")
     })
 
-    it("dois duplos toques antes da confirmação reaproveitam a mesma volta a 1× e não reenfileiram a base antiga", async () => {
+    it("dois duplos toques antes da confirmação reaproveitam a mesma volta a 1× e não reenfileiram a base antiga nem a pinça entre eles", async () => {
         capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
         supported = { zoom: true }
         setup()
@@ -612,13 +612,16 @@ describe("Câmera própria do PhotoPicker", () => {
         const before = tracks[0]!.applyConstraints.mock.calls.length
         tap(50, 50)
         tap(52, 52)
+        // Pinça até 4× (digital, por cima da base de 2×) e outro duplo toque, tudo antes da confirmação.
+        pinch(2)
+        expect(video().style.transform).toBe("scale(2)")
         tap(50, 50)
         tap(52, 52)
         await act(async () => undefined)
         expect(tracks[0]!.applyConstraints.mock.calls.slice(before)).toEqual([[{ advanced: [{ zoom: 1 }] }]])
         await act(async () => confirmOne())
         await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-        // Nenhum 2× reenfileirado: o sensor fica em 1×.
+        // Nem a base antiga (2×) nem a pinça descartada (4×) são reenfileiradas: o sensor fica em 1×.
         expect(tracks[0]!.applyConstraints.mock.calls.slice(before)).toEqual([[{ advanced: [{ zoom: 1 }] }]])
         expect(video().style.transform).toBe("")
         expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("1,0×")
