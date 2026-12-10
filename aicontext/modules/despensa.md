@@ -187,9 +187,11 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
 - **Pendências de um item** (`reviewDraftIssues`, fonte única do destaque do cartão, do editor, do resumo e do
   salvar): nome, quantidade maior que zero, unidade e qualquer outro campo que o schema do salvar recusa, com a
   mensagem do campo (ex.: "Revise as categorias (até 20, com até 40 caracteres cada)").
-- **Foco:** fechar a edição (Concluir, Fechar, Esc) devolve o foco ao cartão que a abriu; se ele foi removido, o foco
-  vai para a conferência. Os campos da edição (texto, números, unidade, categorias e o "X" das categorias) têm 44 px
-  no celular (`ChipInput` com `touch`).
+- **Foco:** fechar a edição (Concluir, Fechar, Esc) devolve o foco ao cartão tocado, guardado no próprio clique (sem
+  depender de o navegador tê-lo focado, como no Safari); se o item saiu da conferência, o foco vai para a conferência,
+  mesmo com o cartão ainda na página durante a animação de saída. Os campos da edição (texto, números, unidade,
+  categorias e o "X" das categorias) e as opções das listas abertas (unidade e sugestões de categoria) têm 44 px no
+  celular (`ChipInput` com `touch`, que repassa ao `AutocompleteList`).
 - Sem itens: "Nenhum item na conferência. Cancele para fazer um novo envio." e salvar desabilitado.
 
 ### Lista (`PantryList`)
@@ -213,7 +215,8 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
   "Remover <nome> da sua despensa?". Cada abertura monta um painel novo: fechar sem salvar descarta a mudança. Resposta
   404 (item removido em outra aba) fecha o painel e relê a lista. O selo "Em falta" do painel acompanha a quantidade
   em edição. O passo nunca inverte o sentido (como `addQuantity`: se o arredondamento levaria o + a um valor menor ou
-  igual, fica o resultado exato). Fechar devolve o foco à linha; se o item sumiu, ao título "Itens".
+  igual, fica o resultado exato). Fechar devolve o foco à linha tocada (guardada no clique); se o item saiu (removido
+  ou 404), ao título "Itens", mesmo que a linha ainda esteja na página até a lista ser relida.
 - Estados: skeleton com o formato de grupos e linhas, "Não foi possível carregar a sua despensa" com tentar de novo,
   "Sua despensa está vazia" e "Nenhum item encontrado" (com busca ou filtro).
 
