@@ -120,6 +120,10 @@ function useSelectExitGhost(container: HTMLElement | null | undefined) {
       return () => {
         if (reducedMotion() || !node.isConnected) return
         const rect = node.getBoundingClientRect()
+        // A rolagem não vem no `cloneNode`: guarda a da lista real (raiz e viewport do Radix) para a cópia sair mostrando
+        // as mesmas opções que estavam visíveis.
+        const viewport = node.querySelector<HTMLElement>("[data-radix-select-viewport]")
+        const scroll = { root: node.scrollTop, viewport: viewport?.scrollTop ?? 0 }
         const computed = node.ownerDocument.defaultView?.getComputedStyle(node)
         const ghost = node.cloneNode(true) as HTMLElement
         for (const element of [ghost, ...Array.from(ghost.querySelectorAll("[id]"))]) element.removeAttribute("id")
@@ -141,6 +145,9 @@ function useSelectExitGhost(container: HTMLElement | null | undefined) {
         const timer = setTimeout(remove, SELECT_GHOST_MAX_MS)
         ghost.addEventListener("animationend", remove, { once: true })
         host.appendChild(ghost)
+        ghost.scrollTop = scroll.root
+        const ghostViewport = ghost.querySelector<HTMLElement>("[data-radix-select-viewport]")
+        if (ghostViewport) ghostViewport.scrollTop = scroll.viewport
       }
     },
     [container]

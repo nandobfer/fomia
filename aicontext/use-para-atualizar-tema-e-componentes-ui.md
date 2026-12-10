@@ -76,7 +76,7 @@
   fora durante a saída, o retorno de foco não o toma de volta. O `Select` real anima só a abertura
   (`SELECT_CONTENT_CLASS`, sem `animate-out`), porque o Radix Select mantém a trava de toques fora dele enquanto o
   conteúdo estiver montado, inclusive na saída: ele desmonta na hora e uma cópia só visual (`aria-hidden`, `inert`, sem
-  ids nem toques, `SELECT_EXIT_GHOST_CLASS`) anima a saída no mesmo lugar e se remove no `animationend` (sem cópia com
+  ids nem toques, `SELECT_EXIT_GHOST_CLASS`, com a mesma rolagem da raiz e do viewport) anima a saída no mesmo lugar e se remove no `animationend` (sem cópia com
   movimento reduzido).
 - Painel cujo conteúdo depende de um dado que zera ao fechar (ex.: `item` → `null`) guarda o último dado para continuar
   igual durante a saída (`ReviewItemSheet`), com `key` pela identidade do dado: abrir outro item antes do fim da saída

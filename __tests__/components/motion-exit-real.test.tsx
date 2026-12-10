@@ -174,6 +174,37 @@ describe("saídas reais", () => {
         expect(ghost.isConnected).toBe(false)
     })
 
+    it("Select rolado: a cópia sai mostrando as mesmas opções (mesma rolagem da lista real)", async () => {
+        holdRadixExit()
+        const tipos = ["unidade", "pacote", "caixa", "lata", "garrafa", "pote", "saco", "sache", "frasco", "bandeja", "granel"]
+        render(
+            <Select defaultOpen defaultValue="unidade">
+                <SelectTrigger aria-label="Tipo">
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    {tipos.map((tipo) => (
+                        <SelectItem key={tipo} value={tipo}>
+                            {tipo}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>,
+        )
+        const listbox = await screen.findByRole("listbox")
+        const viewport = listbox.querySelector("[data-radix-select-viewport]") as HTMLElement
+        viewport.scrollTop = 120
+        listbox.scrollTop = 8
+        expect(viewport.scrollTop).toBe(120)
+        fireEvent.keyDown(listbox, { key: "Escape" })
+        await waitFor(() => expect(listbox.isConnected).toBe(false))
+        const ghost = document.querySelector("[data-select-exit]") as HTMLElement
+        expect(ghost).toBeTruthy()
+        expect((ghost.querySelector("[data-radix-select-viewport]") as HTMLElement).scrollTop).toBe(120)
+        expect(ghost.scrollTop).toBe(8)
+        finishRadixExit(ghost)
+    })
+
     it("Select com movimento reduzido: fecha na hora, sem cópia", async () => {
         vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false }))
         try {
