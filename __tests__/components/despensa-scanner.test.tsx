@@ -108,6 +108,21 @@ describe("Escaneador", () => {
         await waitFor(() => expect(lookups().some((call) => call.url.endsWith("7890000000001"))).toBe(true), { timeout: 2000 })
     })
 
+    it("sem internet: avisa a falta de conexão, não fica em «buscando» e continua lendo (FOM-9)", async () => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false })
+        try {
+            fakeApiState.items = [pantryItem({ codigoBarras: CODIGO })]
+            renderScanner()
+            frame.codes = [CODIGO]
+            await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Sem conexão com a internet. Confira sua rede e tente de novo."), { timeout: 2000 })
+            expect(lookups()).toHaveLength(0)
+            expect(screen.queryByTestId("scanned-item-sheet")).toBeNull()
+            expect(activeTracks()).toBe(1)
+        } finally {
+            Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true })
+        }
+    })
+
     it("item removido em outra aba: Adicionar recebe 404, o painel fecha e avisa", async () => {
         fakeApiState.items = [pantryItem({ id: "x1", codigoBarras: CODIGO })]
         renderScanner()

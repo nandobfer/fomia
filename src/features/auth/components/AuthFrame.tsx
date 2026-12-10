@@ -7,6 +7,7 @@ import { APP_NAME } from "@/lib/app"
 import { ThemeModeToggle, useThemeMode } from "@nandobfer/integracoes/tema/react"
 import type { ThemeLogos } from "@/lib/theme/assets"
 import { cn } from "@/lib/utils"
+import { SAFE_AREA_PAGE_PX_4, SAFE_AREA_PAGE_PY_10 } from "@/components/ui/safe-area"
 import { ThemeLogo } from "@/features/theme/components/ThemeLogo"
 
 // Canvas de partículas só no cliente (lê os tokens do tema do DOM): evita divergência de hidratação.
@@ -22,7 +23,7 @@ const LoginParticleBackground = dynamic(() => import("./LoginParticleBackground"
 export function AuthFrame({ children, logos, subtitle, notice, wide = false }: { children: ReactNode; logos?: ThemeLogos; subtitle?: string; notice?: string | null; wide?: boolean }) {
     const { mode } = useThemeMode()
     return (
-        <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-10">
+        <main className={cn("relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-background", SAFE_AREA_PAGE_PX_4, SAFE_AREA_PAGE_PY_10)} data-testid="auth-frame">
             <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_top,color-mix(in_oklab,var(--primary)_18%,transparent),transparent_60%)]" aria-hidden="true" />
             <LoginParticleBackground key={mode} />
             <ThemeModeToggle className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-20" />

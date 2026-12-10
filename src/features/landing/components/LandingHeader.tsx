@@ -9,10 +9,11 @@ import { ThemeModeToggle } from "@nandobfer/integracoes/tema/react"
 import type { ThemeLogos } from "@/lib/theme/assets"
 import { cn } from "@/lib/utils"
 import { ThemeLogo } from "@/features/theme/components/ThemeLogo"
+import { InstallAppButton } from "@/features/pwa/install/InstallAppButton"
 import type { LandingNavItem } from "../utils/landing-sections"
 import type { LandingCtas } from "../utils/landing-cta"
 import { LandingCtaButtons } from "./LandingCtaButtons"
-import { LANDING_CONTAINER } from "./landing-layout"
+import { LANDING_CONTAINER_SAFE } from "./landing-layout"
 
 /** Altura máxima do menu do celular: a janela menos a barra do topo (`h-16`) e a área segura de cima. */
 const MOBILE_MENU_MAX_HEIGHT = "calc(100dvh - 4rem - env(safe-area-inset-top, 0px))"
@@ -33,7 +34,7 @@ export function LandingHeader({ ctas, nav, logos }: { ctas: LandingCtas; nav: La
             className={cn("fixed inset-x-0 top-0 z-40 border-b pt-[env(safe-area-inset-top)] transition-colors duration-200", scrolled || open ? "border-border bg-background/90 backdrop-blur-md" : "border-transparent bg-transparent")}
             data-testid="landing-header"
         >
-            <div className={cn(LANDING_CONTAINER, "flex h-16 items-center justify-between gap-6")}>
+            <div className={cn(LANDING_CONTAINER_SAFE, "flex h-16 items-center justify-between gap-6")} data-testid="landing-header-bar">
                 <Link href="/" onClick={close} className="shrink-0">
                     <ThemeLogo logos={logos} className="h-8" />
                 </Link>
@@ -45,6 +46,14 @@ export function LandingHeader({ ctas, nav, logos }: { ctas: LandingCtas; nav: La
                     ))}
                 </nav>
                 <div className="hidden items-center gap-2 md:flex">
+                    <InstallAppButton
+                        render={({ onClick, label, icon }) => (
+                            <Button type="button" variant="ghost" onClick={onClick}>
+                                {icon}
+                                {label}
+                            </Button>
+                        )}
+                    />
                     <ThemeModeToggle />
                     <LandingCtaButtons ctas={ctas} size="default" />
                 </div>
@@ -67,7 +76,7 @@ export function LandingHeader({ ctas, nav, logos }: { ctas: LandingCtas; nav: La
                         className="overflow-hidden md:hidden"
                     >
                         {/* Cabe na altura útil da janela e rola: em tela baixa os botões continuam alcançáveis. */}
-                        <div className={cn(LANDING_CONTAINER, "flex flex-col gap-6 overflow-y-auto overscroll-contain pb-6")} style={{ maxHeight: MOBILE_MENU_MAX_HEIGHT }}>
+                        <div data-testid="landing-mobile-menu-body" className={cn(LANDING_CONTAINER_SAFE, "flex flex-col gap-6 overflow-y-auto overscroll-contain pb-6")} style={{ maxHeight: MOBILE_MENU_MAX_HEIGHT }}>
                             <nav aria-label="Seções" className="flex flex-col gap-1">
                                 {nav.map((item) => (
                                     <a key={item.id} href={item.href} onClick={close} className="rounded-md px-2 py-2 text-base font-medium text-foreground hover:bg-muted">
@@ -75,7 +84,18 @@ export function LandingHeader({ ctas, nav, logos }: { ctas: LandingCtas; nav: La
                                     </a>
                                 ))}
                             </nav>
-                            <LandingCtaButtons ctas={ctas} stack onNavigate={close} />
+                            <div className="flex flex-col gap-3">
+                                <LandingCtaButtons ctas={ctas} stack onNavigate={close} />
+                                <InstallAppButton
+                                    onSelect={close}
+                                    render={({ onClick, label, icon }) => (
+                                        <Button type="button" variant="ghost" className="w-full" onClick={onClick}>
+                                            {icon}
+                                            {label}
+                                        </Button>
+                                    )}
+                                />
+                            </div>
                         </div>
                     </motion.div>
                 )}
