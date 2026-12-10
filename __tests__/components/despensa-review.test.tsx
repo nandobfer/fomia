@@ -6,7 +6,20 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { framerMotionMock } from "../helpers/framer-motion"
 import { fakeApi, fakeApiState, pantryItem, resetFakeApi, reviewItem, submissionDto, withQuery } from "../helpers/despensa-api"
 
-vi.mock("framer-motion", () => framerMotionMock())
+/** `keepExiting`: o `AnimatePresence` mantém na página os filhos que saíram (como durante a animação de saída). */
+const presence = vi.hoisted(() => ({ keepExiting: false }))
+vi.mock("framer-motion", async () => {
+    const React = await import("react")
+    function KeepingPresence({ children }: { children: React.ReactNode }) {
+        const previous = React.useRef<React.ReactElement[]>([])
+        const current = React.Children.toArray(children) as React.ReactElement[]
+        const keys = new Set(current.map((child) => child.key))
+        const shown = presence.keepExiting ? [...current, ...previous.current.filter((child) => !keys.has(child.key))] : current
+        previous.current = shown
+        return React.createElement(React.Fragment, null, shown)
+    }
+    return { ...framerMotionMock(), AnimatePresence: KeepingPresence }
+})
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
 
 const { ReviewPanel, reviewDisplayOrder, reviewSummary } = await import("@/features/despensa/components/ReviewPanel")
@@ -165,22 +178,48 @@ describe("Conferência", () => {
         h11(within(panel).getByRole("button", { name: "Remover Ferro" }))
     })
 
-    it("fechar a edição devolve o foco ao cartão (Concluir e Esc); item removido foca a conferência", async () => {
+    it("fechar a edição devolve o foco ao cartão tocado, mesmo sem foco prévio (Concluir e Esc)", async () => {
         renderPanel([reviewItem({ nome: "Arroz" }), reviewItem({ nome: "Feijão", quantidade: 1, unidade: "kg" })])
         const feijao = screen.getByRole("button", { name: "Editar Feijão" })
-        feijao.focus()
+        // Toque sem foco no botão (como no Safari): o foco está em outro controle ao abrir.
+        screen.getByRole("button", { name: "Editar Arroz" }).focus()
         let panel = await openEditor("Feijão")
         fireEvent.click(within(panel).getByRole("button", { name: "Concluir" }))
         await waitFor(() => expect(document.activeElement).toBe(feijao))
-        feijao.focus()
+        ;(document.activeElement as HTMLElement).blur()
         panel = await openEditor("Feijão")
         fireEvent.keyDown(document.activeElement ?? panel, { key: "Escape" })
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         await waitFor(() => expect(document.activeElement).toBe(feijao))
-        feijao.focus()
-        panel = await openEditor("Feijão")
-        fireEvent.click(within(panel).getByRole("button", { name: "Remover da conferência" }))
-        await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("review-panel")))
+    })
+
+    it("item removido foca a conferência, mesmo com o cartão ainda na página durante a saída", async () => {
+        presence.keepExiting = true
+        try {
+            renderPanel([reviewItem({ nome: "Arroz" }), reviewItem({ nome: "Feijão", quantidade: 1, unidade: "kg" })])
+            const feijao = screen.getByRole("button", { name: "Editar Feijão" })
+            feijao.focus()
+            const panel = await openEditor("Feijão")
+            fireEvent.click(within(panel).getByRole("button", { name: "Remover da conferência" }))
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            expect(feijao.isConnected).toBe(true)
+            await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("review-panel")))
+        } finally {
+            presence.keepExiting = false
+        }
+    })
+
+    it("opções abertas de unidade e de sugestão de categoria com 44 px no celular", async () => {
+        renderPanel()
+        const panel = await openEditor("Arroz")
+        fireEvent.change(within(panel).getByLabelText("Categorias"), { target: { value: "Gr" } })
+        const suggestion = await screen.findByRole("option", { name: /Grãos/ })
+        expect(suggestion.className.split(/\s+/)).toContain("min-h-11")
+        const unit = within(panel).getByLabelText("Unidade")
+        fireEvent.pointerDown(unit, { button: 0, ctrlKey: false, pointerType: "mouse" })
+        const options = await screen.findAllByRole("option", { name: /^(unidade|g|kg|ml|L)$/ })
+        expect(options).toHaveLength(5)
+        for (const option of options) expect(option.className.split(/\s+/)).toContain("min-h-11")
     })
 
     it("cancelar descarta a conferência mostrada (id e revisão)", async () => {

@@ -58,11 +58,22 @@ export function PantryList() {
         if (filtered) setClosedFiltered(next)
         else setClosed(next)
     }
-    /** Foco ao fechar o painel de um item que sumiu (removido). */
+    /**
+     * Foco ao fechar o painel: a linha que o abriu (guardada no clique, sem depender de o navegador tê-la focado) ou,
+     * se o item saiu da despensa, o título "Itens" (a linha ainda pode estar na página até a lista ser relida).
+     */
     const headingRef = useRef<HTMLHeadingElement>(null)
+    const focusAfterPanel = useRef<{ opener: HTMLElement | null; removed: boolean }>({ opener: null, removed: false })
+    const returnFocus = () => {
+        const { opener, removed } = focusAfterPanel.current
+        return !removed && opener?.isConnected ? opener : headingRef.current
+    }
     /** Item do painel; `session` sobe a cada abertura (painel novo: fechar sem salvar descarta a mudança). */
     const [panel, setPanel] = useState<{ item: PantryItemDto; open: boolean; session: number } | null>(null)
-    const openItem = (item: PantryItemDto) => setPanel((current) => ({ item, open: true, session: (current?.session ?? 0) + 1 }))
+    const openItem = (item: PantryItemDto, trigger: HTMLElement) => {
+        focusAfterPanel.current = { opener: trigger, removed: false }
+        setPanel((current) => ({ item, open: true, session: (current?.session ?? 0) + 1 }))
+    }
     const total = all.data?.length
 
     return (
@@ -113,7 +124,7 @@ export function PantryList() {
                     </Accordion>
                 )}
             </div>
-            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocusFallback={headingRef} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
+            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocus={returnFocus} onRemoved={() => (focusAfterPanel.current = { ...focusAfterPanel.current, removed: true })} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
         </section>
     )
 }

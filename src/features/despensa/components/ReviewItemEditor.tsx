@@ -74,6 +74,8 @@ export const REVIEW_EXTRA_ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr
 const TOUCH_SMALL = "h-11 md:h-8"
 /** Campos (texto, número, unidade): 44 px no celular, altura padrão a partir de `md`. */
 export const TOUCH_FIELD = "h-11 md:h-9"
+/** Opções das listas abertas (unidade): 44 px no celular. */
+export const TOUCH_OPTION = "min-h-11 md:min-h-0"
 
 const photoUrl = (id: string) => withBasePath(`/api/despensa/envio/fotos/${id}`)
 const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
@@ -128,7 +130,7 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                         </SelectTrigger>
                         <SelectContent>
                             {PANTRY_UNITS.map((unit) => (
-                                <SelectItem key={unit} value={unit}>
+                                <SelectItem key={unit} value={unit} className={TOUCH_OPTION}>
                                     {PANTRY_UNIT_LABELS[unit]}
                                 </SelectItem>
                             ))}

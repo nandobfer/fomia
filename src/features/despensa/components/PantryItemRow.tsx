@@ -9,12 +9,12 @@ import { formatAmount } from "../units"
 import { PantryItemThumbnail } from "./PantryItemThumbnail"
 
 /** Linha da lista: o item inteiro é o alvo de toque (abre o painel do item); "Em falta" fica esmaecido. */
-export function PantryItemRow({ item, onOpen }: { item: PantryItemDto; onOpen: () => void }) {
+export function PantryItemRow({ item, onOpen }: { item: PantryItemDto; onOpen: (trigger: HTMLElement) => void }) {
     const outOfStock = item.quantidade === 0
     return (
         <button
             type="button"
-            onClick={onOpen}
+            onClick={(event) => onOpen(event.currentTarget)}
             aria-label={`Abrir ${item.nome}`}
             data-out-of-stock={outOfStock || undefined}
             className={cn(

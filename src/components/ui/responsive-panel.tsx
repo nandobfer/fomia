@@ -1,6 +1,6 @@
 "use client"
 
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react"
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -44,19 +44,20 @@ interface ResponsivePanelProps {
     className?: string
     closeLabel?: string
     /**
-     * Onde o foco vai ao fechar quando o controle que abriu o painel não existe mais (ex.: o item foi removido). Sem o
-     * controle e sem este alvo, o foco fica onde o navegador deixar.
+     * Quem recebe o foco ao fechar. O painel é aberto por estado (sem `Dialog.Trigger`): quem usa guarda o controle que o
+     * abriu (no próprio clique, sem depender de o navegador tê-lo focado; o Safari não foca botões ao tocar) e decide o
+     * alvo estável quando a ação removeu o item. Sem ela, volta ao elemento que estava focado na abertura.
      */
-    returnFocusFallback?: RefObject<HTMLElement | null>
+    returnFocus?: () => HTMLElement | null
     children: ReactNode
 }
 
 /**
- * O painel é aberto por estado (sem `Dialog.Trigger`), então o Radix não sabe a quem devolver o foco. Guarda o elemento
- * focado no momento da abertura (efeito de layout: roda antes do foco automático do Radix, que é um efeito comum) e o
- * devolve ao fechar, seja pela ação principal, pelo "Fechar", por Esc ou por clique fora.
+ * Devolve o foco ao fechar (ação principal, "Fechar", Esc ou clique fora). Com `returnFocus`, o alvo é o que ela
+ * devolver; sem ela, o elemento focado no momento da abertura (efeito de layout: roda antes do foco automático do
+ * Radix, que é um efeito comum), se ainda estiver na página.
  */
-function useReturnFocus(open: boolean, fallback: RefObject<HTMLElement | null> | undefined) {
+function useReturnFocus(open: boolean, returnFocus: (() => HTMLElement | null) | undefined) {
     const opener = useRef<HTMLElement | null>(null)
     useLayoutEffect(() => {
         if (!open) return
@@ -65,15 +66,15 @@ function useReturnFocus(open: boolean, fallback: RefObject<HTMLElement | null> |
     }, [open])
     return (event: Event) => {
         event.preventDefault()
-        const target = opener.current?.isConnected ? opener.current : (fallback?.current ?? null)
+        const target = returnFocus ? returnFocus() : opener.current?.isConnected ? opener.current : null
         opener.current = null
-        target?.focus({ preventScroll: false })
+        target?.focus()
     }
 }
 
-export function ResponsivePanel({ open, onOpenChange, title, description, mobile = "sheet", footer, className, closeLabel = "Fechar", returnFocusFallback, children }: ResponsivePanelProps) {
+export function ResponsivePanel({ open, onOpenChange, title, description, mobile = "sheet", footer, className, closeLabel = "Fechar", returnFocus, children }: ResponsivePanelProps) {
     const container = usePortalContainer()
-    const onCloseAutoFocus = useReturnFocus(open, returnFocusFallback)
+    const onCloseAutoFocus = useReturnFocus(open, returnFocus)
     return (
         <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
             <DialogPrimitive.Portal container={container}>

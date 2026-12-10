@@ -163,10 +163,11 @@ describe("Lista da despensa", () => {
         expect(within(panel).queryByText("Em falta")).toBeNull()
     })
 
-    it("fechar o painel devolve o foco à linha; item removido foca o título da lista", async () => {
+    it("fechar o painel devolve o foco à linha tocada (sem foco prévio); item removido foca o título da lista", async () => {
         renderList()
         const row = await screen.findByRole("button", { name: "Abrir Arroz" })
-        row.focus()
+        // Toque sem foco na linha (como no Safari): o foco está em outro controle ao abrir.
+        screen.getByRole("button", { name: "Abrir Vela" }).focus()
         fireEvent.click(row)
         let panel = await screen.findByRole("dialog", { name: "Arroz" })
         fireEvent.keyDown(document.activeElement ?? panel, { key: "Escape" })
@@ -175,11 +176,22 @@ describe("Lista da despensa", () => {
         row.focus()
         fireEvent.click(row)
         panel = await screen.findByRole("dialog", { name: "Arroz" })
-        fakeApiState.items = ITEMS.filter((item) => item.id !== "a")
-        fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))
-        fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remover" }))
-        await waitFor(() => expect(screen.queryByRole("button", { name: "Abrir Arroz" })).toBeNull())
-        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Itens" })))
+        // A lista ainda não foi relida: a linha continua na página quando o painel fecha.
+        const originalGet = fakeApi.get.getMockImplementation()!
+        fakeApi.get.mockImplementation(async (url: string) => {
+            fakeApiState.calls.push({ method: "get", url })
+            if (url.startsWith("/despensa/itens")) await new Promise(() => undefined)
+            return { data: { success: true, data: url.startsWith("/despensa/categorias") ? fakeApiState.categories : null } }
+        })
+        try {
+            fireEvent.click(within(panel).getByRole("button", { name: "Remover" }))
+            fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remover" }))
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            expect(row.isConnected).toBe(true)
+            await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Itens" })))
+        } finally {
+            fakeApi.get.mockImplementation(originalGet)
+        }
     })
 
     it("grupos só animam sem movimento reduzido (abrir, fechar e a seta)", async () => {

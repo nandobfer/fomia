@@ -18,7 +18,7 @@ export const PANTRY_GROUP_CONTENT_CLASS = "overflow-hidden text-sm motion-safe:d
 export const PANTRY_GROUP_CHEVRON_CLASS = "h-4 w-4 shrink-0 motion-safe:transition-transform motion-safe:duration-200"
 
 /** Grupo recolhível da lista ("Grãos · 4"). O conteúdo de um grupo fechado não é montado. */
-export function PantryGroup({ group, onOpenItem }: { group: PantryGroupData; onOpenItem: (item: PantryItemDto) => void }) {
+export function PantryGroup({ group, onOpenItem }: { group: PantryGroupData; onOpenItem: (item: PantryItemDto, trigger: HTMLElement) => void }) {
     return (
         <AccordionItem value={group.key} className="border-b-0">
             <AccordionPrimitive.Header className="flex">
@@ -33,7 +33,7 @@ export function PantryGroup({ group, onOpenItem }: { group: PantryGroupData; onO
                 <ul className={`${PANTRY_GROUP_GRID} pb-3`}>
                     {group.items.map((item) => (
                         <li key={item.id} className="min-w-0">
-                            <PantryItemRow item={item} onOpen={() => onOpenItem(item)} />
+                            <PantryItemRow item={item} onOpen={(trigger) => onOpenItem(item, trigger)} />
                         </li>
                     ))}
                 </ul>

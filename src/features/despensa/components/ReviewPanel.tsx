@@ -70,8 +70,17 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
     const [order] = useState(() => reviewDisplayOrder(submission.propostas))
     const [editing, setEditing] = useState<string | null>(null)
     const [confirmCancel, setConfirmCancel] = useState(false)
-    /** Foco ao fechar a edição de um item removido (o cartão que a abriu sumiu). */
+    /**
+     * Foco ao fechar a edição: o cartão que a abriu (guardado no clique) ou, se o item saiu da conferência, a própria
+     * conferência. A remoção escolhe o alvo estável explicitamente: o cartão ainda pode estar na página durante a
+     * animação de saída e sumiria com o foco.
+     */
     const panelRef = useRef<HTMLDivElement>(null)
+    const focusAfterEdit = useRef<{ opener: HTMLElement | null; removed: boolean }>({ opener: null, removed: false })
+    const returnFocus = () => {
+        const { opener, removed } = focusAfterEdit.current
+        return !removed && opener?.isConnected ? opener : panelRef.current
+    }
     const save = useSavePantryReview()
     const cancel = useCancelPantrySubmission()
     const busy = save.isPending || cancel.isPending
@@ -102,7 +111,11 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
                             const draft = drafts[index]!
                             return (
                                 <motion.li key={draft.chave} className="min-w-0" variants={listItem} initial="hidden" animate="visible" exit="exit">
-                                    <ReviewItemCard item={draft} photos={submission.fotos} mergeTarget={targets[index] ?? null} disabled={busy} onOpen={() => setEditing(draft.chave)} />
+                                    <ReviewItemCard item={draft} photos={submission.fotos} mergeTarget={targets[index] ?? null} disabled={busy} onOpen={(trigger) => {
+                                            focusAfterEdit.current = { opener: trigger, removed: false }
+                                            setEditing(draft.chave)
+                                        }}
+                                    />
                                 </motion.li>
                             )
                         })}
@@ -118,11 +131,12 @@ export function ReviewPanel({ submission, existing, categories }: ReviewPanelPro
                 disabled={busy}
                 onChange={(next) => setDrafts((current) => current.map((row) => (row.chave === next.chave ? next : row)))}
                 onRemove={() => {
+                    focusAfterEdit.current = { ...focusAfterEdit.current, removed: true }
                     setDrafts((current) => current.filter((row) => row.chave !== editing))
                     setEditing(null)
                 }}
                 onClose={() => setEditing(null)}
-                returnFocusFallback={panelRef}
+                returnFocus={returnFocus}
             />
             <ConfirmDialog
                 open={confirmCancel}

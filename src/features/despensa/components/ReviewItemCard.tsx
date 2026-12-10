@@ -30,7 +30,8 @@ interface ReviewItemCardProps {
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
     disabled?: boolean
-    onOpen: () => void
+    /** Recebe o próprio cartão: o foco volta a ele ao fechar a edição. */
+    onOpen: (trigger: HTMLElement) => void
 }
 
 /** Cartão resumido de um item da conferência; tocar abre a edição completa. */
@@ -43,7 +44,7 @@ export function ReviewItemCard({ item, photos, mergeTarget, disabled, onOpen }: 
         <button
             type="button"
             disabled={disabled}
-            onClick={onOpen}
+            onClick={(event) => onOpen(event.currentTarget)}
             aria-label={`Editar ${title}`}
             data-invalid={issues.length > 0 || undefined}
             className={cn(

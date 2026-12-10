@@ -21,7 +21,10 @@ interface ChipInputProps {
     suggestionsFooter?: string
     max?: number
     className?: string
-    /** Alvos de 44 px no celular (campo, "Adicionar" e remover chip); tamanho padrão a partir de `md`. Sem ela, nada muda. */
+    /**
+     * Alvos de 44 px no celular (campo, "Adicionar", sugestões e remover chip); tamanho padrão a partir de `md`. Sem ela,
+     * nada muda.
+     */
     touch?: boolean
     "aria-label"?: string
     "aria-describedby"?: string
@@ -115,6 +118,7 @@ export function ChipInput({ value, onChange, id, placeholder, disabled, suggesti
                     footer={suggestionsFooter}
                     onPick={(option) => add([option.value])}
                     onHover={nav.setActiveIndex}
+                    touch={touch}
                 />
             </div>
             <ChipList items={value.map((item) => ({ value: item, label: item }))} onRemove={(item) => onChange(value.filter((current) => current !== item))} disabled={disabled} touch={touch} aria-label="Adicionados" />

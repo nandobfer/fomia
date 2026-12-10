@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState, type RefObject } from "react"
+import { useId, useState } from "react"
 import axios from "axios"
 import { useQueryClient } from "@tanstack/react-query"
 import { Trash2 } from "lucide-react"
@@ -22,15 +22,17 @@ interface PantryItemSheetProps {
     item: PantryItemDto
     open: boolean
     onClose: () => void
-    /** Foco ao fechar quando a linha que abriu o painel sumiu (item removido). */
-    returnFocusFallback?: RefObject<HTMLElement | null>
+    /** Quem recebe o foco ao fechar (a linha que abriu ou, se o item saiu, um alvo estável). */
+    returnFocus?: () => HTMLElement | null
+    /** O item saiu da despensa (removido aqui ou em outra aba, 404): chamado antes de fechar. */
+    onRemoved?: () => void
 }
 
 /**
  * Painel do item salvo: painel inferior no celular, janela a partir de `md`. Quem usa monta um painel novo (`key`) a
  * cada abertura, então fechar sem salvar descarta a mudança; o item continua montado durante a animação de saída.
  */
-export function PantryItemSheet({ item, open, onClose, returnFocusFallback }: PantryItemSheetProps) {
+export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }: PantryItemSheetProps) {
     const id = useId()
     const queryClient = useQueryClient()
     const adjust = useAdjustPantryQuantity()
@@ -42,6 +44,7 @@ export function PantryItemSheet({ item, open, onClose, returnFocusFallback }: Pa
     /** O item sumiu (removido em outra aba): fecha o painel e relê a lista; o aviso de erro já saiu no hook. */
     const closeIfGone = (failure: unknown) => {
         if (!axios.isAxiosError(failure) || failure.response?.status !== 404) return
+        onRemoved?.()
         setConfirmRemove(false)
         onClose()
         void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
@@ -53,7 +56,7 @@ export function PantryItemSheet({ item, open, onClose, returnFocusFallback }: Pa
             open={open}
             onOpenChange={(next) => !next && !busy && onClose()}
             mobile="sheet"
-            returnFocusFallback={returnFocusFallback}
+            returnFocus={returnFocus}
             title={item.nome}
             footer={
                 <>
@@ -96,6 +99,7 @@ export function PantryItemSheet({ item, open, onClose, returnFocusFallback }: Pa
                 onConfirm={() =>
                     remove.mutate(item.id, {
                         onSuccess: () => {
+                            onRemoved?.()
                             setConfirmRemove(false)
                             onClose()
                         },
