@@ -59,15 +59,32 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
     const pinchFrom = useRef(factor)
     const queue = useRef<ZoomQueue | null>(null)
     const badgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    // Track ainda na prévia: a resposta da restauração do sensor só vale para ele.
+    const liveTrack = useRef(track)
 
-    useEffect(
-        () => () => {
+    useEffect(() => {
+        liveTrack.current = track
+        return () => {
+            liveTrack.current = null
             if (queue.current?.frame != null) cancelAnimationFrame(queue.current.frame)
             queue.current = null
             if (badgeTimer.current) clearTimeout(badgeTimer.current)
-        },
-        [track],
-    )
+        }
+    }, [track])
+
+    /**
+     * Depois de uma recusa, o duplo toque tenta devolver o sensor ao 1×: confirmado, o zoom do sensor volta a valer (base
+     * 1, pinça pelo sensor de novo); recusado de novo, fica na base em que o sensor parou.
+     */
+    const restoreSensor = () => {
+        if (!sensor || !track || !current.failed) return
+        const one = Math.min(Math.max(1, sensor.min), sensor.max)
+        void applyTrackConstraints(track, zoomConstraints(one, sensor)).then((ok) => {
+            if (!ok || liveTrack.current !== track) return
+            queue.current = null
+            setState({ track, factor: one, failed: false, base: 1 })
+        })
+    }
 
     const queueFor = (active: MediaStreamTrack) => {
         if (queue.current?.track !== active) queue.current = { track: active, pending: null, frame: null, busy: false, applied: Math.min(Math.max(1, sensor?.min ?? 1), sensor?.max ?? 1) }
@@ -124,6 +141,7 @@ export function useCameraZoom(track: MediaStreamTrack | null) {
         end: () => showBadge(true),
         reset: () => {
             set(range.min)
+            restoreSensor()
             showBadge(true)
         },
     }

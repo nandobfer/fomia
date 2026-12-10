@@ -138,6 +138,8 @@ describe("Câmera própria do PhotoPicker", () => {
         lenses = ["environment", "user"]
         idealPick = null
         Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: mediaDevices() })
+        // Sem decisão sobre a câmera ainda (o happy-dom responderia "granted").
+        Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: async () => ({ state: "prompt" }) } })
         Object.defineProperty(window, "isSecureContext", { configurable: true, value: true })
         Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => 4 })
         Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: vi.fn(async () => undefined) })
@@ -464,7 +466,7 @@ describe("Câmera própria do PhotoPicker", () => {
         expect(video().style.transform).toBe("")
     })
 
-    it("tocar mostra o anel no ponto e foca ali com o contínuo, mesmo com single-shot anunciado; não tira foto", async () => {
+    it("tocar mostra o anel no ponto, foca ali com o contínuo (mesmo com single-shot) e volta à região central depois; não tira foto", async () => {
         setVideoSize(1080, 1920)
         capabilities = { focusMode: ["continuous", "single-shot"] }
         supported = { pointsOfInterest: true }
@@ -472,20 +474,39 @@ describe("Câmera própria do PhotoPicker", () => {
         openCamera()
         await waitRunning()
         sizePreview(390, 844)
-        tap(195, 211)
-        const ring = screen.getByTestId("camera-focus-ring")
-        expect(ring.style.left).toBe("159px")
-        expect(ring.style.top).toBe("175px")
-        const [constraints] = tracks[0]!.applyConstraints.mock.calls[0]! as [{ advanced: { focusMode: string; pointsOfInterest: { x: number; y: number }[] }[] }]
-        expect(constraints.advanced[0]!.focusMode).toBe("continuous")
-        // Fora do Android, o quadro exibido e o do sensor têm os mesmos eixos.
-        expect(constraints.advanced[0]!.pointsOfInterest[0]!.x).toBeCloseTo(0.5)
-        expect(constraints.advanced[0]!.pointsOfInterest[0]!.y).toBeCloseTo(0.25)
-        expect(tracks[0]!.applyConstraints).toHaveBeenCalledTimes(1)
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+        try {
+            tap(195, 211)
+            const ring = screen.getByTestId("camera-focus-ring")
+            expect(ring.style.left).toBe("159px")
+            expect(ring.style.top).toBe("175px")
+            const [constraints] = tracks[0]!.applyConstraints.mock.calls[0]! as [{ advanced: { focusMode: string; pointsOfInterest: { x: number; y: number }[] }[] }]
+            expect(constraints.advanced[0]!.focusMode).toBe("continuous")
+            // Fora do Android e do ChromeOS, o quadro exibido e o do sensor têm os mesmos eixos.
+            expect(constraints.advanced[0]!.pointsOfInterest[0]!.x).toBeCloseTo(0.5)
+            expect(constraints.advanced[0]!.pointsOfInterest[0]!.y).toBeCloseTo(0.25)
+            expect(tracks[0]!.applyConstraints).toHaveBeenCalledTimes(1)
+            vi.advanceTimersByTime(2999)
+            expect(tracks[0]!.applyConstraints).toHaveBeenCalledTimes(1)
+            vi.advanceTimersByTime(1)
+            // A região tocada é substituída pelo centro (não basta reenviar só o modo).
+            expect(tracks[0]!.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ focusMode: "continuous", pointsOfInterest: [{ x: 0.5, y: 0.5 }] }] })
+
+            // Um novo toque antes do prazo reinicia a espera.
+            tap(100, 700)
+            vi.advanceTimersByTime(2000)
+            tap(300, 100)
+            vi.advanceTimersByTime(2000)
+            expect(tracks[0]!.applyConstraints).toHaveBeenCalledTimes(4)
+            vi.advanceTimersByTime(1000)
+            expect(tracks[0]!.applyConstraints).toHaveBeenCalledTimes(5)
+        } finally {
+            vi.useRealTimers()
+        }
         expect(toBlob).not.toHaveBeenCalled()
     })
 
-    it("no Android em retrato, o ponto tocado vai para os eixos do sensor (girado 90°)", async () => {
+    it("no Android, sem saber a orientação do sensor, o toque não manda ponto: só um novo ciclo do contínuo", async () => {
         const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131")
         try {
             setVideoSize(1080, 1920)
@@ -495,11 +516,10 @@ describe("Câmera própria do PhotoPicker", () => {
             openCamera()
             await waitRunning()
             sizePreview(390, 844)
-            // Exibido: (0,5; 0,25), no alto da prévia. No sensor deitado (90° horário): (0,25; 0,5).
+            // Exibido (0,5; 0,25): com o sensor a 90° seria (0,25; 0,5), a 270° (0,75; 0,5). Não dá para escolher.
             tap(195, 211)
-            const [constraints] = tracks[0]!.applyConstraints.mock.calls[0]! as [{ advanced: { pointsOfInterest: { x: number; y: number }[] }[] }]
-            expect(constraints.advanced[0]!.pointsOfInterest[0]!.x).toBeCloseTo(0.25)
-            expect(constraints.advanced[0]!.pointsOfInterest[0]!.y).toBeCloseTo(0.5)
+            expect(screen.getByTestId("camera-focus-ring")).toBeTruthy()
+            expect(tracks[0]!.applyConstraints.mock.calls).toEqual([[{ advanced: [{ focusMode: "continuous" }] }]])
         } finally {
             userAgent.mockRestore()
         }
@@ -516,6 +536,61 @@ describe("Câmera própria do PhotoPicker", () => {
             expect(bar.className).toContain("pointer-events-none")
             expect(button.className).toContain("pointer-events-auto")
         }
+    })
+
+    it("PTZ bloqueado com a câmera comum concedida: abre a mesma lente sem zoom; câmera negada de verdade não tenta de novo", async () => {
+        supported = { zoom: true }
+        const notAllowed = () => Object.assign(new Error("NotAllowedError"), { name: "NotAllowedError" })
+        let cameraState = "granted"
+        const query = vi.fn(async () => ({ state: cameraState }))
+        Object.defineProperty(navigator, "permissions", { configurable: true, value: { query } })
+        try {
+            getUserMedia.mockRejectedValueOnce(notAllowed())
+            setup()
+            openCamera()
+            await waitRunning()
+            expect(query).toHaveBeenCalledWith({ name: "camera" })
+            expect(getUserMedia.mock.calls.map(([constraints]) => [lensOf(constraints).kind, (constraints.video as { zoom?: unknown }).zoom ?? null])).toEqual([
+                ["exact", true],
+                ["exact", null],
+            ])
+            cleanup()
+
+            for (const state of ["denied", "prompt"]) {
+                cameraState = state
+                getUserMedia.mockClear()
+                getUserMedia.mockRejectedValueOnce(notAllowed())
+                setup()
+                openCamera()
+                expect(await screen.findByText("Permita o acesso à câmera para tirar a foto.")).toBeTruthy()
+                expect(getUserMedia).toHaveBeenCalledTimes(1)
+                cleanup()
+            }
+        } finally {
+            Object.defineProperty(navigator, "permissions", { configurable: true, value: { query: async () => ({ state: "prompt" }) } })
+        }
+    })
+
+    it("depois de uma recusa temporária do sensor, o duplo toque devolve o sensor a 1× e a pinça volta a usar o sensor", async () => {
+        capabilities = { zoom: { min: 1, max: 8, step: 0.1 } }
+        supported = { zoom: true }
+        setup()
+        openCamera()
+        await waitRunning()
+        sizePreview(390, 844)
+        pinch(2)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 2 }] }))
+        tracks[0]!.applyConstraints.mockRejectedValueOnce(Object.assign(new Error("OverconstrainedError"), { name: "OverconstrainedError" }))
+        pinch(1.5)
+        await waitFor(() => expect(video().style.transform).toBe("scale(1.5)"))
+        tap(50, 50)
+        tap(52, 52)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ zoom: 1 }] }))
+        await waitFor(() => expect(screen.getByTestId("camera-zoom-badge").textContent).toBe("1,0×"))
+        expect(video().style.transform).toBe("")
+        pinch(2)
+        await waitFor(() => expect(tracks[0]!.applyConstraints).toHaveBeenLastCalledWith({ advanced: [{ zoom: 2 }] }))
+        expect(video().style.transform).toBe("")
     })
 
     it("sem foco por ponto, o anel aparece igual e só pede um novo ciclo do contínuo; sem nada, não chama o track", async () => {
@@ -689,6 +764,8 @@ describe("Câmera própria do PhotoPicker", () => {
             expect(overlay.style.pointerEvents).toBe("none")
             expect(dialog.style.pointerEvents).toBe("none")
             expect(document.body.style.pointerEvents).not.toBe("none")
+            // Os botões da câmera não reabilitam toques enquanto a saída anima.
+            for (const button of dialog.querySelectorAll("button")) expect(button.className).not.toContain("pointer-events-auto")
             fireEvent.click(screen.getByRole("button", { name: "Galeria", hidden: true }))
             expect(galleryClick).toHaveBeenCalledTimes(1)
             expect(activeTracks()).toEqual([])

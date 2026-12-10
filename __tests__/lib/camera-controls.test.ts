@@ -4,8 +4,8 @@ import {
     cameraControls,
     clampZoom,
     continuousFocusConstraints,
-    displayToSensorPoint,
-    estimateSensorRotation,
+    defaultFocusRegionConstraints,
+    knownSensorRotation,
     focusAtConstraints,
     photoConstraints,
     zoomConstraints,
@@ -107,29 +107,21 @@ describe("zoom e aplicação", () => {
     })
 })
 
-describe("ponto no sensor", () => {
-    const point = { x: 0.2, y: 0.1 }
-
-    it("desfaz a rotação com pontos assimétricos", () => {
-        expect(displayToSensorPoint(point, 0)).toEqual({ x: 0.2, y: 0.1 })
-        // 90° horário: o canto de cima à esquerda do sensor aparece em cima à direita.
-        expect(displayToSensorPoint({ x: 1, y: 0 }, 90)).toEqual({ x: 0, y: 0 })
-        expect(displayToSensorPoint(point, 90)).toEqual({ x: 0.1, y: 0.8 })
-        expect(displayToSensorPoint(point, 180)).toEqual({ x: 0.8, y: 0.9 })
-        expect(displayToSensorPoint(point, 270)).toEqual({ x: 0.9, y: 0.2 })
-        expect(displayToSensorPoint(point, -90)).toEqual(displayToSensorPoint(point, 270))
+describe("eixos do sensor e região padrão", () => {
+    it("só conhece a rotação onde o quadro não é girado; Android e ChromeOS ficam sem ponto (90° e 270° não se distinguem)", () => {
+        expect(knownSensorRotation({ platform: "Windows", userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/131" })).toBe(0)
+        expect(knownSensorRotation({ platform: "", userAgent: "Mozilla/5.0 (Macintosh) Safari/605" })).toBe(0)
+        expect(knownSensorRotation({ platform: "Android", userAgent: "" })).toBeNull()
+        expect(knownSensorRotation({ platform: "", userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131" })).toBeNull()
+        expect(knownSensorRotation({ platform: "Chrome OS", userAgent: "" })).toBeNull()
+        expect(knownSensorRotation({ platform: "", userAgent: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/131" })).toBeNull()
     })
 
-    it("estima a rotação pelo ângulo da tela e pelo formato do quadro, só no Android", () => {
-        const portrait = { frameWidth: 1080, frameHeight: 1920 }
-        const landscape = { frameWidth: 1920, frameHeight: 1080 }
-        expect(estimateSensorRotation({ android: false, screenAngle: 0, ...portrait })).toBe(0)
-        // Celular (sensor a 90°): em pé, deitado para a esquerda e para a direita.
-        expect(estimateSensorRotation({ android: true, screenAngle: 0, ...portrait })).toBe(90)
-        expect(estimateSensorRotation({ android: true, screenAngle: 90, ...landscape })).toBe(0)
-        expect(estimateSensorRotation({ android: true, screenAngle: 270, ...landscape })).toBe(180)
-        // Tablet deitado de fábrica (sensor a 0°) segurado em pé.
-        expect(estimateSensorRotation({ android: true, screenAngle: 90, ...portrait })).toBe(270)
-        expect(estimateSensorRotation({ android: true, screenAngle: 0, frameWidth: 0, frameHeight: 0 })).toBe(0)
+    it("a região padrão troca a região tocada pelo centro, no contínuo; sem foco por ponto ou sem contínuo, null", () => {
+        expect(defaultFocusRegionConstraints({ zoom: null, focusModes: ["continuous"], pointsOfInterest: true })).toEqual({
+            advanced: [{ focusMode: "continuous", pointsOfInterest: [{ x: 0.5, y: 0.5 }] }],
+        })
+        expect(defaultFocusRegionConstraints({ zoom: null, focusModes: ["continuous"], pointsOfInterest: false })).toBeNull()
+        expect(defaultFocusRegionConstraints({ zoom: null, focusModes: ["single-shot"], pointsOfInterest: true })).toBeNull()
     })
 })

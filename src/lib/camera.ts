@@ -43,6 +43,25 @@ const errorField = (error: unknown, field: "name" | "constraint") =>
 /** O pedido de zoom foi recusado (o navegador não entende ou a câmera não tem): abre sem ele, com zoom digital. */
 const zoomRejected = (error: unknown) => errorField(error, "name") === "TypeError" || (errorField(error, "name") === "OverconstrainedError" && errorField(error, "constraint") === "zoom")
 
+/** A permissão comum de câmera está concedida (consulta que falha ou não existe conta como "não sabemos"). */
+async function cameraPermissionGranted(): Promise<boolean> {
+    try {
+        const status = await navigator.permissions?.query({ name: "camera" as PermissionName })
+        return status?.state === "granted"
+    } catch {
+        return false
+    }
+}
+
+/**
+ * Recusa do pedido com zoom que ainda deixa abrir sem ele: o zoom recusado ou, no Chromium, o `NotAllowedError` do
+ * controle de movimento/zoom (PTZ) bloqueado com a câmera comum concedida. Uma negativa real da câmera continua subindo.
+ */
+async function retryWithoutZoom(error: unknown): Promise<boolean> {
+    if (zoomRejected(error)) return true
+    return errorField(error, "name") === "NotAllowedError" && (await cameraPermissionGranted())
+}
+
 /** O navegador conhece o constraint `zoom` (Chromium); só então o acesso ao zoom do sensor é pedido. */
 function zoomConstraintSupported(): boolean {
     try {
@@ -58,8 +77,8 @@ const cancelled = () => new DOMException("A abertura da câmera foi cancelada.",
  * Abre a câmera traseira da foto. Primeiro exige a lente (`exact`): com `ideal`, o navegador pesa a lente junto com a
  * resolução e pode entregar a frontal quando ela chega mais perto de 4K. Sem traseira (webcam do desktop, aparelho de
  * uma câmera só, navegador sem `facingMode`), relaxa para `ideal` e recebe a câmera que houver. Quando o navegador
- * conhece o `zoom`, cada tentativa pede também o acesso ao zoom do sensor; se esse pedido for recusado, a mesma lente
- * abre sem ele (fica o zoom digital).
+ * conhece o `zoom`, cada tentativa pede também o acesso ao zoom do sensor; se esse pedido for recusado (inclusive o
+ * PTZ bloqueado com a câmera comum concedida), a mesma lente abre sem ele (fica o zoom digital).
  * `stillWanted` é consultado antes de cada nova tentativa: se quem pediu já desistiu (fechou), não chama o
  * `getUserMedia` de novo (nem pedido de permissão, nem câmera acesa) e rejeita com `AbortError`.
  */
@@ -70,7 +89,7 @@ export async function openCameraStream(stillWanted: () => boolean = () => true):
             try {
                 return await navigator.mediaDevices.getUserMedia(photoConstraints(lens, true))
             } catch (error) {
-                if (!zoomRejected(error)) throw error
+                if (!(await retryWithoutZoom(error))) throw error
                 if (!stillWanted()) throw cancelled()
             }
         }
@@ -168,47 +187,38 @@ export function continuousFocusConstraints(controls: CameraControls): MediaTrack
     return controls.focusModes.includes("continuous") ? advanced({ focusMode: "continuous" }) : null
 }
 
+/** Ponto central do quadro: a região padrão de medição do foco contínuo. */
+export const CENTER_POINT: FramePoint = { x: 0.5, y: 0.5 }
+
+/** Quanto tempo o foco mede no ponto tocado antes de voltar à região padrão (centro). */
+export const FOCUS_HOLD_MS = 3000
+
 /**
- * Rotação (graus, sentido horário) entre o quadro do sensor e o quadro exibido, para levar o ponto tocado aos eixos do
- * sensor (o Chromium no Android passa o `pointsOfInterest` direto para a região de medição do Camera2, sem girar).
- * Lê a plataforma e o ângulo da tela; fora do Android, 0. Ver `estimateSensorRotation`.
+ * Volta à região padrão: o contínuo com o ponto central, substituindo a região tocada (reenviar só o `focusMode` não
+ * troca a região). `null` sem foco por ponto ou sem contínuo.
  */
-export function deviceSensorRotation(frameWidth: number, frameHeight: number): number {
-    if (typeof navigator === "undefined" || typeof window === "undefined") return 0
-    const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ""
-    const android = platform === "Android" || /Android/i.test(navigator.userAgent)
-    const legacyAngle = (window as Window & { orientation?: unknown }).orientation
-    const screenAngle = window.screen?.orientation?.angle ?? (typeof legacyAngle === "number" ? legacyAngle : 0)
-    return estimateSensorRotation({ android, screenAngle, frameWidth, frameHeight })
+export function defaultFocusRegionConstraints(controls: CameraControls): MediaTrackConstraints | null {
+    if (!controls.pointsOfInterest || !controls.focusModes.includes("continuous")) return null
+    return advanced({ focusMode: "continuous", pointsOfInterest: [{ ...CENTER_POINT }] })
 }
 
 /**
- * O sensor entrega quadros deitados (lado maior na horizontal) e o Android os gira para a tela: a câmera traseira tem
- * quase sempre orientação 90° (celulares) e às vezes 0° (tablets deitados de fábrica). A rotação é
- * `(orientação - ângulo da tela) mod 360`, e a que vale é a que bate com o formato do quadro exibido (em pé ⇒ 90°/270°).
+ * Rotação entre o quadro exibido e o do sensor, quando dá para saber: o `pointsOfInterest` vai nos eixos do sensor (no
+ * Android, o Chromium o passa direto para a região de medição do Camera2, sem girar). No Android e no ChromeOS o
+ * quadro exibido já vem girado conforme a orientação do sensor (0°, 90°, 180° ou 270°), que a Web não expõe: um
+ * quadro em pé serve tanto para 90° quanto para 270°, e o ponto poderia ir para o lado oposto. Nesses casos, `null`:
+ * o toque só pede um novo ciclo do contínuo, sem prometer foco no ponto. Nas demais plataformas o quadro não é girado: 0.
  */
-export function estimateSensorRotation({ android, screenAngle, frameWidth, frameHeight }: { android: boolean; screenAngle: number; frameWidth: number; frameHeight: number }): number {
-    if (!android || !(frameWidth > 0) || !(frameHeight > 0)) return 0
-    const upright = frameHeight > frameWidth
-    for (const sensor of [90, 0]) {
-        const rotation = (((sensor - screenAngle) % 360) + 360) % 360
-        if ((rotation % 180 !== 0) === upright) return rotation
-    }
+export function knownSensorRotation({ platform, userAgent }: { platform: string; userAgent: string }): 0 | null {
+    if (/^(Android|Chrome OS|ChromeOS)$/i.test(platform) || /Android|CrOS/i.test(userAgent)) return null
     return 0
 }
 
-/** Ponto do quadro exibido (0–1) → ponto nos eixos do sensor, desfazendo a rotação horária `rotation`. */
-export function displayToSensorPoint(point: FramePoint, rotation: number): FramePoint {
-    switch ((((rotation % 360) + 360) % 360) as 0 | 90 | 180 | 270) {
-        case 90:
-            return { x: point.y, y: 1 - point.x }
-        case 180:
-            return { x: 1 - point.x, y: 1 - point.y }
-        case 270:
-            return { x: 1 - point.y, y: point.x }
-        default:
-            return { x: point.x, y: point.y }
-    }
+/** `knownSensorRotation` do navegador atual. */
+export function deviceSensorRotation(): 0 | null {
+    if (typeof navigator === "undefined") return null
+    const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ""
+    return knownSensorRotation({ platform, userAgent: navigator.userAgent ?? "" })
 }
 
 /** Aplica constraints sem deixar a falha subir: foco e zoom são melhorias, nunca impedem a foto. */

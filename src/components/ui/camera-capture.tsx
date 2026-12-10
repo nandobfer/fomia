@@ -14,7 +14,7 @@ import { useCameraStream, type CaptureError } from "@/components/ui/camera/use-c
 import { useCameraZoom } from "@/components/ui/camera/use-camera-zoom"
 import { usePortalContainer } from "@/components/ui/portal-container"
 import { CLOSING_STYLE, useReturnFocus } from "@/components/ui/responsive-panel"
-import { deviceSensorRotation, displayToSensorPoint } from "@/lib/camera"
+import { deviceSensorRotation } from "@/lib/camera"
 import { viewPointToFrame, visibleFrameRect } from "@/lib/camera-frame"
 import { cn } from "@/lib/utils"
 
@@ -76,7 +76,8 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
             setRing((previous) => ({ id: (previous?.id ?? 0) + 1, x: point.x, y: point.y }))
             const video = videoRef.current
             const shown = video ? viewPointToFrame(point, { videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: point.width, viewHeight: point.height, digitalZoom: zoom.digitalZoom }) : null
-            focusAt(video && shown ? displayToSensorPoint(shown, deviceSensorRotation(video.videoWidth, video.videoHeight)) : null)
+            // Só manda o ponto quando os eixos do sensor são conhecidos; senão, só um novo ciclo do contínuo.
+            focusAt(shown && deviceSensorRotation() === 0 ? shown : null)
         },
         onDoubleTap: () => ready && zoom.reset(),
         onPinchStart: () => ready && zoom.start(),
@@ -147,7 +148,7 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
             )}
             {ready && <CameraZoomBadge factor={zoom.factor} visible={zoom.badge} />}
             <div className={CAMERA_CLOSE_BAR_CLASS} data-testid="camera-capture-close-bar">
-                <Button type="button" variant="secondary" size="icon" className="pointer-events-auto h-11 w-11 rounded-full shadow-md" aria-label="Fechar câmera" onClick={onClose}>
+                <Button type="button" variant="secondary" size="icon" className={cn("h-11 w-11 rounded-full shadow-md", active && "pointer-events-auto")} aria-label="Fechar câmera" onClick={onClose}>
                     <X className="h-5 w-5" aria-hidden />
                 </Button>
             </div>
@@ -157,7 +158,11 @@ function CameraView({ active, maxBytes, onCapture, onClose, onFallback }: Camera
                     aria-label="Tirar foto"
                     disabled={!running || capturing}
                     onClick={() => void shoot()}
-                    className="pointer-events-auto h-16 w-16 rounded-full border-4 border-white bg-white/30 shadow-md transition-transform active:scale-95 disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black"
+                    className={cn(
+                        "h-16 w-16 rounded-full border-4 border-white bg-white/30 shadow-md transition-transform active:scale-95 disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-black",
+                        // Fechando (fade de saída), os botões herdam o `pointer-events: none` do diálogo.
+                        active && "pointer-events-auto",
+                    )}
                 />
             </div>
             <p className="sr-only" role="status" aria-live="polite">
