@@ -51,7 +51,7 @@ export function useAutoCapture({ frame, enabled, onFire }: { frame: VisionFrame 
         const { region, motion } = frame.observation
         const step = autoCaptureStep(state.current, {
             now: frame.at,
-            observation: { rect: region?.rect ?? null, good: Boolean(region) && framingIssue(frame.observation) === null, closeUp: region?.closeUp ?? false, motion },
+            observation: { rect: region?.rect ?? null, good: Boolean(region) && framingIssue(frame.observation) === null, closeUp: region?.closeUp ?? false, motion, receivedAt: frame.receivedAt },
         })
         const started = step.holding && state.current.since === null
         state.current = step.state

@@ -12,20 +12,28 @@ const toJpeg = (canvas: HTMLCanvasElement, quality: number) => new Promise<Blob 
 /**
  * Foto do quadro atual do vídeo (sem espelhar), em JPEG; refeita com qualidade menor se passar de `maxBytes`. Com
  * `crop`, só essa parte do quadro (a área visível na tela ou o objeto reconhecido com margem), em pixels nativos (sem
- * ampliar). Com `quad` (cantos da nota em pixels do quadro, dentro de `crop`), a foto sai endireitada.
+ * ampliar). Com `quad` (cantos da nota em pixels do quadro, dentro de `crop`), a foto sai endireitada. Com `from`, a
+ * foto sai desse quadro já copiado (o que foi analisado: a área visível em resolução cheia, com a origem em `x`/`y`
+ * do quadro), e não do vídeo ao vivo; as coordenadas continuam as do quadro inteiro.
  */
-export async function captureVideoFrame(video: HTMLVideoElement, maxBytes: number, crop?: FrameRect, quad?: Corners | null): Promise<File | null> {
+export async function captureVideoFrame(video: HTMLVideoElement, maxBytes: number, crop?: FrameRect, quad?: Corners | null, from?: { image: ImageBitmap; x: number; y: number } | null): Promise<File | null> {
     if (!video.videoWidth || !video.videoHeight) return null
-    const sx = Math.max(0, Math.round(crop?.x ?? 0))
-    const sy = Math.max(0, Math.round(crop?.y ?? 0))
-    const width = Math.max(1, Math.min(video.videoWidth - sx, Math.round(crop?.width ?? video.videoWidth)))
-    const height = Math.max(1, Math.min(video.videoHeight - sy, Math.round(crop?.height ?? video.videoHeight)))
+    const ox = from ? Math.round(from.x) : 0
+    const oy = from ? Math.round(from.y) : 0
+    const right = from ? ox + from.image.width : video.videoWidth
+    const bottom = from ? oy + from.image.height : video.videoHeight
+    const sx = Math.max(ox, Math.round(crop?.x ?? ox))
+    const sy = Math.max(oy, Math.round(crop?.y ?? oy))
+    const width = Math.max(1, Math.min(right - sx, Math.round(crop?.width ?? right - ox)))
+    const height = Math.max(1, Math.min(bottom - sy, Math.round(crop?.height ?? bottom - oy)))
     const canvas = document.createElement("canvas")
     canvas.width = width
     canvas.height = height
     const context = canvas.getContext("2d")
     if (!context) return null
-    context.drawImage(video, sx, sy, width, height, 0, 0, width, height)
+    // Desenho síncrono: o quadro de origem (`from`) pode ser fechado logo depois, quando chegar outra análise.
+    if (from) context.drawImage(from.image, sx - ox, sy - oy, width, height, 0, 0, width, height)
+    else context.drawImage(video, sx, sy, width, height, 0, 0, width, height)
     const output = (quad && straighten(context, width, height, quad, sx, sy)) || canvas
     let blob = await toJpeg(output, PHOTO_JPEG_QUALITY)
     if (blob && blob.size > maxBytes) blob = (await toJpeg(output, PHOTO_JPEG_FALLBACK_QUALITY)) ?? blob

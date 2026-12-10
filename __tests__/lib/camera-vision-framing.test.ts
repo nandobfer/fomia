@@ -6,6 +6,7 @@ import {
     FRAMING_MAX_AREA,
     FRAMING_MIN_AREA,
     MAX_OBSERVATION_GAP_MS,
+    MAX_RESULT_AGE_MS,
     REARM_ABSENCE_MS,
     autoCaptureStep,
     framingIssue,
@@ -101,6 +102,17 @@ describe("disparo automático", () => {
         const moved = autoCaptureStep(counting.state, { now: 100 + AUTO_HOLD_MS + 200, observation: { rect: square(0.6, 0.05, 0.3), good: true } })
         expect(moved.fire).toBe(false)
         expect(moved.holding).toBe(false)
+    })
+
+    it(`análise que chega mais de ${MAX_RESULT_AGE_MS} ms depois do quadro não completa a janela nem dispara`, () => {
+        // Contando desde 100 ms; o quadro copiado em 700 ms completaria a janela, mas o resultado chega em 1800 ms.
+        const counting = run(AUTO_CAPTURE_INITIAL, 0, Array(7).fill(good))
+        expect(counting.holding).toBe(true)
+        const stale = autoCaptureStep(counting.state, { now: 700, observation: { ...good, receivedAt: 700 + MAX_RESULT_AGE_MS + 100 } })
+        expect(stale.fire).toBe(false)
+        expect(stale.holding).toBe(false)
+        // O mesmo quadro chegando a tempo dispara.
+        expect(autoCaptureStep(counting.state, { now: 700, observation: { ...good, receivedAt: 900 } }).fire).toBe(true)
     })
 
     it(`lacuna de análise maior que ${MAX_OBSERVATION_GAP_MS} ms recomeça a janela, mesmo com o objeto igual`, () => {

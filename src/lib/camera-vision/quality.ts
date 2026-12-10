@@ -74,16 +74,55 @@ export function exposureOf(gray: ArrayLike<number>, width: number, height: numbe
     return count ? { mean: sum / count, clipped: clipped / count } : { mean: 0, clipped: 0 }
 }
 
+/** Contraste local (diferença para o vizinho da direita e o de baixo) a partir do qual o pixel tem detalhe. */
+export const MOTION_DETAIL_MIN = 24
+/** Menos pixels com detalhe que esta fração: a medida usa o quadro inteiro. */
+export const MOTION_MIN_DETAIL_FRACTION = 0.005
+
+/** Metade da resolução (média 2×2): um tremor de 1 px da mão vira meio pixel e pesa menos que o texto deslizando. */
+function halve(gray: ArrayLike<number>, width: number, height: number): { data: Float32Array; width: number; height: number } {
+    const w = Math.max(1, Math.floor(width / 2))
+    const h = Math.max(1, Math.floor(height / 2))
+    const data = new Float32Array(w * h)
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            const i = 2 * y * width + 2 * x
+            data[y * w + x] = (gray[i]! + gray[i + 1]! + gray[i + width]! + gray[i + width + 1]!) / 4
+        }
+    }
+    return { data, width: w, height: h }
+}
+
+const hasDetail = (gray: Float32Array, width: number, i: number) => Math.abs(gray[i + 1]! - gray[i]!) + Math.abs(gray[i + width]! - gray[i]!) >= MOTION_DETAIL_MIN
+
 /**
- * Movimento do conteúdo entre dois quadros analisados seguidos: diferença média absoluta dos tons (0–255). Na foto de
- * perto (texto de uma nota comprida deslizando), é o que mostra que a imagem mudou mesmo com a área salva sendo a tela
- * inteira. `null` sem anterior ou com outro tamanho.
+ * Movimento do conteúdo entre dois quadros analisados seguidos (tons 0–255), medido só onde há detalhe (texto,
+ * bordas) em um dos dois quadros: o papel liso não dilui a medida. Na foto de perto (nota comprida deslizando, mesmo
+ * com poucas linhas sobre papel claro), é o que mostra que a imagem mudou com a área salva sendo a tela inteira. Sem
+ * detalhe suficiente, vale a diferença média do quadro inteiro. `null` sem anterior ou com outro tamanho.
  */
-export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLike<number>): number | null {
-    if (!previous || previous.length !== current.length || !current.length) return null
+export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLike<number>, width: number): number | null {
+    if (!previous || previous.length !== current.length || !current.length || width < 2 || current.length % width) return null
+    const height = current.length / width
+    if (height < 2) return null
+    const a = halve(previous, width, height)
+    const b = halve(current, width, height)
+    let detailSum = 0
+    let detailCount = 0
     let sum = 0
-    for (let i = 0; i < current.length; i++) sum += Math.abs(current[i]! - previous[i]!)
-    return sum / current.length
+    for (let y = 0; y < b.height; y++) {
+        for (let x = 0; x < b.width; x++) {
+            const i = y * b.width + x
+            const diff = Math.abs(b.data[i]! - a.data[i]!)
+            sum += diff
+            if (x < b.width - 1 && y < b.height - 1 && (hasDetail(a.data, b.width, i) || hasDetail(b.data, b.width, i))) {
+                detailSum += diff
+                detailCount++
+            }
+        }
+    }
+    const total = b.width * b.height
+    return detailCount >= total * MOTION_MIN_DETAIL_FRACTION ? detailSum / detailCount : sum / total
 }
 
 export const isSharp = (sharpness: number) => sharpness >= SHARPNESS_MIN

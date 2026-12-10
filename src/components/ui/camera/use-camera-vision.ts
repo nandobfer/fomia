@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type RefObject } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import { visibleFrameRect, type FrameRect } from "@/lib/camera-frame"
 import { smoothRect, type Observation } from "@/lib/camera-vision/framing"
 import type { NormRect } from "@/lib/camera-vision/region"
@@ -17,10 +17,17 @@ export type VisionStatus = "desligado" | "carregando" | "pronto" | "indisponivel
 
 export interface VisionFrame {
     observation: Observation
-    /** `performance.now()` do quadro analisado. */
+    /** `performance.now()` do quadro analisado (quando foi copiado do vídeo). */
     at: number
+    /** Quando o resultado chegou; `receivedAt - at` é a idade da análise. */
+    receivedAt: number
     /** Área visível do quadro naquele instante (pixels nativos): a base do recorte. */
     visible: FrameRect
+    /**
+     * O próprio quadro analisado, em resolução cheia (só a área visível, origem em `visible.x/y`): a foto com o objeto
+     * reconhecido sai dele, não do vídeo ao vivo (que pode ter mudado durante a análise). Fechado quando chega o próximo.
+     */
+    source: ImageBitmap
     /** Retângulo suavizado entre quadros, para o destaque não tremer; `null` sem objeto. */
     highlight: NormRect | null
 }
@@ -50,6 +57,16 @@ export function useCameraVision({ videoRef, previewRef, model, active, paused, w
     const [engine, setEngine] = useState<{ model: CameraVisionModelId; engine: Engine | null } | null>(null)
     const [failed, setFailed] = useState<CameraVisionModelId | null>(null)
     const [frame, setFrame] = useState<VisionFrame | null>(null)
+    // Quadros em resolução cheia das duas últimas análises (o da tela ainda renderizada e o novo); os mais antigos são
+    // fechados ao chegar outro, e todos ao desmontar.
+    const sources = useRef<ImageBitmap[]>([])
+    useEffect(
+        () => () => {
+            sources.current.forEach((bitmap) => bitmap.close())
+            sources.current = []
+        },
+        [],
+    )
 
     useEffect(() => {
         if (!model) return
@@ -83,23 +100,30 @@ export function useCameraVision({ videoRef, previewRef, model, active, paused, w
             const visible = visibleFrameRect({ videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: view?.width ?? 0, viewHeight: view?.height ?? 0, digitalZoom })
             if (!visible) return
             const scale = VISION_INPUT_SIZE / Math.max(visible.width, visible.height)
-            const bitmap = await createImageBitmap(video, Math.round(visible.x), Math.round(visible.y), Math.round(visible.width), Math.round(visible.height), {
-                resizeWidth: Math.max(1, Math.round(visible.width * scale)),
-                resizeHeight: Math.max(1, Math.round(visible.height * scale)),
-                resizeQuality: "low",
-            })
-            if (stopped) {
-                bitmap.close()
-                return
+            // A cópia reduzida sai da cópia cheia: o modelo e a foto veem exatamente o mesmo quadro.
+            const full = await createImageBitmap(video, Math.round(visible.x), Math.round(visible.y), Math.round(visible.width), Math.round(visible.height))
+            let kept = false
+            try {
+                if (stopped) return
+                const bitmap = await createImageBitmap(full, { resizeWidth: Math.max(1, Math.round(visible.width * scale)), resizeHeight: Math.max(1, Math.round(visible.height * scale)), resizeQuality: "low" })
+                if (stopped) {
+                    bitmap.close()
+                    return
+                }
+                const result = await ready.analyze(bitmap, withQuad)
+                // `null`: o motor ainda analisava outro quadro (ex.: de uma abertura já fechada); este foi descartado.
+                if (!result) return
+                failures = 0
+                if (stopped) return
+                const { observation } = result
+                const rect = observation.region?.rect ?? null
+                kept = true
+                sources.current.push(full)
+                while (sources.current.length > 2) sources.current.shift()!.close()
+                setFrame((previous) => ({ observation, at: now, receivedAt: performance.now(), visible, source: full, highlight: rect && smoothRect(previous?.highlight ?? null, rect) }))
+            } finally {
+                if (!kept) full.close()
             }
-            const result = await ready.analyze(bitmap, withQuad)
-            // `null`: o motor ainda analisava outro quadro (ex.: de uma abertura já fechada); este foi descartado.
-            if (!result) return
-            failures = 0
-            if (stopped) return
-            const { observation } = result
-            const rect = observation.region?.rect ?? null
-            setFrame((previous) => ({ observation, at: now, visible, highlight: rect && smoothRect(previous?.highlight ?? null, rect) }))
         }
 
         const tick = () => {

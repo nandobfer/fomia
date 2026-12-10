@@ -449,12 +449,17 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   análise em andamento** entre todas elas: fechar e reabrir com uma análise pendente descarta os quadros da nova
   abertura (bitmap fechado, resposta `null`, sem contar como falha) até a pendente responder; nada se acumula no
   worker.
-- **Laço** (`useCameraVision`): com a câmera mostrando quadros, uma cópia reduzida da **área visível**
-  (`visibleFrameRect`: cover e zoom digital já descontados; lado maior de 320 px, `createImageBitmap`) vai ao worker,
-  uma por vez e no máximo a cada 66 ms (`requestVideoFrameCallback`, senão `requestAnimationFrame`): quadros que
-  chegam com outro em análise são descartados. Pausa na captura, na pinça (e até o fator de zoom sumir) e com a aba
+- **Laço** (`useCameraVision`): com a câmera mostrando quadros, a **área visível** (`visibleFrameRect`: cover e
+  zoom digital já descontados) é copiada em resolução cheia (`createImageBitmap`) e, dessa cópia, sai a reduzida
+  (lado maior de 320 px) que vai ao worker: o modelo e a foto veem o mesmo quadro. Uma análise por vez e no máximo
+  a cada 66 ms (`requestVideoFrameCallback`, senão `requestAnimationFrame`): quadros que chegam com outro em análise
+  são descartados. A cópia cheia acompanha o resultado (`frame.source`); ficam abertas só as das duas últimas
+  análises, e todas fecham ao fechar a câmera. Pausa na captura, na pinça (e até o fator de zoom sumir) e com a aba
   oculta. O worker guarda os tons do quadro anterior e cada observação traz o **movimento do conteúdo**
-  (`frameMotion`: diferença média absoluta entre os dois quadros, 0–255). Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
+  (`frameMotion`: diferença média dos tons, 0–255, em meia resolução e **só nos pixels com detalhe** — contraste
+  local ≥ 24 em um dos dois quadros —, para o papel liso não diluir poucas linhas de texto; com menos de 0,5% de
+  pixels com detalhe, vale o quadro inteiro). Três falhas seguidas desligam o reconhecimento naquela abertura, em
+  silêncio.
 - **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
   centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
   Cobertura ≥ 90% = **foto de perto** (vale a área visível inteira). Na nota: casca convexa reduzida a 4 cantos,
@@ -466,18 +471,21 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   percentual da prévia. A borda anda por mola entre as análises; com movimento reduzido, vai direto e não pulsa. Não
   intercepta toques. Leitor de tela: "Produto reconhecido", "Nota reconhecida" e "Foto em instantes".
 - **Disparo automático** (`autoCaptureStep`, puro; `useAutoCapture`): objeto parado (IoU ≥ 0,9 com a análise
-  anterior; na **foto de perto**, cujo retângulo é sempre a tela inteira, parado = movimento do conteúdo ≤ 8, para
+  anterior; na **foto de perto**, cujo retângulo é sempre a tela inteira, parado = movimento do conteúdo ≤ 20, para
   não disparar deslizando pela nota comprida), retângulo entre 30% e 85% da área visível sem encostar na borda (ou
   foto de perto), nítido e com exposição aceitável por **600 ms seguidos**: o anel de contagem em volta do disparo
   enche nesse tempo (animação) e volta a zero se algo cair. A foto **só sai numa análise nova** que completa os
-  600 ms, com o objeto daquele quadro (o fim do anel sem resultado novo não dispara: o objeto pode ter saído
-  depois da última análise), com `navigator.vibrate(30)`. Lacuna entre duas análises maior que 1 s recomeça a
+  600 ms (o fim do anel sem resultado novo não dispara: o objeto pode ter saído depois da última análise), com
+  `navigator.vibrate(30)`, e é recortada **do próprio quadro analisado** (a cópia cheia), nunca do vídeo ao vivo:
+  o retângulo sempre corresponde à imagem salva. Análise que chega mais de 1 s depois de o quadro ser copiado não
+  conta para a janela nem dispara. Lacuna entre duas análises maior que 1 s recomeça a
   janela (modelos mais lentos que isso não disparam sozinhos; o manual continua). A pinça (e o ajuste do zoom até
   o fator sumir) e a captura suspendem o automático: a contagem some na hora e só recomeça, do zero, com duas
   análises da nova escala. Depois de um disparo, o automático desarma até o objeto sumir da mira por 400 ms ou a mira
   passar para outro objeto (IoU < 0,3): uma foto que falhou não é repetida em sequência.
 - **Botão manual:** discreto (menor e translúcido) enquanto há objeto reconhecido; volta ao destaque 4 s sem
-  reconhecimento ou sem modelo. Usa o objeto da última análise se ela tiver até 500 ms; senão, a área visível.
+  reconhecimento ou sem modelo. Usa o objeto e o quadro da última análise se ela tiver até 500 ms; senão, a área
+  visível do vídeo ao vivo.
 - **Recorte** (`captureTarget`, puro): sem objeto ou de perto, a área visível; com objeto, o retângulo com 6% de
   margem de cada lado em pixels do quadro cheio; na nota com 4 cantos, os cantos (2% de margem) endireitados por
   homografia e amostragem bilinear (`perspective.ts`) no tamanho do maior de cada par de lados. Mesmo JPEG, nome,
@@ -805,9 +813,12 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     conhecida;
   - `camera-vision-region.test.ts`: componente sob a mira, centro fora, cobertura, borda, foto de perto, cantos
     (aceitos e recusados) e o limiar adaptativo;
-  - `camera-vision-quality.test.ts`: nitidez, exposição e movimento do conteúdo;
+  - `camera-vision-quality.test.ts`: nitidez, exposição e movimento do conteúdo (inclusive texto esparso sobre papel
+    liso);
   - `camera-vision-framing.test.ts`: regras de enquadramento, IoU, suavização e o disparo automático (contagem,
-    queda, só com análise nova, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
+    queda, só com análise nova, análise velha, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
+  - `camera-vision-pipeline.test.ts`: da análise do worker (`analyzeFrame` com o quadro anterior) à decisão, com uma
+    nota de perto de texto esparso deslizando (não dispara) e parada (dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
     lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
@@ -842,7 +853,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     dois modos de movimento;
   - `pantry-agent-tab.test.tsx`;
   - `camera-vision.test.tsx` (segmentador mockado): destaque, foto automática recortada com vibração, sem repetir,
-    mal enquadrado sem disparo, manual com e sem objeto, foto de perto (parada e deslizando), análise atrasada além
+    mal enquadrado sem disparo, manual com e sem objeto, foto de perto (parada e deslizando), foto saída do próprio quadro
+    analisado, cópias cheias fechadas, análise atrasada além
     do anel, pinça depois do anel, nota endireitada, pausa na captura e na pinça, movimento reduzido, carregando, sem
     suporte, falhas seguidas e sem configuração;
   - `camera-vision-tab.test.tsx`: aba "Câmera da foto" (modelos, salvar, desligado, erro e somente leitura);

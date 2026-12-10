@@ -109,7 +109,8 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
             const view = previewRef.current?.getBoundingClientRect()
             const visible = recent?.visible ?? visibleFrameRect({ videoWidth: video.videoWidth, videoHeight: video.videoHeight, viewWidth: view?.width ?? 0, viewHeight: view?.height ?? 0, digitalZoom: zoom.digitalZoom })
             const target = visible ? captureTarget(recent?.observation.region ?? null, visible, subject) : null
-            const file = await captureVideoFrame(video, maxBytes, target?.crop, target?.quad)
+            // Com análise, a foto sai do mesmo quadro analisado (o recorte vale para ele, não para o vídeo de agora).
+            const file = await captureVideoFrame(video, maxBytes, target?.crop, target?.quad, recent ? { image: recent.source, x: recent.visible.x, y: recent.visible.y } : null)
             if (!live.current) return
             if (!file) {
                 setCaptureFailed(true)

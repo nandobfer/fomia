@@ -12,7 +12,7 @@ export function analyzeFrame(input: { mask: ArrayLike<number>; maskWidth: number
     const gray = toGray(input.rgba, input.width, input.height)
     const rect = region && !region.closeUp ? region.rect : null
     return {
-        observation: { region, sharpness: laplacianVariance(gray, input.width, input.height, rect), exposure: exposureOf(gray, input.width, input.height, rect), motion: frameMotion(input.previousGray ?? null, gray) },
+        observation: { region, sharpness: laplacianVariance(gray, input.width, input.height, rect), exposure: exposureOf(gray, input.width, input.height, rect), motion: frameMotion(input.previousGray ?? null, gray, input.width) },
         gray,
     }
 }

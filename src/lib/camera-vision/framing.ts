@@ -21,8 +21,16 @@ export const REARM_IOU = 0.3
  * visto e a janela recomeça (modelos mais lentos que isso não disparam sozinhos; o manual continua).
  */
 export const MAX_OBSERVATION_GAP_MS = 1000
-/** Foto de perto: diferença média máxima entre quadros seguidos (tons 0–255) para o conteúdo contar como parado. */
-export const CLOSE_UP_MOTION_MAX = 8
+/**
+ * Idade máxima de uma análise ao chegar (do quadro copiado até o resultado): mais velha que isso, não conta para a
+ * contagem nem dispara (a cena já pode ser outra). A foto do disparo sai do próprio quadro analisado.
+ */
+export const MAX_RESULT_AGE_MS = 1000
+/**
+ * Foto de perto: movimento máximo entre quadros seguidos (`frameMotion`, diferença média nos pixels com detalhe, tons
+ * 0–255) para o conteúdo contar como parado. Constante de partida, a calibrar com a mão real no aparelho.
+ */
+export const CLOSE_UP_MOTION_MAX = 20
 /** Peso da observação nova na suavização do destaque. */
 export const SMOOTHING_ALPHA = 0.5
 
@@ -91,6 +99,8 @@ export interface AutoCaptureObservation {
     closeUp?: boolean
     /** Diferença média do quadro analisado para o anterior (`frameMotion`); `null` sem anterior comparável. */
     motion?: number | null
+    /** Quando o resultado chegou (`now` é quando o quadro foi copiado); sem ele, conta como na hora. */
+    receivedAt?: number
 }
 
 export interface AutoCaptureInput {
@@ -106,8 +116,9 @@ export interface AutoCaptureStep {
 }
 
 /** O objeto está parado em relação à observação anterior (contínua, sem lacuna)? */
-function isStable(state: AutoCaptureState, now: number, { rect, closeUp, motion }: AutoCaptureObservation): boolean {
+function isStable(state: AutoCaptureState, now: number, { rect, closeUp, motion, receivedAt }: AutoCaptureObservation): boolean {
     if (!rect || state.last === null || state.lastAt === null || now - state.lastAt > MAX_OBSERVATION_GAP_MS) return false
+    if (receivedAt !== undefined && receivedAt - now > MAX_RESULT_AGE_MS) return false
     if (closeUp) return motion !== null && motion !== undefined && motion <= CLOSE_UP_MOTION_MAX
     return rectIoU(state.last, rect) >= STABLE_IOU
 }

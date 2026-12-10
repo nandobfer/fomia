@@ -19,7 +19,7 @@ vi.mock("framer-motion", () => framerMotionMock({ reducedMotion: () => motion.re
 const engine = vi.hoisted(() => ({
     load: null as null | ((model: string) => Promise<unknown>),
     observation: null as null | (() => Observation),
-    analyze: null as null | ReturnType<typeof import("vitest").vi.fn>,
+    analyze: null as null | import("vitest").Mock<(bitmap: never, withQuad: boolean) => Promise<unknown>>,
     /** Com valor, as análises esperam esta promessa antes de responder (inferência lenta). */
     gate: null as null | Promise<void>,
 }))
@@ -67,6 +67,33 @@ const context = {
 }
 const vibrate = vi.fn()
 
+/** Bitmaps criados pelo laço: a cópia cheia do vídeo (`full`) e a reduzida que vai ao modelo (`parent` = a cheia). */
+interface FakeBitmap {
+    id: number
+    kind: "full" | "reduced"
+    width: number
+    height: number
+    parent?: FakeBitmap
+    close: import("vitest").Mock<() => void>
+}
+const bitmaps: FakeBitmap[] = []
+/** Quadro cheio de cada análise que respondeu, na ordem. */
+const resolvedSources: FakeBitmap[] = []
+const createBitmap = vi.fn(async (source: unknown, ...args: unknown[]) => {
+    const fromVideo = source instanceof HTMLVideoElement
+    const options = (fromVideo ? args[4] : args[0]) as { resizeWidth?: number; resizeHeight?: number } | undefined
+    const bitmap: FakeBitmap = {
+        id: bitmaps.length + 1,
+        kind: fromVideo ? "full" : "reduced",
+        width: fromVideo ? (args[2] as number) : (options?.resizeWidth ?? 320),
+        height: fromVideo ? (args[3] as number) : (options?.resizeHeight ?? 180),
+        parent: fromVideo ? undefined : (source as FakeBitmap),
+        close: vi.fn(),
+    }
+    bitmaps.push(bitmap)
+    return bitmap
+})
+
 function setup(options: { subject?: "produto" | "nota"; vision?: boolean } = {}) {
     const onAdd = vi.fn()
     render(<PhotoPicker label={options.subject === "nota" ? "Nota fiscal" : "Embalagens"} mimeTypes={MIME} maxBytes={1000} photos={[]} onAdd={onAdd} onRemove={vi.fn()} cameraSubject={options.subject} cameraVision={options.vision === false ? null : { model: "magic-touch" }} />)
@@ -94,10 +121,15 @@ describe("Câmera da foto com reconhecimento", () => {
         motion.reduced = false
         engine.observation = () => seen(region())
         engine.gate = null
-        engine.analyze = vi.fn(async (bitmap: { close: () => void }) => {
+        bitmaps.length = 0
+        resolvedSources.length = 0
+        engine.analyze = vi.fn(async (bitmap: FakeBitmap) => {
             bitmap.close()
+            // A observação é a do quadro enviado (congelada no envio), mesmo que a resposta demore.
+            const observation = engine.observation!()
             if (engine.gate) await engine.gate
-            return { observation: engine.observation!(), ms: 5 }
+            resolvedSources.push(bitmap.parent!)
+            return { observation, ms: 5 }
         })
         engine.load = async () => ({ delegate: "CPU", analyze: engine.analyze })
         Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [], getSupportedConstraints: () => ({}) } })
@@ -110,7 +142,7 @@ describe("Câmera da foto com reconhecimento", () => {
         Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, get: () => 1080 })
         Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { configurable: true, value: () => context })
         Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", { configurable: true, value: toBlob })
-        Object.defineProperty(globalThis, "createImageBitmap", { configurable: true, value: vi.fn(async () => ({ close: vi.fn(), width: 320, height: 180 })) })
+        Object.defineProperty(globalThis, "createImageBitmap", { configurable: true, value: createBitmap })
     })
     afterEach(cleanup)
 
@@ -211,6 +243,33 @@ describe("Câmera da foto com reconhecimento", () => {
         await sleep(1200)
         expect(screen.queryByTestId("camera-countdown")).toBeNull()
         expect(onAdd).not.toHaveBeenCalled()
+    })
+
+    it("a foto automática sai do próprio quadro analisado (cópia cheia), não do vídeo ao vivo", async () => {
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        const drawn = drawImage.mock.calls.at(-1)![0] as FakeBitmap
+        expect(drawn).not.toBeInstanceOf(HTMLVideoElement)
+        expect(drawn.kind).toBe("full")
+        // O quadro cheio da análise que disparou, com o recorte do objeto dela.
+        expect(drawn).toBe(resolvedSources.at(-1))
+        expect(rounded(lastCrop())).toEqual(rounded(rectToFrame(expandRect(RECT), FRAME)))
+    })
+
+    it("só as cópias cheias das duas últimas análises ficam abertas; fechar a câmera fecha todas", async () => {
+        engine.observation = () => seen(region({ touchesEdge: true }))
+        setup()
+        openCamera()
+        await waitRunning()
+        await waitFor(() => expect(resolvedSources.length).toBeGreaterThanOrEqual(4))
+        const open = () => bitmaps.filter((bitmap) => bitmap.kind === "full" && bitmap.close.mock.calls.length === 0)
+        expect(open().length).toBeLessThanOrEqual(3)
+        fireEvent.click(screen.getByRole("button", { name: "Fechar câmera" }))
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        await sleep(50)
+        expect(open()).toEqual([])
     })
 
     it("o fim do anel sem análise nova não tira a foto; a análise atrasada com o objeto em outro lugar recomeça a contagem", async () => {

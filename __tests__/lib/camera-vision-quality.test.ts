@@ -38,14 +38,28 @@ describe("movimento do conteúdo (foto de perto)", () => {
         // Linhas de texto (listras horizontais) deslizando 3 px, como ao correr a câmera pela nota comprida.
         const lines = (offset: number) => gray((_x, y) => (Math.floor((y + offset) / 4) % 2 ? 230 : 30))
         expect(isSharp(laplacianVariance(lines(3), W, H))).toBe(true)
-        expect(frameMotion(lines(0), lines(3))!).toBeGreaterThan(CLOSE_UP_MOTION_MAX)
+        expect(frameMotion(lines(0), lines(3), W)!).toBeGreaterThan(CLOSE_UP_MOTION_MAX)
         const noisy = gray((x, y) => (Math.floor(y / 4) % 2 ? 230 : 30) + ((x * 7 + y * 3) % 5) - 2)
-        expect(frameMotion(lines(0), noisy)!).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
+        expect(frameMotion(lines(0), noisy, W)!).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
+    })
+
+    it("texto esparso sobre papel claro: o papel liso não dilui o movimento das poucas linhas", () => {
+        // 1 linha de 2 px numa página de 64 px; a média do quadro inteiro ficaria abaixo do limite.
+        const page = (offset: number) => gray((_x, y) => ([30].some((line) => y - offset >= line && y - offset < line + 2) ? 30 : 200))
+        let global = 0
+        const a = page(0)
+        const b = page(6)
+        for (let i = 0; i < a.length; i++) global += Math.abs(a[i]! - b[i]!)
+        expect(global / a.length).toBeLessThan(CLOSE_UP_MOTION_MAX)
+        expect(frameMotion(a, b, W)!).toBeGreaterThan(CLOSE_UP_MOTION_MAX)
+        // A mesma página parada, com ruído leve do sensor: continua parada.
+        const still = gray((x, y) => ([30].some((line) => y >= line && y < line + 2) ? 30 : 200) + ((x * 7 + y * 3) % 5) - 2)
+        expect(frameMotion(a, still, W)!).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
     })
 
     it("sem anterior ou com outro tamanho: desconhecido", () => {
-        expect(frameMotion(null, stripes)).toBeNull()
-        expect(frameMotion(new Float32Array(4), stripes)).toBeNull()
+        expect(frameMotion(null, stripes, W)).toBeNull()
+        expect(frameMotion(new Float32Array(4), stripes, W)).toBeNull()
     })
 })
 
