@@ -206,17 +206,31 @@ describe("Lista da despensa", () => {
         expect(region.className).toBe(PANTRY_GROUP_CONTENT_CLASS)
     })
 
-    it("item removido em outra aba (404): fecha o painel e relê a lista", async () => {
+    it("item removido em outra aba (404): fecha o painel, relê a lista e foca o título mesmo com a linha antiga na página", async () => {
         renderList()
-        fireEvent.click(await screen.findByRole("button", { name: "Abrir Arroz" }))
+        const row = await screen.findByRole("button", { name: "Abrir Arroz" })
+        fireEvent.click(row)
         const panel = await screen.findByRole("dialog", { name: "Arroz" })
         const before = itemUrls().length
         fakeApi.patch.mockImplementationOnce(async () => {
             throw notFound()
         })
-        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (kg)" }))
-        fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))
-        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-        await waitFor(() => expect(itemUrls().length).toBeGreaterThan(before))
+        // A nova leitura da lista fica pendente: a linha antiga continua na página quando o painel fecha.
+        const originalGet = fakeApi.get.getMockImplementation()!
+        fakeApi.get.mockImplementation(async (url: string) => {
+            fakeApiState.calls.push({ method: "get", url })
+            if (url.startsWith("/despensa/itens")) await new Promise(() => undefined)
+            return { data: { success: true, data: url.startsWith("/despensa/categorias") ? fakeApiState.categories : null } }
+        })
+        try {
+            fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (kg)" }))
+            fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))
+            await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+            await waitFor(() => expect(itemUrls().length).toBeGreaterThan(before))
+            expect(row.isConnected).toBe(true)
+            await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Itens" })))
+        } finally {
+            fakeApi.get.mockImplementation(originalGet)
+        }
     })
 })
