@@ -251,7 +251,7 @@ export function useSavePantryReview() {
 export function useAdjustPantryQuantity() {
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async ({ id, quantidade }: { id: string; quantidade: number }) => unwrapApi((await api.patch<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}`, { quantidade })).data),
+        mutationFn: async ({ id, quantidade }: { id: string; quantidade: number }) => unwrapApi((await api.patch<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}`, { quantidadeEmbalagens: quantidade })).data),
         onSuccess: () => {
             toast.success("Quantidade ajustada")
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })

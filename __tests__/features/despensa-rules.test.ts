@@ -167,8 +167,8 @@ describe("schemas", () => {
     })
 
     it("o ajuste aceita zero e decimais, nunca negativo", () => {
-        expect(adjustQuantitySchema.safeParse({ quantidade: 0 }).success).toBe(true)
-        expect(adjustQuantitySchema.safeParse({ quantidade: 0.5 }).success).toBe(true)
-        expect(adjustQuantitySchema.safeParse({ quantidade: -0.1 }).success).toBe(false)
+        expect(adjustQuantitySchema.safeParse({ quantidadeEmbalagens: 0 }).success).toBe(true)
+        expect(adjustQuantitySchema.safeParse({ quantidadeEmbalagens: 0.5 }).success).toBe(true)
+        expect(adjustQuantitySchema.safeParse({ quantidadeEmbalagens: -0.1 }).success).toBe(false)
     })
 })

@@ -7,13 +7,15 @@ import { EMPTY_NUTRITION } from "@/features/despensa/schemas"
 /**
  * Migração da FOM-3 (`migrate-pantry-packaging`): itens e propostas do formato antigo (`quantidade` + `unidade`) viram
  * embalagens × conteúdo, repetidos com o mesmo código de barras são somados no mais antigo e o índice único parcial é
- * criado antes de o antigo sair. Idempotente e com a falha propagada até o boot.
+ * criado antes de o antigo sair. Idempotente, com auditoria e contagem gravadas junto de cada mudança (retomada sem
+ * perder nada) e com a falha propagada até o boot.
  */
 
 const items = memoryModel()
 const submissions = memoryModel()
 const migrations = memoryModel()
-const recordAudit = vi.fn(async () => undefined)
+const pending = memoryModel()
+const auditLogs = memoryModel()
 
 interface FakeIndex {
     name: string
@@ -42,10 +44,11 @@ Object.assign(items, { collection })
 vi.mock("@/lib/db/models/PantryItem", async (importOriginal) => ({ ...(await importOriginal<object>()), PantryItem: items }))
 vi.mock("@/lib/db/models/PantrySubmission", () => ({ PantrySubmission: submissions }))
 vi.mock("@/lib/db/models/AppMigration", () => ({ AppMigration: migrations }))
-vi.mock("@/lib/db/transaction", () => ({ withMigrationTransaction: memoryTransaction(items), withTransaction: memoryTransaction(items) }))
-vi.mock("@/lib/audit/record", () => ({ recordAudit }))
+vi.mock("@/lib/db/models/PendingAudit", () => ({ PendingAudit: pending }))
+vi.mock("@/lib/db/models/AuditLog", () => ({ AuditLog: auditLogs }))
+vi.mock("@/lib/db/transaction", () => ({ withMigrationTransaction: memoryTransaction(items, submissions, migrations, pending), withTransaction: memoryTransaction(items) }))
 
-const { migratePantryPackaging, PANTRY_PACKAGING_MIGRATION } = await import("@/lib/db/migrations/migrate-pantry-packaging")
+const { migratePantryPackaging, MergeOverflowError, PANTRY_PACKAGING_MIGRATION } = await import("@/lib/db/migrations/migrate-pantry-packaging")
 const { PANTRY_BARCODE_UNIQUE_INDEX } = await import("@/lib/db/models/PantryItem")
 
 const ana = new Types.ObjectId()
@@ -56,13 +59,13 @@ const legacyItem = (overrides: Record<string, unknown> = {}) =>
 /** Item já no formato novo. */
 const newItem = (overrides: Record<string, unknown> = {}) =>
     items.seed({ userId: ana, nome: "Arroz", nomeNormalizado: "arroz", quantidade: 1, embalagem: "pacote", conteudoValor: 5, conteudoUnidade: "kg", categorias: [], categoriasNormalizadas: [], marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [], versao: 0, ...overrides })
-const actions = () => recordAudit.mock.calls.map((call) => (call as unknown as [{ acao: string }])[0].acao)
+const actions = () => auditLogs.docs.map((doc) => doc.acao)
+const byId = (id: Types.ObjectId) => items.docs.find((doc) => String(doc._id) === String(id))
+type Find = typeof items.find
 
 describe("migração de embalagens da despensa", () => {
     beforeEach(() => {
-        items.reset()
-        submissions.reset()
-        migrations.reset()
+        for (const model of [items, submissions, migrations, pending, auditLogs]) model.reset()
         vi.clearAllMocks()
         Object.assign(indexState, { list: [{ ...OLD_INDEX }], log: [], failCreate: false, dropNotFound: false })
     })
@@ -76,17 +79,23 @@ describe("migração de embalagens da despensa", () => {
         const result = await migratePantryPackaging()
 
         expect(result).toEqual({ migrados: 3, mantidos: 1, mesclados: 0, propostasConvertidas: 0, codigosVazios: 0 })
-        const byId = (id: Types.ObjectId) => items.docs.find((doc) => String(doc._id) === String(id))!
         expect(byId(macarrao._id)).toMatchObject({ quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g" })
         expect(byId(ovos._id)).toMatchObject({ quantidade: 12, embalagem: "unidade", conteudoValor: null, conteudoUnidade: null })
         expect(byId(leite._id)).toMatchObject({ quantidade: 0, embalagem: "unidade", conteudoValor: null, conteudoUnidade: null })
         // Nenhum item fica sem o campo novo nem com o antigo.
         expect(items.docs.every((doc) => typeof doc.embalagem === "string" && !("unidade" in doc))).toBe(true)
-        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "MIGRAR_EMBALAGEM_DESPENSA", userId: String(ana), entidadeId: String(macarrao._id), antes: { quantidade: 96, unidade: "g" }, depois: { quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g" } }))
+        expect(auditLogs.docs.find((doc) => doc.entidadeId === String(macarrao._id))).toMatchObject({
+            acao: "MIGRAR_EMBALAGEM_DESPENSA",
+            userId: String(ana),
+            dadosAnteriores: { quantidade: 96, unidade: "g" },
+            dadosNovos: { quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g", chaveAuditoria: `MIGRAR_EMBALAGEM_DESPENSA:${String(macarrao._id)}` },
+        })
+        expect(actions()).toEqual(["MIGRAR_EMBALAGEM_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA"])
+        expect(pending.docs).toHaveLength(0)
         expect(migrations.docs).toEqual([expect.objectContaining({ nome: PANTRY_PACKAGING_MIGRATION, resultado: result })])
     })
 
-    it("rodar de novo não altera nada e mantém o resultado da execução que migrou", async () => {
+    it("rodar de novo não altera nada e mantém o resultado acumulado", async () => {
         legacyItem()
         legacyItem({ nome: "Ovos", quantidade: 6, unidade: "unidade" })
         const first = await migratePantryPackaging()
@@ -95,14 +104,14 @@ describe("migração de embalagens da despensa", () => {
 
         const second = await migratePantryPackaging()
 
-        expect(second).toEqual({ migrados: 0, mantidos: 2, mesclados: 0, propostasConvertidas: 0, codigosVazios: 0 })
+        expect(second).toEqual(first)
+        expect(first).toEqual({ migrados: 2, mantidos: 0, mesclados: 0, propostasConvertidas: 0, codigosVazios: 0 })
         const withoutTime = (rows: typeof snapshot) => rows.map((doc) => ({ ...doc, updatedAt: null }))
         expect(withoutTime(items.snapshot())).toEqual(withoutTime(snapshot))
-        expect(recordAudit).not.toHaveBeenCalled()
+        expect(auditLogs.docs).toHaveLength(2)
         expect(collection.createIndex).not.toHaveBeenCalled()
         expect(collection.dropIndex).not.toHaveBeenCalled()
         expect(migrations.docs).toHaveLength(1)
-        expect(migrations.docs[0]!.resultado).toEqual(first)
     })
 
     it("base vazia e sem coleção: cria só o índice, sem erro", async () => {
@@ -130,14 +139,128 @@ describe("migração de embalagens da despensa", () => {
 
         expect(result).toMatchObject({ migrados: 3, mesclados: 1, mantidos: 0 })
         expect(items.docs.map((doc) => String(doc._id)).sort()).toEqual([String(antigo._id), String(outraPessoa._id)].sort())
-        const kept = items.docs.find((doc) => String(doc._id) === String(antigo._id))!
+        const kept = byId(antigo._id)!
         // 1 unidade de 1 kg + 1 unidade de 2 kg (mesmo código): embalagens somadas, vale a embalagem do mais antigo.
         expect(kept).toMatchObject({ nome: "Arroz", quantidade: 2, embalagem: "unidade", conteudoValor: 1, conteudoUnidade: "kg", marca: "Tio", categorias: ["Grãos", "Básicos"], categoriasNormalizadas: ["graos", "basicos"], versao: 1 })
         expect((kept.fotos as { key: string }[]).map((foto) => foto.key)).toEqual(["k1", "k2"])
-        expect(items.docs.some((doc) => String(doc._id) === String(novo._id))).toBe(false)
-        expect(actions()).toContain("MESCLAR_CODIGO_DESPENSA")
+        expect(byId(novo._id)).toBeUndefined()
+        expect(auditLogs.docs.find((doc) => doc.acao === "MESCLAR_CODIGO_DESPENSA")).toMatchObject({
+            entidadeId: String(antigo._id),
+            dadosAnteriores: { codigoBarras: "789", itens: [expect.objectContaining({ id: String(antigo._id), quantidade: 1 }), expect.objectContaining({ id: String(novo._id), quantidade: 1, conteudoValor: 2 })] },
+        })
         // A soma vem antes do índice único.
         expect(indexState.log[0]).toBe(`create:${PANTRY_BARCODE_UNIQUE_INDEX}`)
+    })
+
+    it("grupo já mesclado por outra instância (com ajuste confirmado depois): o plano antigo não sobrescreve nem apaga nada", async () => {
+        const antigo = newItem({ codigoBarras: "789", quantidade: 1, createdAt: new Date("2026-01-01") })
+        newItem({ codigoBarras: "789", quantidade: 2, createdAt: new Date("2026-06-01") })
+        const find: Find = items.find
+        let first = true
+        // Esta instância lista os repetidos; antes de ela entrar na transação, a outra mescla (3) e a pessoa ajusta para 0.
+        items.find = (...args: Parameters<Find>) => {
+            const query = find(...args)
+            if (!first || !("codigoBarras" in (args[0] ?? {})) || typeof args[0]?.codigoBarras !== "object") return query
+            first = false
+            return {
+                ...query,
+                lean: async () => {
+                    const rows = await query.lean()
+                    items.docs.splice(1, 1)
+                    Object.assign(items.docs[0]!, { quantidade: 0, versao: 2 })
+                    return rows
+                },
+            }
+        }
+        const result = await migratePantryPackaging()
+        items.find = find
+        expect(items.docs).toHaveLength(1)
+        expect(byId(antigo._id)).toMatchObject({ quantidade: 0, versao: 2 })
+        expect(result.mesclados).toBe(0)
+        expect(actions()).not.toContain("MESCLAR_CODIGO_DESPENSA")
+    })
+
+    it("ajuste confirmado entre a leitura do grupo e a gravação: a soma é refeita sobre ele", async () => {
+        const antigo = newItem({ codigoBarras: "789", quantidade: 1, createdAt: new Date("2026-01-01") })
+        newItem({ codigoBarras: "789", quantidade: 2, createdAt: new Date("2026-06-01") })
+        const find: Find = items.find
+        const restore = items.restore
+        let adjusted = false
+        const adjust = () => Object.assign(byId(antigo._id)!, { quantidade: 5, versao: 1 })
+        // A primeira leitura do grupo (dentro da transação) vê 1; logo depois o ajuste para 5 é confirmado por fora
+        // (a transação desfeita desta migração não o desfaz).
+        items.find = (...args: Parameters<Find>) => {
+            const query = find(...args)
+            if (adjusted || !(args[0] && "userId" in args[0] && "codigoBarras" in args[0])) return query
+            adjusted = true
+            return {
+                ...query,
+                lean: async () => {
+                    const rows = await query.lean()
+                    adjust()
+                    return rows
+                },
+            }
+        }
+        items.restore = (rows) => {
+            restore(rows)
+            adjust()
+        }
+        const result = await migratePantryPackaging()
+        items.find = find
+        items.restore = restore
+        expect(items.docs).toHaveLength(1)
+        expect(byId(antigo._id)).toMatchObject({ quantidade: 7, versao: 2 })
+        expect(result.mesclados).toBe(1)
+    })
+
+    it("soma não finita: os dois itens ficam como estão e a subida para com o motivo", async () => {
+        legacyItem({ nome: "A", quantidade: 1e308, unidade: "unidade", codigoBarras: "789", createdAt: new Date("2026-01-01") })
+        legacyItem({ nome: "B", quantidade: 1e308, unidade: "unidade", codigoBarras: "789", createdAt: new Date("2026-06-01") })
+        await expect(migratePantryPackaging()).rejects.toBeInstanceOf(MergeOverflowError)
+        expect(items.docs.map((doc) => doc.quantidade)).toEqual([1e308, 1e308])
+        expect(actions()).not.toContain("MESCLAR_CODIGO_DESPENSA")
+        expect(collection.createIndex).not.toHaveBeenCalled()
+    })
+
+    it("auditoria que falha depois da mudança não se perde: fica pendente e sai na retomada, uma vez só", async () => {
+        const antigo = legacyItem({ quantidade: 1, unidade: "kg", codigoBarras: "789", createdAt: new Date("2026-01-01") })
+        const novo = legacyItem({ quantidade: 1, unidade: "kg", codigoBarras: "789", createdAt: new Date("2026-06-01") })
+        const create = auditLogs.create
+        auditLogs.create = async () => {
+            throw new Error("audit_logs fora do ar")
+        }
+        await expect(migratePantryPackaging()).rejects.toThrow("audit_logs fora do ar")
+        auditLogs.create = create
+        // As mudanças entraram, e os eventos (inclusive o do item apagado) ficaram pendentes.
+        expect(byId(novo._id)).toBeUndefined()
+        expect(pending.docs.map((doc) => doc.acao).sort()).toEqual(["MESCLAR_CODIGO_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA"])
+
+        // Publicou um e caiu antes de apagar a pendência: a retomada não o duplica.
+        const deleteOne = pending.deleteOne
+        pending.deleteOne = async () => {
+            throw new Error("caiu")
+        }
+        await expect(migratePantryPackaging()).rejects.toThrow("caiu")
+        pending.deleteOne = deleteOne
+        expect(auditLogs.docs).toHaveLength(1)
+
+        await migratePantryPackaging()
+        expect(pending.docs).toHaveLength(0)
+        expect(actions().sort()).toEqual(["MESCLAR_CODIGO_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA"])
+        expect(auditLogs.docs.find((doc) => doc.acao === "MESCLAR_CODIGO_DESPENSA")).toMatchObject({ entidadeId: String(antigo._id), dadosAnteriores: { itens: [expect.anything(), expect.objectContaining({ id: String(novo._id) })] } })
+    })
+
+    it("retomada depois de falhar no índice: os itens convertidos na execução interrompida contam como migrados", async () => {
+        newItem({ nome: "Feijão" })
+        legacyItem()
+        legacyItem({ nome: "Ovos", quantidade: 6, unidade: "unidade" })
+        indexState.failCreate = true
+        await expect(migratePantryPackaging()).rejects.toMatchObject({ code: 11000 })
+        indexState.failCreate = false
+        const result = await migratePantryPackaging()
+        expect(result).toEqual({ migrados: 2, mantidos: 1, mesclados: 0, propostasConvertidas: 0, codigosVazios: 0 })
+        expect(migrations.docs[0]!.resultado).toEqual(result)
     })
 
     it("cria o índice único parcial e confere antes de remover o antigo (localizado pelas chaves)", async () => {

@@ -4,7 +4,8 @@ import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
 import { PantryItem, type IPantryItem } from "@/lib/db/models/PantryItem"
 import { withTransaction } from "@/lib/db/transaction"
-import { EMPTY_NUTRITION, type PantryListFilters } from "../schemas"
+import { PANTRY_MESSAGES } from "../constants"
+import { EMPTY_NUTRITION, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
 import { escapeRegex, normalizeName, uniqueCategories } from "../normalize"
 import type { PantryItemDto } from "../types"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
@@ -72,7 +73,13 @@ export async function loadAllPantryItems(userId: string): Promise<IPantryItem[]>
     return PantryItem.find({ userId: new Types.ObjectId(userId) }).lean<IPantryItem[]>()
 }
 
-export async function adjustPantryQuantity(userId: string, id: string, quantidade: number): Promise<PantryItemDto> {
+/**
+ * Ajusta a quantidade de EMBALAGENS (`quantidadeEmbalagens`). O payload antigo (`{ quantidade }`, de uma aba aberta antes
+ * da FOM-3, quando o número podia ser peso ou volume) é recusado com 409 e nada é gravado: 90 g nunca vira 90 unidades.
+ */
+export async function adjustPantryQuantity(userId: string, id: string, input: AdjustQuantityInput): Promise<PantryItemDto> {
+    const quantidade = input.quantidadeEmbalagens
+    if (quantidade === undefined || input.quantidade !== undefined) throw new DomainError(409, PANTRY_MESSAGES.outdatedClient, "PANTRY_CLIENT_OUTDATED")
     const _id = toObjectId(id)
     if (!_id) throw notFound()
     await dbConnect()

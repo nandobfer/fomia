@@ -28,7 +28,19 @@ function matchValue(actual: unknown, expected: unknown): boolean {
     return same(actual, expected)
 }
 
-export const matches = (doc: Doc, filter: Filter) => Object.entries(filter).every(([key, value]) => matchValue(doc[key], value))
+/** Caminho com ponto ("resultado.migrados"), como no MongoDB. */
+const getPath = (doc: Record<string, unknown>, path: string): unknown => path.split(".").reduce<unknown>((value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined), doc)
+function setPath(doc: Record<string, unknown>, path: string, value: unknown) {
+    const keys = path.split(".")
+    let target = doc
+    for (const key of keys.slice(0, -1)) {
+        if (!target[key] || typeof target[key] !== "object") target[key] = {}
+        target = target[key] as Record<string, unknown>
+    }
+    target[keys[keys.length - 1]!] = value
+}
+
+export const matches = (doc: Doc, filter: Filter) => Object.entries(filter).every(([key, value]) => matchValue(getPath(doc, key), value))
 
 /** Cópia profunda que preserva `ObjectId` e `Date` (o `structuredClone` perde o protótipo). */
 function deepClone<T>(value: T): T {
@@ -40,11 +52,11 @@ function deepClone<T>(value: T): T {
 }
 
 function apply(doc: Doc, update: Record<string, Record<string, unknown>>, inserting: boolean) {
-    for (const [key, value] of Object.entries(update.$set ?? {})) doc[key] = deepClone(value)
+    for (const [key, value] of Object.entries(update.$set ?? {})) setPath(doc, key, deepClone(value))
     for (const key of Object.keys(update.$unset ?? {})) delete doc[key]
-    if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) doc[key] = deepClone(value)
+    if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) setPath(doc, key, deepClone(value))
     for (const [key, value] of Object.entries(update.$push ?? {})) doc[key] = [...((doc[key] as unknown[]) ?? []), deepClone(value)]
-    for (const [key, value] of Object.entries(update.$inc ?? {})) doc[key] = ((doc[key] as number | undefined) ?? 0) + (value as number)
+    for (const [key, value] of Object.entries(update.$inc ?? {})) setPath(doc, key, ((getPath(doc, key) as number | undefined) ?? 0) + (value as number))
     for (const [key, value] of Object.entries(update.$addToSet ?? {})) {
         const list = (doc[key] as unknown[]) ?? []
         doc[key] = list.some((item) => same(item, value)) ? list : [...list, value]

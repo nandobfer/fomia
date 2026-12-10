@@ -71,15 +71,30 @@ antigo; a segunda execução não muda nada):
 3. propostas de conferências abertas no formato antigo são convertidas pela mesma função, e a `revisao` sobe (a aba
    antiga recebe 409);
 4. enquanto o índice único não existe: itens da mesma pessoa com o mesmo código são somados no **mais antigo**
-   (`mergeInto`, numa transação; os outros são apagados e as fotos passam para ele, nada sai do Storage; auditoria
-   `MESCLAR_CODIGO_DESPENSA`); depois o índice único parcial é criado e conferido em `indexes()`;
+   (`mergeInto`; os outros são apagados e as fotos passam para ele, nada sai do Storage; auditoria
+   `MESCLAR_CODIGO_DESPENSA` com os dados de todos os itens do grupo); depois o índice único parcial é criado e
+   conferido em `indexes()`. Cada grupo é **lido e recalculado dentro da transação**, e cada escrita só vale sobre a
+   `versao` lida: um grupo que outra instância já mesclou vira operação sem efeito, e um ajuste confirmado no meio
+   faz o grupo ser relido e somado sobre ele (até 3 vezes; depois, a subida falha). Soma não finita (mesma regra do
+   salvar) não altera nada e para a subida com o motivo (`MergeOverflowError`);
 5. só então o índice antigo (mesmas chaves, sem unicidade), localizado pelas chaves, é removido; "índice
    inexistente" (outra instância removeu antes) conta como sucesso.
 
-O resultado (`migrados`, `mantidos`, `mesclados`, `propostasConvertidas`, `codigosVazios`) vai para o log e para
-`app_migrations` (`pantry-packaging-v1`; a execução sem mudanças não apaga o resultado da que migrou). Qualquer falha
-sobe até o `dbConnect()`: o app não atende com o esquema pela metade. As migrações usam `withMigrationTransaction`
-(a conexão direta), porque rodam dentro do `dbConnect()`.
+Cada mudança (item convertido, códigos vazios, proposta, grupo mesclado) é uma transação que grava junto:
+
+- a **auditoria pendente** (`pending_audits`, `src/lib/audit/pending.ts`), com chave determinística. A coleção
+  `audit_logs` é capped e não aceita escrita em transação, então o evento é publicado depois (`flushPendingAudits`, no
+  início e no fim da migração) e só então sai da pendência. Uma falha na publicação para a subida e o evento fica
+  para a próxima; a chave vai em `dadosNovos.chaveAuditoria`, então um evento publicado cuja pendência não saiu não é
+  duplicado;
+- o **contador** em `app_migrations.resultado` (`pantry-packaging-v1`): `migrados`, `mesclados`,
+  `propostasConvertidas` e `codigosVazios` são acumulados de todas as execuções, e `mantidos` é o número de itens que
+  já estavam no formato novo quando a migração rodou pela primeira vez. Uma retomada depois de uma falha (ex.: no
+  índice) não conta como "mantidos" os itens que a execução interrompida converteu.
+
+O resultado acumulado e o desta execução (`execucao`) vão para o log. Qualquer falha sobe até o `dbConnect()`: o app
+não atende com o esquema pela metade. As migrações usam `withMigrationTransaction` (a conexão direta), porque rodam
+dentro do `dbConnect()`.
 
 - **Banco real antes do deploy (10/12/2026, leitura):** 1 item ("Macarrão instantâneo sabor curry indiano", 96 g, com
   código), nenhum código repetido e nenhum envio aberto. Esperado: 1 migrado, 0 mantidos, 0 mesclados. O resultado
@@ -87,7 +102,9 @@ sobe até o `dbConnect()`: o app não atende com o esquema pela metade. As migra
 - **Validado num MongoDB 8.2 descartável (replica set):** o índice novo convive com o antigo de mesmas chaves (por
   isso a ordem é criar e depois remover); dois itens sem código (`null` ou sem o campo) são aceitos, o mesmo código
   da mesma pessoa dá E11000 e o mesmo código de outra pessoa é aceito; 5 itens antigos com um par repetido viraram 4
-  (1 mesclado), com o índice antigo removido, e a segunda execução não mudou nada.
+  (1 mesclado), com o índice antigo removido, e a segunda execução não mudou nada. Depois da revisão 1: o `$inc`
+  em `resultado.*`, a pendência gravada na transação e a publicação em `audit_logs` (5 eventos, nenhuma pendência
+  sobrando, nenhum evento repetido na segunda execução) também foram conferidos no banco real.
 
 ## Envio → Conferência → Lista
 
@@ -175,8 +192,11 @@ sobe até o `dbConnect()`: o app não atende com o esquema pela metade. As migra
 - **Lista:**
   - ordem alfabética, com busca por trecho do nome (regex escapada) e filtro por uma ou mais categorias, comparadas
     sem acento nem caixa (`categoriasNormalizadas`): a opção "Grãos" acha também os itens gravados com "graos";
-  - um item salvo só permite **ajustar a quantidade de embalagens** (≥ 0, auditoria `AJUSTAR_QUANTIDADE_DESPENSA` com
-    a embalagem e o conteúdo, sobe a `versao`) e **remover**; corrigir a embalagem ou o conteúdo é remover e fazer um
+  - um item salvo só permite **ajustar a quantidade de embalagens** (`{ quantidadeEmbalagens ≥ 0 }`, auditoria
+    `AJUSTAR_QUANTIDADE_DESPENSA` com a embalagem e o conteúdo, sobe a `versao`) e **remover**. O payload antigo
+    (`{ quantidade }`, de uma aba aberta antes da FOM-3, quando o número podia ser peso ou volume) responde **409**
+    `PANTRY_CLIENT_OUTDATED` ("A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.") sem
+    gravar nada: 90 g nunca vira 90 embalagens; corrigir a embalagem ou o conteúdo é remover e fazer um
     envio novo (D3 da FOM-3); com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria
     `REMOVER_ITEM_DESPENSA`);
   - com quantidade 0, o item aparece como "Em falta".
@@ -352,7 +372,7 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 | Método | Caminho | Uso |
 | --- | --- | --- |
 | `GET` | `/api/despensa/itens?busca=&categorias=` | Lista da pessoa |
-| `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade de embalagens (`{ quantidade ≥ 0 }`), remover |
+| `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade de embalagens (`{ quantidadeEmbalagens ≥ 0 }`; `{ quantidade }` antigo: 409), remover |
 | `GET` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Foto do item |
 | `GET` | `/api/despensa/categorias` | Categorias já usadas |
 | `GET`, `POST`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio); obter ou criar o rascunho da fila de fotos; cancelar (`?id=&revisao=`) |
@@ -369,14 +389,14 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-merge.test.ts`: regras de soma (código, embalagem equivalente, granel, identidade sem a quantidade);
   - `despensa-rules.test.ts`: conteúdo e exibição das embalagens, formato antigo, passo do − / +, normalização,
     schemas e busca com `(`/`[`;
-  - `despensa-migration.test.ts`: migração FOM-3 (conversão, idempotência, repetidos, propostas, índices e falha no
-    boot);
+  - `despensa-migration.test.ts`: migração FOM-3 (conversão, idempotência, repetidos, grupo já mesclado e ajuste
+    no meio, soma não finita, auditoria pendente e retomada, contagem acumulada, propostas, índices e falha no boot);
   - `despensa-grouping.test.ts`: agrupamento da lista;
   - `despensa-agent.test.ts`: prompt, resposta e modalidade;
   - `despensa-reader.test.ts`: arquivos, `endUser`, reserva e formato;
   - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar (inclusive o mesmo código em dois
     salvamentos e o E11000 que refaz o plano);
-  - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403 e auditoria;
+  - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403, auditoria e o payload antigo do ajuste (409);
   - `despensa-permission.test.ts`: migração única e seed.
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);

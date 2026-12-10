@@ -78,6 +78,7 @@ export const PANTRY_MESSAGES = {
     emptySubmission: "Escreva os itens ou adicione uma foto antes de enviar.",
     photoTooLarge: "A foto passa de 10 MB.",
     photoInvalidType: "Formato não aceito. Use JPG, PNG, WEBP ou HEIC.",
+    outdatedClient: "A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.",
 } as const
 
 /** Aviso da conferência para um item que vai somar com outro. */

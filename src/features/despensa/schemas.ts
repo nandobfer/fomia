@@ -106,7 +106,15 @@ export const saveReviewSchema = submissionRefSchema.extend({ itens: z.array(revi
 export type SaveReviewInput = z.infer<typeof saveReviewSchema>
 
 /** Ajuste da quantidade de embalagens de um item salvo: aceita zero (em falta), nunca negativo. */
-export const adjustQuantitySchema = z.object({ quantidade: z.number().finite().nonnegative("A quantidade não pode ser negativa") })
+export const adjustQuantitySchema = z.object({
+    quantidadeEmbalagens: z.number().finite().nonnegative("A quantidade não pode ser negativa").optional(),
+    /**
+     * Campo do contrato antigo (antes da FOM-3 era peso/volume ou contagem): uma aba aberta antes do deploy ainda o manda.
+     * É aceito no formato só para ser recusado com a instrução de recarregar (`adjustPantryQuantity`), nunca gravado.
+     */
+    quantidade: z.unknown().optional(),
+})
+export type AdjustQuantityInput = z.infer<typeof adjustQuantitySchema>
 
 /** Pedido de leitura: o texto e o envio que a tela mostrava (`id`/`revisao` nulos = tela sem envio). */
 export const readSubmissionSchema = z.object({

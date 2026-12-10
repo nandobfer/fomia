@@ -66,7 +66,7 @@ describe("privacidade da despensa", () => {
     it("ajustar, remover e ver a foto de item de outra pessoa respondem 404, sem mudar nada", async () => {
         const other = seed(bia, "Feijão")
         const id = String(other._id)
-        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 9 }) }), params({ id }))
+        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidadeEmbalagens: 9 }) }), params({ id }))
         expect(patch.status).toBe(404)
         const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
         expect(del.status).toBe(404)
@@ -88,11 +88,11 @@ describe("privacidade da despensa", () => {
     it("a dona ajusta (zero vale) e remove com as fotos, com auditoria", async () => {
         const own = seed(ana, "Arroz")
         const id = String(own._id)
-        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: 0 }) }), params({ id }))
+        const patch = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidadeEmbalagens: 0 }) }), params({ id }))
         expect(patch.status).toBe(200)
         expect(items.docs[0]).toMatchObject({ quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" })
         expect(((await patch.json()) as { data: unknown }).data).toMatchObject({ quantidade: 0, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" })
-        const negative = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidade: -1 }) }), params({ id }))
+        const negative = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify({ quantidadeEmbalagens: -1 }) }), params({ id }))
         expect(negative.status).toBe(400)
         const del = await itemRoute.DELETE(request(`/api/despensa/itens/${id}`, { method: "DELETE" }), params({ id }))
         expect(del.status).toBe(200)
@@ -101,6 +101,19 @@ describe("privacidade da despensa", () => {
         const packaging = { embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg" }
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "AJUSTAR_QUANTIDADE_DESPENSA", antes: { quantidade: 1, ...packaging }, depois: { quantidade: 0, ...packaging } }))
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: 0, ...packaging, fotos: 1 } }))
+    })
+
+    it("aba aberta antes da FOM-3 (payload antigo { quantidade }) é recusada e o saldo migrado não muda", async () => {
+        // Item migrado: 96 g virou 1 unidade de 96 g. A aba antiga ajusta "para 90 g".
+        const migrated = items.seed({ ...seed(ana, "Macarrão"), _id: undefined, quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g" })
+        const id = String(migrated._id)
+        for (const body of [{ quantidade: 90 }, { quantidade: 90, quantidadeEmbalagens: 90 }, {}]) {
+            const response = await itemRoute.PATCH(request(`/api/despensa/itens/${id}`, { method: "PATCH", body: JSON.stringify(body) }), params({ id }))
+            expect(response.status).toBe(409)
+            expect(await response.json()).toMatchObject({ error: "A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.", code: "PANTRY_CLIENT_OUTDATED" })
+        }
+        expect(items.docs.find((doc) => String(doc._id) === id)).toMatchObject({ quantidade: 1, embalagem: "unidade", conteudoValor: 96, conteudoUnidade: "g", versao: 0 })
+        expect(recordAudit).not.toHaveBeenCalled()
     })
 
     it("sem a permissão da despensa: 403", async () => {
@@ -132,6 +145,6 @@ describe("privacidade da despensa", () => {
     })
 
     it("id inválido responde 404", async () => {
-        await expect(service.adjustPantryQuantity(ana, "nao-e-id", 1)).rejects.toMatchObject({ status: 404 })
+        await expect(service.adjustPantryQuantity(ana, "nao-e-id", { quantidadeEmbalagens: 1 })).rejects.toMatchObject({ status: 404 })
     })
 })

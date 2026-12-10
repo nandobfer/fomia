@@ -108,7 +108,7 @@ describe("Lista da despensa", () => {
         expect((within(panel).getByRole("button", { name: "Diminuir (pacotes)" }) as HTMLButtonElement).disabled).toBe(true)
         fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
         fireEvent.click(save)
-        await waitFor(() => expect(fakeApiState.calls.find((call) => call.method === "patch")).toEqual({ method: "patch", url: "/despensa/itens/a", body: { quantidade: 1 } }))
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.method === "patch")).toEqual({ method: "patch", url: "/despensa/itens/a", body: { quantidadeEmbalagens: 1 } }))
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     })
 
