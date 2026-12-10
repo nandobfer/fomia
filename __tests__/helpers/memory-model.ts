@@ -148,7 +148,12 @@ export function memoryModel(options: { unique?: UniqueKey[] } = {}) {
             if (index >= 0) docs.splice(index, 1)
             return { deletedCount: index >= 0 ? 1 : 0 }
         },
-        create: async (doc: Record<string, unknown>) => model.seed(doc),
+        create: async (doc: Record<string, unknown>) => {
+            // `_id` é sempre único (como no banco); os demais índices vêm de `unique`.
+            if (doc._id !== undefined && docs.some((row) => String(row._id) === String(doc._id))) throw duplicateKey()
+            assertUnique({ _id: new Types.ObjectId(), ...doc } as Doc, docs)
+            return model.seed(doc)
+        },
         insertMany: async (rows: Record<string, unknown>[]) => {
             const created = rows.map((row) => ({ _id: new Types.ObjectId(), createdAt: new Date(), updatedAt: new Date(), ...deepClone(row) }) as Doc)
             created.forEach((row, index) => assertUnique(row, [...docs, ...created.slice(0, index)]))

@@ -85,12 +85,17 @@ Cada mudança (item convertido, códigos vazios, proposta, grupo mesclado) é um
 - a **auditoria pendente** (`pending_audits`, `src/lib/audit/pending.ts`), com chave determinística. A coleção
   `audit_logs` é capped e não aceita escrita em transação, então o evento é publicado depois (`flushPendingAudits`, no
   início e no fim da migração) e só então sai da pendência. Uma falha na publicação para a subida e o evento fica
-  para a próxima; a chave vai em `dadosNovos.chaveAuditoria`, então um evento publicado cuja pendência não saiu não é
-  duplicado;
+  para a próxima. O evento entra em `audit_logs` com um `_id` derivado da chave (`auditIdOf`: 12 bytes do SHA-256) e a
+  chave vai em `dadosNovos.chaveAuditoria`: duas instâncias publicando a mesma pendência, ou uma retomada depois de
+  publicar sem apagar a pendência, esbarram no `_id` e não duplicam o evento. A colisão só conta como publicada se o
+  registro existente tem a mesma chave; com outra, a subida para;
 - o **contador** em `app_migrations.resultado` (`pantry-packaging-v1`): `migrados`, `mesclados`,
   `propostasConvertidas` e `codigosVazios` são acumulados de todas as execuções, e `mantidos` é o número de itens que
   já estavam no formato novo quando a migração rodou pela primeira vez. Uma retomada depois de uma falha (ex.: no
-  índice) não conta como "mantidos" os itens que a execução interrompida converteu.
+  índice) não conta como "mantidos" os itens que a execução interrompida converteu. Antes de abrir o registro, a
+  migração garante o índice único do nome em `app_migrations` (só ele; o do código de barras continua depois da soma
+  dos repetidos): duas instâncias na primeira subida nunca criam dois registros, e quem perde a corrida (E11000) relê
+  o registro do vencedor. Conferido no banco real com duas subidas simultâneas: um registro, nenhum evento repetido.
 
 O resultado acumulado e o desta execução (`execucao`) vão para o log. Qualquer falha sobe até o `dbConnect()`: o app
 não atende com o esquema pela metade. As migrações usam `withMigrationTransaction` (a conexão direta), porque rodam

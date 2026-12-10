@@ -49,17 +49,28 @@ type LegacyFields = { unidade?: string | null }
 /** Erros do servidor que significam "já não existe" (outra instância removeu antes): contam como sucesso. */
 const INDEX_NOT_FOUND = 27
 const NAMESPACE_NOT_FOUND = 26
+const DUPLICATE_KEY = 11000
 const codeOf = (error: unknown) => (typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined)
 
 /** O contador sobe na MESMA transação da mudança: a retomada depois de uma falha não perde nem repete a contagem. */
 const count = (counter: Counter, by: number, session: ClientSession) => AppMigration.updateOne({ nome: PANTRY_PACKAGING_MIGRATION }, { $inc: { [`resultado.${counter}`]: by } }, { session })
 
-/** Abre o registro na primeira execução, com os itens que já estavam no formato novo (`mantidos`). */
+/**
+ * Abre o registro na primeira execução, com os itens que já estavam no formato novo (`mantidos`). Esta migração roda
+ * antes de `ensure-app-indexes`: o índice único do nome em `app_migrations` é garantido aqui antes do upsert (só ele,
+ * não o do código de barras), então duas instâncias na primeira subida nunca criam dois registros. Quem perde a
+ * corrida (E11000) relê o registro do vencedor.
+ */
 async function openRecord(): Promise<void> {
+    await AppMigration.createIndexes()
     if (await AppMigration.exists({ nome: PANTRY_PACKAGING_MIGRATION })) return
     const mantidos = await PantryItem.countDocuments({ embalagem: { $exists: true } })
     const resultado: PantryPackagingResult = { migrados: 0, mantidos, mesclados: 0, propostasConvertidas: 0, codigosVazios: 0 }
-    await AppMigration.updateOne({ nome: PANTRY_PACKAGING_MIGRATION }, { $setOnInsert: { nome: PANTRY_PACKAGING_MIGRATION, executadaEm: new Date(), resultado } }, { upsert: true })
+    try {
+        await AppMigration.updateOne({ nome: PANTRY_PACKAGING_MIGRATION }, { $setOnInsert: { nome: PANTRY_PACKAGING_MIGRATION, executadaEm: new Date(), resultado } }, { upsert: true })
+    } catch (error) {
+        if (codeOf(error) !== DUPLICATE_KEY || !(await AppMigration.exists({ nome: PANTRY_PACKAGING_MIGRATION }))) throw error
+    }
 }
 
 async function migrateItems(): Promise<number> {

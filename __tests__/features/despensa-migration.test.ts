@@ -13,7 +13,13 @@ import { EMPTY_NUTRITION } from "@/features/despensa/schemas"
 
 const items = memoryModel()
 const submissions = memoryModel()
-const migrations = memoryModel()
+// `app_migrations` só recusa o nome repetido depois que o índice único existe (`createIndexes`), como no banco.
+const migrationIndex = { created: false }
+const migrations = Object.assign(memoryModel({ unique: [(doc) => (migrationIndex.created ? String(doc.nome) : null)] }), {
+    createIndexes: vi.fn(async () => {
+        migrationIndex.created = true
+    }),
+})
 const pending = memoryModel()
 const auditLogs = memoryModel()
 
@@ -50,6 +56,7 @@ vi.mock("@/lib/db/transaction", () => ({ withMigrationTransaction: memoryTransac
 
 const { migratePantryPackaging, MergeOverflowError, PANTRY_PACKAGING_MIGRATION } = await import("@/lib/db/migrations/migrate-pantry-packaging")
 const { PANTRY_BARCODE_UNIQUE_INDEX } = await import("@/lib/db/models/PantryItem")
+const { auditIdOf, flushPendingAudits } = await import("@/lib/audit/pending")
 
 const ana = new Types.ObjectId()
 const bia = new Types.ObjectId()
@@ -66,6 +73,7 @@ type Find = typeof items.find
 describe("migração de embalagens da despensa", () => {
     beforeEach(() => {
         for (const model of [items, submissions, migrations, pending, auditLogs]) model.reset()
+        migrationIndex.created = false
         vi.clearAllMocks()
         Object.assign(indexState, { list: [{ ...OLD_INDEX }], log: [], failCreate: false, dropNotFound: false })
     })
@@ -249,6 +257,41 @@ describe("migração de embalagens da despensa", () => {
         expect(pending.docs).toHaveLength(0)
         expect(actions().sort()).toEqual(["MESCLAR_CODIGO_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA", "MIGRAR_EMBALAGEM_DESPENSA"])
         expect(auditLogs.docs.find((doc) => doc.acao === "MESCLAR_CODIGO_DESPENSA")).toMatchObject({ entidadeId: String(antigo._id), dadosAnteriores: { itens: [expect.anything(), expect.objectContaining({ id: String(novo._id) })] } })
+    })
+
+    it("duas instâncias publicando a mesma pendência ao mesmo tempo: um evento só, com o id derivado da chave", async () => {
+        const chave = "MIGRAR_EMBALAGEM_DESPENSA:abc"
+        pending.seed({ chave, userId: String(ana), entidade: "ItemDespensa", entidadeId: "abc", acao: "MIGRAR_EMBALAGEM_DESPENSA", antes: { quantidade: 96, unidade: "g" }, depois: { quantidade: 1 }, criadoEm: new Date() })
+        await Promise.all([flushPendingAudits(), flushPendingAudits()])
+        expect(auditLogs.docs).toHaveLength(1)
+        expect(String(auditLogs.docs[0]!._id)).toBe(String(auditIdOf(chave)))
+        expect(auditLogs.docs[0]!.dadosNovos).toEqual({ quantidade: 1, chaveAuditoria: chave })
+        expect(pending.docs).toHaveLength(0)
+    })
+
+    it("id de auditoria ocupado por outro evento: não conta como publicado e a pendência fica", async () => {
+        const chave = "MIGRAR_EMBALAGEM_DESPENSA:abc"
+        auditLogs.seed({ _id: auditIdOf(chave), acao: "MIGRAR_EMBALAGEM_DESPENSA", dadosNovos: { chaveAuditoria: "outra" } })
+        pending.seed({ chave, userId: String(ana), entidade: "ItemDespensa", entidadeId: "abc", acao: "MIGRAR_EMBALAGEM_DESPENSA", depois: {}, criadoEm: new Date() })
+        await expect(flushPendingAudits()).rejects.toThrow("já pertence a outro evento")
+        expect(pending.docs).toHaveLength(1)
+    })
+
+    it("primeira subida concorrente: o índice do nome vem antes do upsert e fica um registro só", async () => {
+        newItem({ nome: "Feijão" })
+        const updateOne = migrations.updateOne
+        // O upsert real que não enxerga o registro que a outra instância acabou de inserir: os dois tentam inserir.
+        migrations.updateOne = async (filter, update, options = {}) => {
+            if (!options.upsert) return updateOne(filter, update, options)
+            await migrations.create({ ...(update.$setOnInsert ?? {}) })
+            return { matchedCount: 0, modifiedCount: 0, upsertedCount: 1 }
+        }
+        const [a, b] = await Promise.all([migratePantryPackaging(), migratePantryPackaging()])
+        migrations.updateOne = updateOne
+        expect(migrations.docs).toHaveLength(1)
+        expect(a).toEqual({ migrados: 0, mantidos: 1, mesclados: 0, propostasConvertidas: 0, codigosVazios: 0 })
+        expect(b).toEqual(a)
+        expect(migrations.createIndexes).toHaveBeenCalled()
     })
 
     it("retomada depois de falhar no índice: os itens convertidos na execução interrompida contam como migrados", async () => {
