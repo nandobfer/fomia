@@ -1,4 +1,5 @@
 import { BASE_PATH, withBasePath } from "@/lib/base-path"
+import { APP_HOME_PATH } from "@/lib/auth/paths"
 import { PWA_VERSION_PATTERN } from "@/lib/theme/pwa"
 
 /**
@@ -20,8 +21,16 @@ export const SW_ACTIVATED_MESSAGE = "fomia-sw-activated"
 export const OFFLINE_PATH = "/offline.html"
 export const SERVICE_WORKER_PATH = "/sw.js"
 export const PWA_CACHE_PREFIX = "fomia-offline-"
-/** Páginas públicas lidas na instalação só para descobrir os arquivos da casca (o HTML não vai para o cache). */
+/** Páginas públicas lidas na instalação (sem cookie) só para descobrir os arquivos da casca (o HTML não vai para o cache). */
 export const SHELL_PAGES = ["/", "/sign-in"] as const
+/**
+ * Páginas da área logada lidas na instalação com a sessão da pessoa, só para descobrir os arquivos da casca autenticada
+ * (layout da casca, início do app e a despensa). O HTML e os dados nunca vão para o cache; sem sessão, o proxy leva à
+ * entrada, que já é lida de todo jeito.
+ */
+export const AUTHENTICATED_SHELL_PAGES = [APP_HOME_PATH, "/minha-despensa"] as const
+/** Prazo da pré-carga (opcional): vencido, as transferências pendentes são abortadas e o worker assume assim mesmo. */
+export const PRECACHE_TIMEOUT_MS = 15_000
 
 /** Versão válida para o código e o nome do cache; qualquer outra coisa vira `fallback`. */
 export function safePwaVersion(value: string | null | undefined, fallback: string): string {
@@ -36,7 +45,10 @@ export function serviceWorkerSource(version: string, basePath: string = BASE_PAT
     const prefix = JSON.stringify(PWA_CACHE_PREFIX)
     const assets = JSON.stringify([withBasePath("/_next/static/", basePath), withBasePath("/brand/", basePath)])
     const icons = JSON.stringify(withBasePath("/api/tema/pwa-icon/", basePath))
-    const shellPages = JSON.stringify(SHELL_PAGES.map((page) => withBasePath(page, basePath)))
+    const shellPages = JSON.stringify([
+        ...SHELL_PAGES.map((page) => ({ url: withBasePath(page, basePath), credentials: "omit" })),
+        ...AUTHENTICATED_SHELL_PAGES.map((page) => ({ url: withBasePath(page, basePath), credentials: "same-origin" })),
+    ])
     return `/* FomIA — service worker ${version} */
 "use strict";
 var CACHE = ${cacheName};
@@ -47,6 +59,7 @@ var ACTIVATED = ${JSON.stringify(SW_ACTIVATED_MESSAGE)};
 var ASSETS = ${assets};
 var ICONS = ${icons};
 var SHELL_PAGES = ${shellPages};
+var PRECACHE_TIMEOUT_MS = ${PRECACHE_TIMEOUT_MS};
 
 /** Arquivo público da casca que pode ir para o cache: o caminho e, para os ícones, só a resposta imutável. */
 function shellAsset(url) {
@@ -63,13 +76,24 @@ function keep(kind, response) {
 }
 
 /**
- * Pré-carga da casca: baixa as páginas públicas (sem cookie), só para ler os arquivos /_next/static e /brand que
- * elas referenciam (CSS, JS, fontes pré-carregadas, marca), e guarda esses arquivos no cache da versão. O HTML nunca é
- * guardado. Sem rede, a instalação segue: a casca entra no cache conforme for usada.
+ * Pré-carga da casca: baixa as páginas públicas (sem cookie) e as da área logada (com a sessão), só para ler os
+ * arquivos /_next/static e /brand que elas referenciam (CSS, JS, fontes pré-carregadas, marca), e guarda esses
+ * arquivos no cache da versão. O HTML nunca é guardado. Sem rede, a instalação segue: a casca entra no cache conforme
+ * for usada. Com prazo: vencido, aborta o que estiver pendente (inclusive a leitura dos corpos) e libera a ativação
+ * com a página offline e os arquivos já salvos.
  */
 function precacheShell(cache) {
-  return Promise.all(SHELL_PAGES.map(function (page) {
-    return fetch(page, { credentials: "omit", cache: "reload" })
+  var controller = typeof AbortController === "function" ? new AbortController() : null;
+  var signal = controller ? controller.signal : undefined;
+  var timer;
+  var deadline = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      if (controller) controller.abort();
+      resolve();
+    }, PRECACHE_TIMEOUT_MS);
+  });
+  var work = Promise.all(SHELL_PAGES.map(function (page) {
+    return fetch(page.url, { credentials: page.credentials, cache: "reload", signal: signal })
       .then(function (response) { return response.ok ? response.text() : ""; })
       .catch(function () { return ""; });
   })).then(function (pages) {
@@ -82,11 +106,12 @@ function precacheShell(cache) {
       if (shellAsset(url) === "asset") urls[url.href] = true;
     }
     return Promise.all(Object.keys(urls).map(function (href) {
-      return fetch(href, { credentials: "omit" })
+      return fetch(href, { credentials: "omit", signal: signal })
         .then(function (response) { if (keep("asset", response)) return cache.put(href, response); })
         .catch(function () {});
     }));
   });
+  return Promise.race([work, deadline]).then(function () { clearTimeout(timer); });
 }
 
 self.addEventListener("install", function (event) {

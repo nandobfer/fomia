@@ -30,10 +30,14 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
 - **Nunca guarda página, API, sessão nem dado.** A despensa é dado da pessoa e em tempo real (Pusher, TanStack Query):
   com a rede de volta, nada vem de cache velho.
 - `install`: guarda `${BASE}/offline.html?v=<versão>` (`cache: "reload"`), pré-carrega a casca e chama `skipWaiting`.
-  Pré-carga (`SHELL_PAGES`: `/` e `/sign-in`, públicas): baixa o HTML sem cookie (`credentials: "omit"`) só para ler os
-  `/_next/static/*` e `/brand/*` referenciados (CSS, JS, fontes pré-carregadas, marca) e guarda esses arquivos no cache
-  da versão; o HTML nunca é guardado. Assim a primeira abertura depois de instalar ou de atualizar já tem a casca no
-  cache. Sem rede na pré-carga, a instalação segue e a casca entra no cache conforme for usada.
+  Pré-carga: lê o HTML das páginas públicas `SHELL_PAGES` (`/` e `/sign-in`, sem cookie) e das páginas da área logada
+  `AUTHENTICATED_SHELL_PAGES` (`/inicio`, o `start_url`, e `/minha-despensa`, com a sessão da pessoa; sem sessão o
+  proxy leva à entrada) só para descobrir os `/_next/static/*` e `/brand/*` referenciados (CSS, JS da casca e das
+  telas, fontes pré-carregadas, marca) e guarda esses arquivos no cache da versão; o HTML, a sessão e os dados nunca
+  são guardados. Assim a primeira abertura com sessão depois de instalar ou de atualizar já tem a casca autenticada no
+  cache. A pré-carga tem prazo (`PRECACHE_TIMEOUT_MS`, 15 s): vencido, as transferências pendentes (inclusive a leitura
+  dos corpos) são abortadas e o worker assume com a página offline e o que já foi salvo. Sem rede na pré-carga, a
+  instalação segue e a casca entra no cache conforme for usada.
 - `activate`: apaga os caches `fomia-offline-*` de outra versão (não mexe em caches alheios), chama `clients.claim` e
   avisa as abas abertas do build que assumiu (`postMessage` `fomia-sw-activated`).
 - `fetch`:

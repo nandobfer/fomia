@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { PWA_CACHE_PREFIX, safePwaVersion, serviceWorkerSource } from "@/features/pwa/service-worker-source"
+import { PRECACHE_TIMEOUT_MS, PWA_CACHE_PREFIX, safePwaVersion, serviceWorkerSource } from "@/features/pwa/service-worker-source"
 
 /**
  * Service worker do app instalável (FOM-9): executa o MESMO texto servido em `/sw.js` com um `self` simulado. Só a
@@ -140,25 +140,74 @@ describe("service worker do app instalável", () => {
     it("instalação pré-carrega a casca: primeira abertura com o HTML da rede e os assets indisponíveis abre do cache", async () => {
         const sw = boot()
         const html = (body: string) => ({ ok: true, text: async () => body })
-        const assets = ["/_next/static/css/app.css", "/_next/static/chunks/main.js", "/_next/static/media/inter.woff2", "/brand/logo.svg"]
+        const assets = [
+            "/_next/static/css/app.css",
+            "/_next/static/chunks/main.js",
+            "/_next/static/media/inter.woff2",
+            "/brand/logo.svg",
+            // Exclusivos da área logada (casca e início do app; despensa).
+            "/_next/static/chunks/app/(app)/layout-abc.js",
+            "/_next/static/chunks/app/(app)/minha-despensa/page-def.js",
+        ]
         sw.fetch.mockImplementation(async (...args: unknown[]) => {
             const target = String(args[0])
             if (target === "/") return html(`<link rel="stylesheet" href="${assets[0]}"><script src="${assets[1]}"></script><img src="/api/tema/assets/logo?v=1&amp;x=2"><a href="/minha-despensa">`)
             if (target === "/sign-in") return html(`<link rel="preload" href="${assets[2]}" as="font"><img src="${assets[3]}"><script src="https://cdn.outro.com/x.js"></script>`)
+            if (target === "/inicio") return html(`<script src="${assets[4]}"></script><p>Olá, Ana</p>`)
+            if (target === "/minha-despensa") return html(`<script src="${assets[5]}"></script>`)
             return response()
         })
         await sw.dispatch("install")
         // Páginas públicas lidas sem cookie; o HTML não vai para o cache; só os arquivos públicos da casca.
-        expect(sw.fetch).toHaveBeenCalledWith("/", { credentials: "omit", cache: "reload" })
+        expect(sw.fetch).toHaveBeenCalledWith("/", expect.objectContaining({ credentials: "omit", cache: "reload" }))
+        expect(sw.fetch).toHaveBeenCalledWith("/sign-in", expect.objectContaining({ credentials: "omit" }))
+        // Área logada: lida com a sessão só para descobrir os arquivos (o HTML com dados não é guardado).
+        expect(sw.fetch).toHaveBeenCalledWith("/inicio", expect.objectContaining({ credentials: "same-origin", cache: "reload" }))
+        expect(sw.fetch).toHaveBeenCalledWith("/minha-despensa", expect.objectContaining({ credentials: "same-origin" }))
         const cached = [...sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)!.keys()].sort()
         expect(cached).toEqual(["/offline.html?v=b1.abc", ...assets.map((path) => `https://app.test${path}`)].sort())
-        // Primeira navegação depois de instalar: HTML chega, a rede falha para os assets, e eles saem do cache.
+        // Primeira abertura (com sessão) depois de instalar/atualizar: o HTML de /inicio chega pela rede, a rede falha
+        // para os assets (inclusive o chunk exclusivo da área logada), e eles saem do cache.
+        sw.fetch.mockReset().mockImplementation(async (...args: unknown[]) => {
+            if ((args[0] as { url?: string })?.url === "https://app.test/inicio") return html("<html>início</html>")
+            throw new TypeError("Failed to fetch")
+        })
+        const opened = await sw.dispatch("fetch", { mode: "navigate", method: "GET", url: "https://app.test/inicio" })
+        expect(await (opened.responded as { text: () => Promise<string> }).text()).toBe("<html>início</html>")
         sw.fetch.mockReset().mockRejectedValue(new TypeError("Failed to fetch"))
         for (const path of assets) {
             const result = await sw.dispatch("fetch", { mode: "no-cors", method: "GET", url: `https://app.test${path}` })
             expect((result.responded as { ok: boolean }).ok).toBe(true)
         }
         expect(sw.fetch).not.toHaveBeenCalled()
+    })
+
+    it("pré-carga com transferência que não termina: no prazo, aborta o pendente e assume com o que já salvou", async () => {
+        vi.useFakeTimers()
+        try {
+            const sw = boot()
+            const signals: AbortSignal[] = []
+            sw.fetch.mockImplementation(async (...args: unknown[]) => {
+                const target = String(args[0])
+                const signal = (args[1] as { signal?: AbortSignal } | undefined)?.signal
+                if (signal) signals.push(signal)
+                if (target === "/") return { ok: true, text: async () => '<script src="/_next/static/chunks/ok.js"></script><script src="/_next/static/chunks/lento.js"></script>' }
+                if (target.endsWith("/ok.js")) return response()
+                // Corpo que para de chegar sem erro: só termina quando abortado.
+                return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))))
+            })
+            const install = sw.dispatch("install")
+            await vi.advanceTimersByTimeAsync(PRECACHE_TIMEOUT_MS - 1)
+            expect(sw.self.skipWaiting).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(1)
+            await install
+            expect(sw.self.skipWaiting).toHaveBeenCalled()
+            expect(signals.length).toBeGreaterThan(0)
+            expect(signals.every((signal) => signal.aborted)).toBe(true)
+            expect([...sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)!.keys()].sort()).toEqual(["/offline.html?v=b1.abc", "https://app.test/_next/static/chunks/ok.js"])
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it("instalação sem rede para a pré-carga não falha: guarda a página offline e assume", async () => {
