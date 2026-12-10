@@ -1,17 +1,18 @@
-import type { NextRequest } from "next/server"
-import { appBuildId } from "@/lib/theme/pwa"
+import { appBuildId, pwaVersionStamp } from "@/lib/theme/pwa"
 import { safePwaVersion, serviceWorkerSource } from "@/features/pwa/service-worker-source"
+import { getThemeState } from "@/features/theme/server/state"
 
 export const dynamic = "force-dynamic"
 
 /**
- * GET /sw.js — service worker do app instalável (FOM-9). Público (`PUBLIC_ROUTE_PATTERNS` do proxy). A versão vem de
- * `?v=` (build + carimbo do tema, montada no layout raiz); sem ela, a do build. Nunca em cache: o navegador precisa
- * ver o arquivo novo a cada deploy.
+ * GET /sw.js — service worker do app instalável (FOM-9). Público (`PUBLIC_ROUTE_PATTERNS` do proxy). URL estável: a
+ * versão (build corrente + carimbo do tema) é calculada aqui a cada pedido, então a checagem do navegador (ou o
+ * `registration.update()` ao voltar ao app) recebe o script novo logo depois de um deploy. Nunca em cache.
  */
-export function GET(req: NextRequest) {
-    const version = safePwaVersion(req.nextUrl.searchParams.get("v"), safePwaVersion(appBuildId(), "dev"))
-    return new Response(serviceWorkerSource(version), {
+export async function GET() {
+    const build = safePwaVersion(appBuildId(), "dev")
+    const version = safePwaVersion(pwaVersionStamp(await getThemeState()), build)
+    return new Response(serviceWorkerSource(version, undefined, build), {
         headers: {
             "Content-Type": "application/javascript; charset=utf-8",
             "Cache-Control": "no-cache, no-store, must-revalidate",

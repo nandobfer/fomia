@@ -13,8 +13,9 @@ interface FakeEvent {
     respondWith: (promise: Promise<unknown>) => void
 }
 
-function boot(version = "b1.abc", basePath = "") {
+function boot(version = "b1.abc", basePath = "", build = "b1") {
     const listeners: Record<string, Listener> = {}
+    const windows = [{ postMessage: vi.fn() }, { postMessage: vi.fn() }]
     const store = new Map<string, Map<string, unknown>>([
         ["fomia-offline-old", new Map()],
         ["outro-app", new Map()],
@@ -25,7 +26,7 @@ function boot(version = "b1.abc", basePath = "") {
         return {
             add: vi.fn(async (request: { url: string }) => void entries.set(request.url, `offline:${request.url}`)),
             put: vi.fn(async (request: { url: string }, response: unknown) => void entries.set(request.url, response)),
-            match: vi.fn(async (url: string) => entries.get(url)),
+            match: vi.fn(async (key: string | { url: string }) => entries.get(typeof key === "string" ? key : key.url)),
         }
     }
     const caches = {
@@ -36,7 +37,8 @@ function boot(version = "b1.abc", basePath = "") {
     const self = {
         addEventListener: (type: string, listener: Listener) => void (listeners[type] = listener),
         skipWaiting: vi.fn(async () => undefined),
-        clients: { claim: vi.fn(async () => undefined) },
+        clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => windows) },
+        location: { origin: "https://app.test" },
     }
     const fetch = vi.fn()
     class FakeRequest {
@@ -46,7 +48,7 @@ function boot(version = "b1.abc", basePath = "") {
         ) {}
     }
     const FakeResponse = { error: () => "erro-de-rede" }
-    new Function("self", "caches", "fetch", "Request", "Response", serviceWorkerSource(version, basePath))(self, caches, fetch, FakeRequest, FakeResponse)
+    new Function("self", "caches", "fetch", "Request", "Response", serviceWorkerSource(version, basePath, build))(self, caches, fetch, FakeRequest, FakeResponse)
 
     async function dispatch(type: string, request?: FakeEvent["request"]) {
         let waited: Promise<unknown> | undefined
@@ -55,7 +57,7 @@ function boot(version = "b1.abc", basePath = "") {
         await waited
         return { responded: responded ? await responded : undefined, intercepted: responded !== undefined }
     }
-    return { self, caches, store, fetch, dispatch }
+    return { self, caches, store, fetch, dispatch, windows }
 }
 
 describe("service worker do app instalável", () => {
@@ -78,6 +80,8 @@ describe("service worker do app instalável", () => {
         await sw.dispatch("activate")
         expect([...sw.store.keys()].sort()).toEqual([`${PWA_CACHE_PREFIX}b1.abc`, "outro-app"])
         expect(sw.self.clients.claim).toHaveBeenCalled()
+        // Avisa as abas abertas do build que assumiu (a tela de um build anterior oferece "Atualizar").
+        for (const tab of sw.windows) expect(tab.postMessage).toHaveBeenCalledWith({ type: "fomia-sw-activated", build: "b1" })
     })
 
     it("navegação: rede primeiro, sem gravar a resposta no cache", async () => {
@@ -104,11 +108,52 @@ describe("service worker do app instalável", () => {
         expect(result.responded).toBe("erro-de-rede")
     })
 
-    it("API, assets, envios e o que não é navegação passam direto pelo navegador", async () => {
+    const response = (ok = true, cacheControl = "public, max-age=31536000, immutable") => {
+        const body = { ok, headers: { get: (name: string) => (name === "Cache-Control" ? cacheControl : null) }, clone: () => body }
+        return body
+    }
+
+    it("assets da casca (JS, CSS, fontes, marca): guardados ao chegar e servidos do cache quando a rede falha depois", async () => {
+        const sw = boot()
+        await sw.dispatch("install")
+        const chunk = { mode: "no-cors", method: "GET", url: "https://app.test/_next/static/chunks/app.js" }
+        const font = { mode: "cors", method: "GET", url: "https://app.test/_next/static/media/inter.woff2" }
+        const brand = { mode: "no-cors", method: "GET", url: "https://app.test/brand/logo.svg" }
+        const fresh = response()
+        sw.fetch.mockResolvedValue(fresh)
+        for (const request of [chunk, font, brand]) expect((await sw.dispatch("fetch", request)).responded).toBe(fresh)
+        sw.fetch.mockReset().mockRejectedValue(new TypeError("Failed to fetch"))
+        for (const request of [chunk, font, brand]) expect((await sw.dispatch("fetch", request)).responded).toBe(fresh)
+        expect(sw.fetch).not.toHaveBeenCalled()
+    })
+
+    it("assets com subcaminho e respostas de erro: só o caminho do app, e erro não vai para o cache", async () => {
+        const sw = boot("b1.abc", "/fomia")
+        sw.fetch.mockResolvedValue(response(false))
+        await sw.dispatch("fetch", { mode: "no-cors", method: "GET", url: "https://app.test/fomia/_next/static/a.js" })
+        expect(sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)?.has("https://app.test/fomia/_next/static/a.js")).toBe(false)
+        expect((await sw.dispatch("fetch", { mode: "no-cors", method: "GET", url: "https://app.test/_next/static/a.js" })).intercepted).toBe(false)
+    })
+
+    it("ícone do app: só a resposta imutável vai para o cache (o substituto temporário não)", async () => {
+        const sw = boot()
+        const icon = { mode: "no-cors", method: "GET", url: "https://app.test/api/tema/pwa-icon/192?v=x" }
+        sw.fetch.mockResolvedValueOnce(response(true, "no-store"))
+        await sw.dispatch("fetch", icon)
+        expect(sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)?.has(icon.url)).toBe(false)
+        sw.fetch.mockResolvedValueOnce(response())
+        await sw.dispatch("fetch", icon)
+        expect(sw.store.get(`${PWA_CACHE_PREFIX}b1.abc`)?.has(icon.url)).toBe(true)
+    })
+
+    it("API, dados, outras origens e o que não é GET passam direto pelo navegador", async () => {
         const sw = boot()
         for (const request of [
             { mode: "cors", method: "GET", url: "https://app.test/api/despensa/itens" },
-            { mode: "no-cors", method: "GET", url: "https://app.test/_next/static/chunk.js" },
+            { mode: "cors", method: "GET", url: "https://app.test/api/tema/assets/logo?v=1" },
+            { mode: "cors", method: "GET", url: "https://app.test/minha-despensa?_rsc=abc" },
+            { mode: "no-cors", method: "GET", url: "https://cdn.outro.com/_next/static/x.js" },
+            { mode: "no-cors", method: "POST", url: "https://app.test/_next/static/x.js" },
             { mode: "navigate", method: "POST", url: "https://app.test/api/auth/callback" },
         ]) {
             expect((await sw.dispatch("fetch", request)).intercepted).toBe(false)
@@ -118,6 +163,7 @@ describe("service worker do app instalável", () => {
 
     it("versão inválida não vira código", () => {
         expect(() => serviceWorkerSource('x";alert(1);"')).toThrow()
+        expect(() => serviceWorkerSource("b1.abc", "", 'x";alert(1);"')).toThrow()
         expect(safePwaVersion("../../x", "b1")).toBe("b1")
         expect(safePwaVersion("b2.k9", "b1")).toBe("b2.k9")
         expect(safePwaVersion(null, "b1")).toBe("b1")

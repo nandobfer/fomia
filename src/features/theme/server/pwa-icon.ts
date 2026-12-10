@@ -13,10 +13,16 @@ import { createRenderMemo, themeMemoKey } from "./render-memo"
  * canto, para o recorte do Android (círculo, gota) nunca cortar o desenho.
  */
 
-/** Padrões de fábrica (rastreados no build pelo `next.config.ts`). */
+/** Padrão de fábrica, fonte única de todas as variantes (rastreado no build pelo `next.config.ts`). */
 export const FACTORY_PWA_ICON = path.join(process.cwd(), "public", "brand", "icone.svg")
-/** O mesmo desenho em quadrado cheio: o `extend: copy` do maskable não replica os cantos arredondados do favicon. */
-export const FACTORY_MASKABLE_ICON = path.join(process.cwd(), "public", "brand", "icone-maskable.svg")
+
+/**
+ * Geometria do maskable de fábrica, derivada do mesmo SVG: o fundo (primeiro `<rect>`) perde o arredondamento e vira
+ * quadrado cheio, para o `extend: copy` continuar a cor até o canto em vez de replicar os cantos arredondados.
+ */
+export function squareBackground(svg: string): string {
+    return svg.replace(/<rect\b[^>]*>/, (rect) => rect.replace(/\s+r[xy]="[^"]*"/g, ""))
+}
 
 interface IconSource {
     data: Buffer
@@ -48,11 +54,17 @@ async function render(source: IconSource, variant: PwaIconVariantName, backgroun
 }
 
 async function factorySource(variant: PwaIconVariantName): Promise<IconSource> {
-    const file = PWA_ICON_VARIANTS[variant].maskable ? FACTORY_MASKABLE_ICON : FACTORY_PWA_ICON
-    return { data: await readFile(file), contentType: "image/svg+xml" }
+    const svg = await readFile(FACTORY_PWA_ICON, "utf8")
+    return { data: Buffer.from(PWA_ICON_VARIANTS[variant].maskable ? squareBackground(svg) : svg), contentType: "image/svg+xml" }
 }
 
-const iconMemo = createRenderMemo<Buffer>()
+/** PNG gerado; `degraded` = o de fábrica no lugar do enviado ilegível (substituto temporário, nunca em cache longo). */
+export interface RenderedPwaIcon {
+    png: Buffer
+    degraded: boolean
+}
+
+const iconMemo = createRenderMemo<RenderedPwaIcon>()
 
 /** Esvazia a memória dos ícones (testes). */
 export const clearPwaIconMemo = () => iconMemo.clear()
@@ -61,18 +73,18 @@ export const clearPwaIconMemo = () => iconMemo.clear()
  * PNG da variante, gerado uma vez por (tema, variante) no processo. Arquivo enviado ilegível ou fora do storage → o
  * de fábrica, com aviso no log (e sem guardar, para tentar o enviado de novo no próximo pedido).
  */
-export async function renderPwaIcon(variant: PwaIconVariantName, state: PwaThemeState): Promise<Buffer> {
+export async function renderPwaIcon(variant: PwaIconVariantName, state: PwaThemeState): Promise<RenderedPwaIcon> {
     return iconMemo.get(themeMemoKey(state, variant), async () => {
         const background = pwaManifestColor(state.primaria)
         if (state.versions.icone) {
             try {
                 const stored = await getThemeAssetFile("icone")
-                if (stored) return { value: await render({ data: await readStoredFile(stored.key), contentType: stored.contentType }, variant, background), cacheable: true }
+                if (stored) return { value: { png: await render({ data: await readStoredFile(stored.key), contentType: stored.contentType }, variant, background), degraded: false }, cacheable: true }
             } catch (error) {
                 log().warn({ err: error instanceof Error ? error.message : error, variant }, "[theme] Ícone enviado ilegível; usando o de fábrica no app instalado")
             }
-            return { value: await render(await factorySource(variant), variant, background), cacheable: false }
+            return { value: { png: await render(await factorySource(variant), variant, background), degraded: true }, cacheable: false }
         }
-        return { value: await render(await factorySource(variant), variant, background), cacheable: true }
+        return { value: { png: await render(await factorySource(variant), variant, background), degraded: false }, cacheable: true }
     })
 }

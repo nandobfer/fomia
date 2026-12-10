@@ -17,10 +17,10 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
 |---|---|---|
 | Identidade e cores | `src/lib/theme/pwa.ts` (puro) | Nome "FomIA", descrição, variantes de ícone, URL versionada do ícone, cores, marca de versão e `buildManifest`. Toda URL passa por `withBasePath`. |
 | Manifest | `src/app/manifest.ts` → `/manifest.webmanifest` | `force-dynamic`, lido do Tema a cada pedido. `id` = `${BASE}/` (fixo), `start_url` = `${BASE}/inicio`, `scope` = `${BASE}/`, `display: standalone`, `lang: pt-BR`, sem `orientation` (livre), `categories: food, lifestyle` e três ícones (192 e 512 `any`, 512 `maskable`). O Next insere o `<link rel="manifest">` (com o `basePath`). |
-| Ícones | `GET /api/tema/pwa-icon/{192\|512\|maskable-512\|apple-180}` (`renderPwaIcon`, `src/features/theme/server/pwa-icon.ts`) | PNG gerado pelo `sharp` do ícone do Tema (SVG/PNG/WEBP/JPG) ou, sem envio, de `public/brand/icone.svg`; o maskable de fábrica sai de `public/brand/icone-maskable.svg` (quadrado cheio). Maskable: o ícone ocupa 80% do lado e a borda é continuada até o canto (`extend: copy`); transparência vira a cor do manifest. Enviado ilegível → o de fábrica com `warn`, sem guardar. `?v=` = versão do envio (ou `fabrica-<build>`) + hash da primária: trocar o ícone ou só a cor muda a URL. Com `?v=`, cache de um ano. Gerado uma vez por (tema, variante) no processo (`render-memo.ts`). |
+| Ícones | `GET /api/tema/pwa-icon/{192\|512\|maskable-512\|apple-180}` (`renderPwaIcon`, `src/features/theme/server/pwa-icon.ts`) | PNG gerado pelo `sharp` do ícone do Tema (SVG/PNG/WEBP/JPG) ou, sem envio, de `public/brand/icone.svg`, a fonte única de todas as variantes de fábrica: o maskable de fábrica sai do mesmo SVG com o fundo (primeiro `<rect>`) sem arredondamento (`squareBackground`). Maskable: o ícone ocupa 80% do lado e a borda é continuada até o canto (`extend: copy`); transparência vira a cor do manifest. `?v=` = versão do envio (ou `fabrica-<build>`) + hash da primária: trocar o ícone ou só a cor muda a URL. Com `?v=`, cache de um ano. Enviado ilegível (Storage fora do ar) → o de fábrica com `warn`, **`no-store`** e sem guardar na memória: a mesma URL entrega o enviado assim que ele voltar. Gerado uma vez por (tema, variante) no processo (`render-memo.ts`). |
 | Cores | `src/lib/theme/pwa.ts` | Manifest (`theme_color`, `background_color` = splash): o fundo (`elevation-surface`) do modo **Escuro**, o padrão do app. `<meta name="theme-color">` (`generateViewport` do layout raiz): o fundo do modo da pessoa (cookie `tema-modo`), a mesma cor do cabeçalho do celular e da faixa do notch. `ThemeColorSync` atualiza a cor na troca Claro/Escuro. |
 | iOS | `generateMetadata` do layout raiz | `appleWebApp` (`capable`, título "FomIA", `statusBarStyle: "black"`: barra preta e conteúdo abaixo dela) e o `apple-touch-icon` (variante `apple-180`, versionada). Não há `icon.*` nem `apple-icon.*` em `src/app`: teriam prioridade sobre a metadata e congelariam o ícone. |
-| Service worker | `src/app/sw.js/route.ts` + `src/features/pwa/service-worker-source.ts` | Ver "Service worker". Registrado por `ServiceWorkerRegistrar` (layout raiz) só em produção e com suporte, em `${BASE}/sw.js?v=<versão>`, `scope: ${BASE}/`, `updateViaCache: "none"`. Fora de produção, remove o `/sw.js` que tenha sobrado (não atrapalha o `next dev`). |
+| Service worker | `src/app/sw.js/route.ts` + `src/features/pwa/service-worker-source.ts` | Ver "Service worker". Registrado por `ServiceWorkerRegistrar` (layout raiz) só em produção e com suporte, na URL estável `${BASE}/sw.js`, `scope: ${BASE}/`, `updateViaCache: "none"`. Fora de produção, remove o `/sw.js` que tenha sobrado (não atrapalha o `next dev`). |
 | Página offline | `src/app/offline.html/route.ts` + `src/features/pwa/offline-page.ts` | HTML autossuficiente em pt-BR ("Você está sem conexão", "Assim que a internet voltar, o FomIA continua de onde você parou.", "Tentar novamente", recarga automática no evento `online`), sem nenhum asset de rede. Cores do Tema nos dois modos, no modo da pessoa (`themeModeScript`, mesmo `localStorage`). Logos embutidos como data URI (`loadThemeLogoImages`): SVG vai como SVG (o de fábrica tem o nome em `<text>`, desenhado pelas fontes do navegador), os demais como PNG; sem logo, o nome em texto. |
 | Convite à instalação | `src/features/pwa/install/` | Ver "Instalar app". |
 | Áreas seguras | `src/components/ui/safe-area.ts` | `viewport-fit=cover` + `env(safe-area-inset-*)` onde a tela encosta na borda (guia de UI, "App instalável e áreas seguras"). |
@@ -29,18 +29,27 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
 
 - **Nunca guarda página, API, sessão nem dado.** A despensa é dado da pessoa e em tempo real (Pusher, TanStack Query):
   com a rede de volta, nada vem de cache velho.
-- `install`: guarda só `${BASE}/offline.html?v=<versão>` (`cache: "reload"`) e chama `skipWaiting`.
-- `activate`: apaga os caches `fomia-offline-*` de outra versão (não mexe em caches alheios) e chama `clients.claim`.
-- `fetch`: intercepta **só navegação GET**: rede primeiro; se a rede falhar, a página offline guardada; a resposta da
-  rede nunca é gravada. Todo o resto passa direto: `/api/*`, Auth.js, `/_next/*`, envios de foto, Pusher.
-- `/_next/static` **não** é guardado: o cache HTTP desses arquivos já é imutável, e evita versão presa.
+- `install`: guarda `${BASE}/offline.html?v=<versão>` (`cache: "reload"`) e chama `skipWaiting`.
+- `activate`: apaga os caches `fomia-offline-*` de outra versão (não mexe em caches alheios), chama `clients.claim` e
+  avisa as abas abertas do build que assumiu (`postMessage` `fomia-sw-activated`).
+- `fetch`:
+  - navegação GET: rede primeiro; se a rede falhar, a página offline guardada; a resposta da rede nunca é gravada;
+  - arquivos públicos da casca (como no Opex): `${BASE}/_next/static/*` (JS, CSS e as fontes do `next/font`, com hash
+    no nome) e `${BASE}/brand/*` vêm do cache primeiro, e o que chega da rede com sucesso é guardado no cache da versão;
+    os ícones `${BASE}/api/tema/pwa-icon/*` também, mas só a resposta `immutable` (o substituto `no-store`, não). Com a
+    rede instável depois de usar o app, a casca abre com o que já foi carregado;
+  - todo o resto passa direto: `/api/*` (dados, arquivos do Tema), Auth.js, RSC, envios de foto, Pusher, outras origens
+    e o que não é GET.
 - **Versão** = `pwaVersionStamp`: `APP_BUILD_ID` (`next.config.ts`: `SOURCE_COMMIT` ou o instante do build) + hash da
-  primária e das versões dos arquivos do Tema. Um deploy ou uma troca no Tema (o layout recarrega pelo tempo real do
-  Tema) muda a URL `/sw.js?v=…`; o navegador instala o service worker novo, que assume na hora e refaz a página offline.
-  A rota `/sw.js` responde `no-cache, no-store, must-revalidate` e valida a versão (`/^[\w.-]{1,80}$/`; inválida → a
-  do build).
-- Sem botão "Atualizar" e sem recarga forçada (como no Opex e no Zaturno): a próxima navegação ou abertura já usa a
-  versão nova, sem perder o que a pessoa estiver digitando.
+  primária e das versões dos arquivos do Tema, calculada pela rota a cada pedido (URL estável). A rota `/sw.js`
+  responde `no-cache, no-store, must-revalidate`; build fora de `/^[\w.-]{1,80}$/` vira `dev`.
+- **Atualização**: o navegador confere `/sw.js` nas navegações; o registrador também chama `registration.update()` ao
+  voltar ao app (`visibilitychange`, como no Opex) e quando a versão do Tema muda (tempo real do Tema). Script
+  diferente → o service worker novo assume na hora e refaz a página offline. A próxima navegação ou abertura já usa a
+  versão nova, sem recarga forçada.
+- **App suspenso e reaberto** (revisão da FOM-9, ajuste à decisão D4 do plano, que não previa botão): se um build
+  novo assume com uma aba aberta de build anterior, aparece o aviso "Nova versão do FomIA disponível." com
+  **Atualizar** (recarga só pela pessoa, sem perder o que estiver digitando). Troca só no Tema (mesmo build) não avisa.
 
 ## Sem conexão nas ações
 
@@ -49,6 +58,11 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
   axios sem resposta (e não cancelado) e devolve "Sem conexão com a internet. Confira sua rede e tente de novo."
   (`navigator.onLine === false`) ou "Não foi possível falar com o FomIA. Confira sua internet e tente de novo."; a
   busca do escaneador usa o mesmo `networkErrorMessage`. Erro com resposta da API continua com a mensagem dela.
+- As mutações usam `networkMode: "always"` (`createAppQueryClient`, `src/lib/react-query/QueryProvider.tsx`): sem rede
+  a escrita roda e falha na hora com o aviso, em vez de ficar pausada sem aviso (modo `online` do TanStack) e ser gravada
+  sozinha quando a rede voltar. As consultas continuam no modo padrão.
+- Escaneador: com o aparelho offline, o código lido mostra o aviso de conexão e a câmera continua lendo, sem abrir o
+  "buscando"; a busca por código também usa `networkMode: "always"`.
 - O `RealtimeStatusBanner` continua avisando quando o tempo real cai.
 
 ## Instalar app
@@ -104,5 +118,6 @@ Exige build de produção e HTTPS (domínio publicado); ainda não feita:
 (executa o service worker num `self` simulado), `__tests__/features/pwa-routes.test.ts` (manifest, `/sw.js`,
 `/offline.html` e ícones com o `sharp` real), `__tests__/features/root-layout-pwa.test.ts` (viewport, `appleWebApp` e
 `apple-touch-icon`), `__tests__/components/pwa.test.tsx` (registro, cor da barra, "Instalar app", logo da casca e áreas
-seguras), `__tests__/lib/middleware.test.ts` (rotas do PWA sem sessão) e `__tests__/lib/api.test.ts` (mensagens de
+seguras), `__tests__/components/offline-actions.test.tsx` (mutação sem rede com o QueryClient real), o caso sem
+internet de `__tests__/components/despensa-scanner.test.tsx`, `__tests__/lib/middleware.test.ts` (rotas do PWA sem sessão) e `__tests__/lib/api.test.ts` (mensagens de
 conexão).

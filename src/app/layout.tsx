@@ -8,7 +8,7 @@ import { APP_NAME } from "@/lib/app"
 import { QueryProvider } from "@/lib/react-query/QueryProvider"
 import { PusherConfigBridge } from "@/lib/pusher/PusherConfigBridge"
 import { getPusherClientConfig } from "@/lib/pusher/public-config"
-import { PWA_DESCRIPTION, PWA_NAME, pwaThemeColors, pwaVersionStamp, themeColorFor, themeIcons } from "@/lib/theme/pwa"
+import { appBuildId, PWA_DESCRIPTION, PWA_NAME, pwaThemeColors, pwaVersionStamp, themeColorFor, themeIcons } from "@/lib/theme/pwa"
 import { AppToaster } from "@/features/theme/components/AppToaster"
 import { MotionProvider } from "@/components/motion/MotionProvider"
 import { auth } from "@/auth"
@@ -69,7 +69,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
             </head>
             <body className={cn("min-h-screen bg-background font-sans antialiased", inter.variable)}>
                 <PusherConfigBridge config={pusherConfig} />
-                <ServiceWorkerRegistrar version={pwaVersionStamp(theme)} />
+                <ServiceWorkerRegistrar version={pwaVersionStamp(theme)} build={appBuildId()} />
                 <ThemeColorSync colors={pwaThemeColors(theme.primaria)} />
                 <AuthSessionProvider session={session}>
                     <QueryProvider>

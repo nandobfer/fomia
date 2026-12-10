@@ -22,10 +22,13 @@ export const OFFLINE_ERROR_MESSAGE = "Sem conexão com a internet. Confira sua r
 /** O pedido não chegou ao servidor (rede instável, servidor fora do ar), com o aparelho conectado. */
 export const NETWORK_ERROR_MESSAGE = "Não foi possível falar com o FomIA. Confira sua internet e tente de novo."
 
+/** O aparelho está sem internet (`navigator.onLine === false`). */
+export const isDeviceOffline = () => typeof navigator !== "undefined" && navigator.onLine === false
+
 /** Mensagem de rede quando o pedido não teve resposta (e não foi cancelado); `null` para os demais erros. */
 export function networkErrorMessage(error: unknown): string | null {
     if (!axios.isAxiosError(error) || error.response || error.code === "ERR_CANCELED") return null
-    return typeof navigator !== "undefined" && navigator.onLine === false ? OFFLINE_ERROR_MESSAGE : NETWORK_ERROR_MESSAGE
+    return isDeviceOffline() ? OFFLINE_ERROR_MESSAGE : NETWORK_ERROR_MESSAGE
 }
 
 /**

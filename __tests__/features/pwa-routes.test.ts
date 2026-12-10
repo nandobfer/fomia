@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import sharp from "sharp"
+import { readFile } from "fs/promises"
 
 /**
  * Rotas públicas do app instalável (FOM-9): manifest, service worker, página offline e ícones gerados do Tema. Tema e
@@ -20,7 +21,8 @@ const { default: manifest } = await import("@/app/manifest")
 const { GET: serviceWorker } = await import("@/app/sw.js/route")
 const { GET: offline } = await import("@/app/offline.html/route")
 const { GET: icon } = await import("@/app/api/tema/pwa-icon/[variant]/route")
-const { clearPwaIconMemo } = await import("@/features/theme/server/pwa-icon")
+const { clearPwaIconMemo, FACTORY_PWA_ICON, squareBackground } = await import("@/features/theme/server/pwa-icon")
+const { pwaVersionStamp } = await import("@/lib/theme/pwa")
 const { clearThemeLogoMemo } = await import("@/features/theme/server/logo-image")
 const { offlinePageHtml, OFFLINE_MESSAGE, OFFLINE_RETRY, OFFLINE_TITLE } = await import("@/features/pwa/offline-page")
 
@@ -54,17 +56,32 @@ describe("manifest", () => {
 })
 
 describe("GET /sw.js", () => {
-    it("nunca em cache, com a versão do ?v=", async () => {
-        const response = serviceWorker(new NextRequest("http://app.test/sw.js?v=b9.k1"))
+    it("nunca em cache; a versão é a do build corrente + tema, na mesma URL", async () => {
+        vi.stubEnv("APP_BUILD_ID", "bA")
+        const response = await serviceWorker()
         expect(response.headers.get("cache-control")).toBe("no-cache, no-store, must-revalidate")
         expect(response.headers.get("content-type")).toContain("application/javascript")
-        expect(await response.text()).toContain('"fomia-offline-b9.k1"')
+        const first = await response.text()
+        expect(first).toContain(`"fomia-offline-${pwaVersionStamp(FACTORY, "bA")}"`)
+        expect(first).toContain('var BUILD = "bA"')
+        // Deploy novo: a mesma URL já entrega outro script (o `update()` do navegador o detecta).
+        vi.stubEnv("APP_BUILD_ID", "bB")
+        const second = await (await serviceWorker()).text()
+        expect(second).not.toBe(first)
+        expect(second).toContain('var BUILD = "bB"')
+        // Troca só no Tema também muda o script.
+        themeState.mockResolvedValue(UPLOADED)
+        expect(await (await serviceWorker()).text()).not.toBe(second)
+        vi.unstubAllEnvs()
     })
 
-    it("versão inválida cai na do build", async () => {
-        const text = await serviceWorker(new NextRequest("http://app.test/sw.js?v=%22%3Balert(1)")).text()
-        expect(text).not.toContain("alert")
-        expect(text).toContain('"fomia-offline-dev"')
+    it("build fora do padrão não vira código", async () => {
+        vi.stubEnv("APP_BUILD_ID", '";alert(1);"')
+        const text = await (await serviceWorker()).text()
+        expect(text).not.toContain('";alert')
+        expect(text).not.toContain("alert(1)")
+        expect(text).toContain('var BUILD = "dev"')
+        vi.unstubAllEnvs()
     })
 })
 
@@ -140,13 +157,32 @@ describe("GET /api/tema/pwa-icon/{variante}", () => {
         expect([data[0], data[1], data[2]]).toEqual([0, 255, 0])
     })
 
-    it("ícone enviado ilegível: o de fábrica, sem guardar (o próximo pedido tenta o enviado de novo)", async () => {
+    it("ícone enviado ilegível: o de fábrica sem cache (no-store); na mesma URL, o enviado volta com cache longo", async () => {
         themeState.mockResolvedValue(UPLOADED)
         getThemeAssetFile.mockResolvedValue({ key: "tema/icone.png", contentType: "image/png" })
         getFileObject.mockRejectedValue(new Error("storage fora do ar"))
-        expect((await iconRequest("512")).status).toBe(200)
-        expect((await iconRequest("512")).status).toBe(200)
-        expect(getFileObject).toHaveBeenCalledTimes(2)
+        const failed = await iconRequest("512")
+        expect(failed.status).toBe(200)
+        expect(failed.headers.get("cache-control")).toBe("no-store")
+        const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#00ff00" } }).png().toBuffer()
+        getFileObject.mockReset().mockResolvedValue({ body: new Response(new Uint8Array(png)).body })
+        const recovered = await iconRequest("512")
+        expect(recovered.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+        const { data } = await sharp(Buffer.from(await recovered.arrayBuffer())).raw().toBuffer({ resolveWithObject: true })
+        expect([data[0], data[1], data[2]]).toEqual([0, 255, 0])
+    })
+
+    it("maskable de fábrica derivado do mesmo icone.svg: fundo em quadrado cheio até o canto", async () => {
+        expect(squareBackground('<svg><rect width="64" height="64" rx="14" ry="14" fill="#ea580c"/><rect rx="2"/></svg>')).toBe('<svg><rect width="64" height="64" fill="#ea580c"/><rect rx="2"/></svg>')
+        const fill = /<rect\b[^>]*fill="(#[0-9a-f]{6})"/i.exec(await readFile(FACTORY_PWA_ICON, "utf8"))![1]!
+        const rgb = [1, 3, 5].map((index) => parseInt(fill.slice(index, index + 2), 16))
+        const pixel = async (variant: string) => {
+            const { data } = await sharp(Buffer.from(await (await iconRequest(variant)).arrayBuffer())).raw().toBuffer({ resolveWithObject: true })
+            return [data[0], data[1], data[2]]
+        }
+        // Canto do maskable: a cor do fundo do ícone; canto do comum: o fundo do manifest (cantos arredondados).
+        expect(await pixel("maskable-512")).toEqual(rgb)
+        expect(await pixel("512")).not.toEqual(rgb)
     })
 
     it("de fábrica: gerado uma vez por tema e variante", async () => {

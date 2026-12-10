@@ -11,6 +11,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
  * ("Instalar app" no menu e na landing), o logo da casca levando à landing e as áreas seguras das telas fora da casca.
  */
 
+const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }))
+vi.mock("sonner", () => ({ toast: toastMock, Toaster: () => null }))
+
 vi.mock("next/navigation", () => ({
     usePathname: () => "/inicio",
     useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
@@ -147,25 +150,61 @@ describe("Instalar app", () => {
 describe("registro do service worker", () => {
     function stubContainer() {
         const unregister = vi.fn(async () => true)
+        const update = vi.fn(async () => undefined)
+        const target = new EventTarget()
         const container = {
-            register: vi.fn(async () => ({})),
+            register: vi.fn(async () => ({ update })),
+            addEventListener: target.addEventListener.bind(target),
+            removeEventListener: target.removeEventListener.bind(target),
+            emit: (data: unknown) => target.dispatchEvent(new MessageEvent("message", { data })),
             getRegistrations: vi.fn(async () => [{ active: { scriptURL: "https://app.test/sw.js?v=old" }, unregister }, { active: { scriptURL: "https://app.test/outro.js" }, unregister: vi.fn() }]),
         }
         Object.defineProperty(navigator, "serviceWorker", { value: container, configurable: true })
-        return { container, unregister }
+        return { container, unregister, update }
+    }
+    const setVisibility = (state: "visible" | "hidden") => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state })
+        document.dispatchEvent(new Event("visibilitychange"))
     }
     afterEach(() => void Reflect.deleteProperty(navigator, "serviceWorker"))
 
-    it("produção: registra com a versão na URL, no escopo do app e sem cache HTTP do script", () => {
+    it("produção: registra na URL estável, no escopo do app e sem cache HTTP do script", () => {
         vi.stubEnv("NODE_ENV", "production")
         const { container } = stubContainer()
-        render(<ServiceWorkerRegistrar version="b1.abc" basePath="/fomia" />)
-        expect(container.register).toHaveBeenCalledWith("/fomia/sw.js?v=b1.abc", { scope: "/fomia/", updateViaCache: "none" })
+        render(<ServiceWorkerRegistrar version="b1.abc" build="b1" basePath="/fomia" />)
+        expect(container.register).toHaveBeenCalledWith("/fomia/sw.js", { scope: "/fomia/", updateViaCache: "none" })
+    })
+
+    it("app reaberto (volta ao primeiro plano) e troca no Tema: confere o script de novo no servidor", async () => {
+        vi.stubEnv("NODE_ENV", "production")
+        const { update } = stubContainer()
+        const view = render(<ServiceWorkerRegistrar version="b1.abc" build="b1" basePath="" />)
+        await act(async () => undefined)
+        expect(update).not.toHaveBeenCalled()
+        setVisibility("hidden")
+        setVisibility("visible")
+        await act(async () => undefined)
+        expect(update).toHaveBeenCalledTimes(1)
+        view.rerender(<ServiceWorkerRegistrar version="b1.xyz" build="b1" basePath="" />)
+        await act(async () => undefined)
+        expect(update).toHaveBeenCalledTimes(2)
+    })
+
+    it("build novo assumiu com esta aba aberta: oferece Atualizar (recarga só pela pessoa); mesmo build, nada", async () => {
+        vi.stubEnv("NODE_ENV", "production")
+        const { container } = stubContainer()
+        render(<ServiceWorkerRegistrar version="b1.abc" build="b1" basePath="" />)
+        await act(async () => undefined)
+        container.emit({ type: "fomia-sw-activated", build: "b1" })
+        expect(toastMock).not.toHaveBeenCalled()
+        container.emit({ type: "fomia-sw-activated", build: "b2" })
+        const options = { id: "fomia-nova-versao", duration: Infinity, action: expect.objectContaining({ label: "Atualizar" }) }
+        expect(toastMock).toHaveBeenCalledWith("Nova versão do FomIA disponível.", expect.objectContaining(options))
     })
 
     it("fora de produção: não registra e remove o service worker que tenha sobrado", async () => {
         const { container, unregister } = stubContainer()
-        render(<ServiceWorkerRegistrar version="b1.abc" basePath="" />)
+        render(<ServiceWorkerRegistrar version="b1.abc" build="b1" basePath="" />)
         await act(async () => undefined)
         expect(container.register).not.toHaveBeenCalled()
         expect(unregister).toHaveBeenCalledTimes(1)
@@ -173,7 +212,7 @@ describe("registro do service worker", () => {
 
     it("sem suporte a service worker: não quebra", () => {
         vi.stubEnv("NODE_ENV", "production")
-        expect(() => render(<ServiceWorkerRegistrar version="b1.abc" />)).not.toThrow()
+        expect(() => render(<ServiceWorkerRegistrar version="b1.abc" build="b1" />)).not.toThrow()
     })
 })
 
@@ -210,6 +249,21 @@ describe("logo da casca leva à landing (decisão do dono, FOM-9)", () => {
 
 describe("áreas seguras das telas fora da casca", () => {
     const insets = (element: Element | null) => element?.className ?? ""
+
+    it("topo fixo e menu do celular da landing: respiro lateral ou o notch em paisagem, nos dois lados e em cada largura", () => {
+        render(<LandingHeader ctas={CTAS} nav={[]} logos={LOGOS} />)
+        fireEvent.click(screen.getByRole("button", { name: "Abrir menu" }))
+        for (const element of [screen.getByTestId("landing-header-bar"), screen.getByTestId("landing-mobile-menu-body")]) {
+            const classes = insets(element)
+            for (const side of ["left", "right"]) {
+                const prefix = side === "left" ? "pl" : "pr"
+                expect(classes).toContain(`${prefix}-[max(1rem,env(safe-area-inset-${side}))]`)
+                expect(classes).toContain(`sm:${prefix}-[max(1.5rem,env(safe-area-inset-${side}))]`)
+                expect(classes).toContain(`lg:${prefix}-[max(2.5rem,env(safe-area-inset-${side}))]`)
+            }
+            expect(classes).not.toMatch(/(^|\s)px-4(\s|$)/)
+        }
+    })
 
     it("entrada, termos, não encontrada e rodapé da landing reservam notch e barra de gestos sem mudar o respiro", () => {
         render(
