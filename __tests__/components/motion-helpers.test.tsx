@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
  * O dublê do framer devolve as props de animação no DOM (`data-motion`) e deixa a preferência de movimento reduzido
  * controlável: cada ramo é conferido pelas props do nó animado, não só pela presença do elemento.
  */
-const motionState = vi.hoisted(() => ({ reduced: false, present: true, presence: [] as Record<string, unknown>[], animate: vi.fn() }))
+const motionState = vi.hoisted(() => ({ reduced: false, present: true, presence: [] as Record<string, unknown>[], animate: vi.fn(), onAnimationComplete: null as ((definition: string) => void) | null }))
 
 vi.mock("framer-motion", () => {
     const MOTION_PROPS = ["initial", "animate", "exit", "variants", "transition", "layout"]
@@ -18,7 +18,8 @@ vi.mock("framer-motion", () => {
     const passthrough = (tag: string) =>
         function Motion({ children, ...props }: Record<string, unknown> & { children?: React.ReactNode }) {
             const motionProps = Object.fromEntries(Object.entries(props).filter(([key]) => MOTION_PROPS.includes(key)))
-            const domProps = Object.fromEntries(Object.entries(props).filter(([key]) => !MOTION_PROPS.includes(key)))
+            const domProps = Object.fromEntries(Object.entries(props).filter(([key]) => !MOTION_PROPS.includes(key) && key !== "onAnimationComplete"))
+            if (typeof props.onAnimationComplete === "function") motionState.onAnimationComplete = props.onAnimationComplete as (definition: string) => void
             return React.createElement(tag, { ...domProps, "data-motion": JSON.stringify(motionProps) }, children)
         }
     return {
@@ -106,10 +107,10 @@ describe("helpers de movimento", () => {
         expect(node.className).toContain("block")
     })
 
-    it("PresenceSwap: troca com `fadeUp` (ou `tabSwap`) em modo wait; a saída fica inert e sem toques", () => {
+    it("PresenceSwap: troca com `fadeUp` (ou `tabSwap`) em modo popLayout; a saída fica inert e sem toques", () => {
         const { rerender } = render(<PresenceSwap swapKey="a" testId="pane">conteúdo</PresenceSwap>)
         expect(motionOf(screen.getByTestId("pane"))).toEqual({ variants: json(fadeUp), initial: "hidden", animate: "visible", exit: "exit" })
-        expect(motionState.presence.at(-1)).toMatchObject({ mode: "wait", initial: false })
+        expect(motionState.presence.at(-1)).toMatchObject({ mode: "popLayout", initial: false })
         expect(screen.getByTestId("pane").hasAttribute("inert")).toBe(false)
 
         motionState.present = false
@@ -141,17 +142,44 @@ describe("helpers de movimento", () => {
         expect(motionOf(screen.getByText("3 itens"))).toEqual({ initial: false })
     })
 
-    it("AnimatedDetails: o conteúdo anima para `visible` ao abrir e volta a `hidden` ao fechar", () => {
+    it("AnimatedDetails: abre crescendo; fechar adia o fechamento nativo até o conteúdo encolher", () => {
         const { container } = render(<AnimatedDetails summary="Informações nutricionais">Tabela</AnimatedDetails>)
-        const content = screen.getByText("Tabela")
-        expect(motionOf(content)).toEqual({ variants: json(fadeUp), initial: false, animate: "hidden" })
+        expect(motionOf(screen.getByText("Tabela"))).toEqual({ variants: json(collapse), initial: false, animate: "hidden" })
         const details = container.querySelector("details")!
         details.open = true
         fireEvent(details, new Event("toggle"))
         expect(motionOf(screen.getByText("Tabela")).animate).toBe("visible")
-        details.open = false
-        fireEvent(details, new Event("toggle"))
+
+        // Fechar pelo summary (clique, Enter ou Espaço): o nativo é adiado e o conteúdo encolhe ainda visível.
+        const summary = screen.getByText("Informações nutricionais")
+        expect(fireEvent.click(summary)).toBe(false)
+        expect(details.open).toBe(true)
         expect(motionOf(screen.getByText("Tabela")).animate).toBe("hidden")
+        motionState.onAnimationComplete!("hidden")
+        expect(details.open).toBe(false)
+    })
+
+    it("AnimatedDetails: novo toque durante a saída cancela o fechamento", () => {
+        const { container } = render(<AnimatedDetails summary="Informações nutricionais">Tabela</AnimatedDetails>)
+        const details = container.querySelector("details")!
+        details.open = true
+        fireEvent(details, new Event("toggle"))
+        const summary = screen.getByText("Informações nutricionais")
+        fireEvent.click(summary)
+        expect(fireEvent.click(summary)).toBe(false)
+        expect(motionOf(screen.getByText("Tabela")).animate).toBe("visible")
+        motionState.onAnimationComplete!("visible")
+        expect(details.open).toBe(true)
+    })
+
+    it("AnimatedDetails: com movimento reduzido não intercepta o fechamento nem anima", () => {
+        motionState.reduced = true
+        const { container } = render(<AnimatedDetails summary="Informações nutricionais">Tabela</AnimatedDetails>)
+        expect(motionOf(screen.getByText("Tabela"))).toEqual({ initial: false })
+        const details = container.querySelector("details")!
+        details.open = true
+        fireEvent(details, new Event("toggle"))
+        expect(fireEvent.click(screen.getByText("Informações nutricionais"))).toBe(true)
     })
 
     it("useShake e usePulse animam o elemento; com movimento reduzido não fazem nada", () => {

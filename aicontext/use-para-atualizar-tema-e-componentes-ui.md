@@ -53,11 +53,15 @@
 - Helpers (use-os em vez de repetir `AnimatePresence`):
   - `Collapse` / `CollapseItem` (`Collapse.tsx`): bloco condicional ou item de lista com altura; `as="span"` dentro de
     conteúdo de frase (ex.: dentro de `<button>`). O corte (`overflow: hidden`) só vale durante a animação.
-  - `PresenceSwap` (`PresenceSwap.tsx`): troca por chave em `mode="wait"`; o conteúdo que sai fica `inert` e sem toques.
+  - `PresenceSwap` (`PresenceSwap.tsx`): troca por chave em `mode="popLayout"`: o novo monta na hora (já recebe toque e
+    foco) e o anterior sai por cima, fora do fluxo, `inert` e sem toques. `CollapseItem` e as linhas de lista que saem
+    também ficam `inert` (e o botão da linha desativado) durante a saída.
     A mesma chave nunca desmonta (use uma chave estável para o que guarda estado, ex.: um formulário).
   - `TextSwap`: texto/contador; só o novo valor entra (sem saída). Dentro de `role="status"`, a região continua e só
     o valor final é anunciado; não use contador rolando (`AnimatedNumber`) em região viva.
-  - `AnimatedDetails`: `<details>` nativo com o conteúdo entrando ao abrir (fechar é instantâneo).
+  - `AnimatedDetails`: `<details>` nativo; o conteúdo cresce ao abrir e encolhe ao fechar (o fechamento nativo é
+    adiado até o fim da animação por um ouvinte no `<summary>`; novo toque cancela; com movimento reduzido, nada é
+    interceptado).
   - `useShake` / `usePulse` (`useShake.ts`): `ref` + disparo sob demanda (falha de ação, passo do − / +).
 - Movimento reduzido: o `MotionConfig reducedMotion="user"` tira deslocamento e escala dos presets; o que muda altura
   ou atrasa a troca (`Collapse`, `PresenceSwap`, `TextSwap`) lê `useReducedMotion()` e troca na hora (`initial={false}`,
@@ -67,6 +71,12 @@
   `slide-in-from-*`), importado no `globals.css`: o Radix espera a animação CSS para desmontar, então foco, Esc e
   `aria-*` não mudam. A regra global `@media (prefers-reduced-motion: reduce)` do `globals.css` desliga `animate-in` e
   `animate-out`. Sem `tw-animate-css` essas classes não fazem nada (painéis e menus abrem secos).
+- Saídas do Radix não podem prender toques: o `ResponsivePanel` fechando põe `pointer-events: none` por `style` no
+  overlay e no painel (vence o `pointer-events: auto` inline do Radix). O `Select` anima só a abertura
+  (`SELECT_CONTENT_CLASS`, sem `animate-out`), porque o Radix Select mantém a trava de toques fora dele enquanto o
+  conteúdo estiver montado, inclusive na saída.
+- Painel cujo conteúdo depende de um dado que zera ao fechar (ex.: `item` → `null`) guarda o último dado para continuar
+  igual durante a saída (`ReviewItemSheet`).
 - Testes: o dublê `framerMotionMock` (`__tests__/helpers/framer-motion.tsx`) aceita `reducedMotion` e `recordProps`
   (`data-motion` + `motionPropsOf`) para conferir o preset que chega ao nó animado nos dois modos.
 

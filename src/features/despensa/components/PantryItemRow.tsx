@@ -15,11 +15,12 @@ import { PantryItemThumbnail } from "./PantryItemThumbnail"
  * Linha da lista: o item inteiro é o alvo de toque (abre o painel do item); "Em falta" fica esmaecido. A quantidade
  * ajustada troca com `TextSwap` e o selo "Em falta" entra/sai com `popIn`.
  */
-export function PantryItemRow({ item, onOpen }: { item: PantryItemDto; onOpen: (trigger: HTMLElement) => void }) {
+export function PantryItemRow({ item, inactive = false, onOpen }: { item: PantryItemDto; /** Linha saindo da lista: não abre o painel. */ inactive?: boolean; onOpen: (trigger: HTMLElement) => void }) {
     const outOfStock = item.quantidade === 0
     return (
         <button
             type="button"
+            disabled={inactive}
             onClick={(event) => onOpen(event.currentTarget)}
             aria-label={`Abrir ${item.nome}`}
             data-out-of-stock={outOfStock || undefined}

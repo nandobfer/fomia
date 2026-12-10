@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import type { ReactNode, Ref } from "react"
 import { AnimatePresence, motion, useIsPresent, useReducedMotion, type Variants } from "framer-motion"
 import { cn } from "@/lib/utils"
 import { fadeUp, textSwap } from "./presets"
@@ -10,16 +10,18 @@ interface SwapPaneProps {
     className?: string
     testId?: string
     children: ReactNode
+    /** O `popLayout` mede e posiciona o conteúdo que sai por este `ref`. */
+    ref?: Ref<HTMLDivElement>
 }
 
 /**
  * Conteúdo da troca. Enquanto sai, fica `inert` e sem toques: nada nele (botões, campos) age sobre dados antigos nem
  * recebe foco.
  */
-function SwapPane({ variants, className, testId, children }: SwapPaneProps) {
+function SwapPane({ variants, className, testId, children, ref }: SwapPaneProps) {
     const present = useIsPresent()
     return (
-        <motion.div className={cn(className, !present && "pointer-events-none")} inert={!present} data-testid={testId} variants={variants} initial="hidden" animate="visible" exit="exit">
+        <motion.div ref={ref} className={cn(className, !present && "pointer-events-none")} inert={!present} data-testid={testId} variants={variants} initial="hidden" animate="visible" exit="exit">
             {children}
         </motion.div>
     )
@@ -36,8 +38,9 @@ interface PresenceSwapProps {
 }
 
 /**
- * Troca de conteúdo por chave (`AnimatePresence mode="wait"`): o anterior sai e o novo entra. Nada anima na primeira
- * montagem. Com movimento reduzido, troca na hora: sem `animate`, `exit` nem `transition` (sem atraso de saída).
+ * Troca de conteúdo por chave (`AnimatePresence mode="popLayout"`): o novo monta NA HORA, no lugar do anterior, e já
+ * recebe toque e foco; o anterior sai por cima dele (fora do fluxo), `inert`. Nada anima na primeira montagem. Com
+ * movimento reduzido, troca na hora: sem `animate`, `exit` nem `transition`.
  */
 export function PresenceSwap({ swapKey, variants = fadeUp, className, testId, children }: PresenceSwapProps) {
     const reduceMotion = useReducedMotion()
@@ -48,7 +51,7 @@ export function PresenceSwap({ swapKey, variants = fadeUp, className, testId, ch
             </motion.div>
         )
     return (
-        <AnimatePresence mode="wait" initial={false}>
+        <AnimatePresence mode="popLayout" initial={false}>
             <SwapPane key={swapKey} variants={variants} className={className} testId={testId}>
                 {children}
             </SwapPane>

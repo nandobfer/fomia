@@ -1,8 +1,8 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
-import { motion } from "framer-motion"
-import { fadeUp } from "./presets"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { motion, useReducedMotion } from "framer-motion"
+import { collapse } from "./presets"
 
 interface AnimatedDetailsProps {
     summary: ReactNode
@@ -13,18 +13,65 @@ interface AnimatedDetailsProps {
 }
 
 /**
- * `<details>` nativo (teclado, leitor de tela e busca da página continuam do navegador) cujo conteúdo entra com
- * `fadeUp` ao abrir. O conteúdo fica sempre montado (campos e valores não se perdem). Fechar é instantâneo: o `<details>`
- * esconde o conteúdo na hora. Com movimento reduzido, o `MotionConfig` tira o deslocamento e sobra o fade.
+ * `<details>` nativo (teclado, leitor de tela e busca da página continuam do navegador) cujo conteúdo abre e fecha a
+ * altura (`collapse`). Abrir: o navegador abre na hora e o conteúdo cresce. Fechar (clique, Enter ou Espaço no
+ * `<summary>`): o fechamento nativo é adiado — o conteúdo encolhe e só no fim da animação o `<details>` fecha; um novo
+ * toque durante a saída cancela o fechamento. O conteúdo fica sempre montado (campos e valores não se perdem). Com
+ * movimento reduzido, nada é interceptado: abre e fecha na hora.
+ *
+ * O clique é tratado por um ouvinte nativo no próprio `<summary>` (fase do alvo), antes de o evento chegar ao
+ * `<details>`: o cancelamento vale em qualquer DOM, sem depender da delegação de eventos do React na raiz.
  */
 export function AnimatedDetails({ summary, className, summaryClassName, contentClassName, children }: AnimatedDetailsProps) {
+    const reduceMotion = useReducedMotion()
+    const detailsRef = useRef<HTMLDetailsElement>(null)
+    const summaryRef = useRef<HTMLElement>(null)
     const [open, setOpen] = useState(false)
+    const [closing, setClosing] = useState(false)
+    const intercept = useRef(false)
+    useEffect(() => {
+        intercept.current = open && !reduceMotion
+    }, [open, reduceMotion])
+    useEffect(() => {
+        const element = summaryRef.current
+        if (!element) return
+        const onClick = (event: MouseEvent) => {
+            if (!intercept.current) return
+            event.preventDefault()
+            setClosing((current) => !current)
+        }
+        element.addEventListener("click", onClick)
+        return () => element.removeEventListener("click", onClick)
+    }, [])
     return (
-        <details className={className} onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary className={summaryClassName}>{summary}</summary>
-            <motion.div className={contentClassName} variants={fadeUp} initial={false} animate={open ? "visible" : "hidden"}>
-                {children}
-            </motion.div>
+        <details
+            ref={detailsRef}
+            className={className}
+            onToggle={(event) => {
+                setOpen(event.currentTarget.open)
+                setClosing(false)
+            }}
+        >
+            <summary ref={summaryRef} className={summaryClassName}>
+                {summary}
+            </summary>
+            {reduceMotion ? (
+                <motion.div className={contentClassName} initial={false}>
+                    {children}
+                </motion.div>
+            ) : (
+                <motion.div
+                    className={contentClassName}
+                    variants={collapse}
+                    initial={false}
+                    animate={open && !closing ? "visible" : "hidden"}
+                    onAnimationComplete={(definition) => {
+                        if (definition === "hidden" && closing && detailsRef.current) detailsRef.current.open = false
+                    }}
+                >
+                    {children}
+                </motion.div>
+            )}
         </details>
     )
 }

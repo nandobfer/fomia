@@ -230,13 +230,16 @@ que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); ind
 Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers de `src/components/motion`
 (`use-para-atualizar-tema-e-componentes-ui.md`, seção Animações), em 150–300 ms, sem atrasar o toque:
 
-- **Etapas** (`MinhaDespensaScreen`): lista ↔ conferência com `tabSwap` (`PresenceSwap`, a etapa que sai fica `inert`).
+- **Etapas** (`MinhaDespensaScreen`): lista ↔ conferência com `tabSwap` (`PresenceSwap` em `popLayout`: a etapa nova
+  já age desde o primeiro quadro; a que sai fica `inert`, por cima, até sumir).
   A etapa da conferência é uma coluna `min-h-full` e o contêiner cresce nela (`flex-1`), para a barra de ações
   continuar na base. Dentro de cada etapa, carregando → erro → conteúdo com `fadeUp`; o envio mantém a mesma chave
   enquanto aparece (nenhuma animação o desmonta).
 - **Painéis e menus:** `ResponsivePanel` desliza de baixo no celular (`sheet` inteiro; `fullscreen` 1 rem, entrada e
   saída simétricas) e faz zoom 95% → 100% na janela a partir de `md`; a saída dura 150 ms e o overlay deixa de
-  interceptar toques ao fechar. O menu Galeria/Câmera, os `Select` do editor e o `ConfirmDialog` animam pelas classes
+  interceptar toques ao fechar (overlay e painel com `pointer-events: none` por `style` durante a saída). O editor da
+  conferência mantém o último item (título e campos, desabilitados) até o fim da saída. Os `Select` do editor animam só
+  a abertura (fecham na hora e o próximo campo já responde ao toque). O menu Galeria/Câmera e o `ConfirmDialog` animam pelas classes
   dos compartilhados (`tw-animate-css`).
 - **Envio:** "Lendo o envio…" ↔ formulário com `fadeUp`; erro de leitura, avisos, atalhos compactos, resumo do
   rascunho e as dicas de fotos subindo/envio desatualizado entram e saem com `Collapse` (o resumo troca com `TextSwap`).
@@ -255,8 +258,10 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   embalagem trocam de posição com animação de layout (`layout="position"`) e o selo "Capa" entra com `popIn`; linhas
   extras de nutrição só animam a entrada (a chave é a posição; uma saída animaria a última linha). Salvar que falha
   treme a barra de ações.
-- **Informações nutricionais** (painel do item e editor): `AnimatedDetails`, o conteúdo entra ao abrir; fechar é
-  instantâneo (o `<details>` nativo não anima a saída).
+- **Informações nutricionais** (painel do item e editor): `AnimatedDetails`, o conteúdo cresce ao abrir e encolhe ao
+  fechar antes de o `<details>` fechar (teclado e estado acessível continuam nativos; com movimento reduzido, na hora).
+- **Linha saindo da lista** (busca, filtro, remoção): continua só para a animação, `inert` e com o botão desativado
+  (não abre o painel de um item que já saiu).
 - **Aba do agente:** carregando/erro/formulário com `fadeUp`; aviso de modalidade desconhecida e erros de campo com
   `Collapse`.
 - **Movimento reduzido:** nada desliza, escala nem atrasa; trocas e blocos aparecem na hora e as entradas/saídas CSS
@@ -468,6 +473,9 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-screen.test.tsx`;
   - `despensa-motion.test.tsx`: presets que chegam aos nós animados (etapas, estados, grupos, itens, chips, textos) e
     a troca na hora com movimento reduzido;
+  - `motion-exit-real.test.tsx`: saídas reais — etapa nova já acionável com a antiga saindo, linha saindo desativada,
+    editor da conferência mantendo título e campos até o `animationend` com retorno de foco, overlay/painel sem
+    interceptar toques ao fechar e o `Select` soltando a trava na hora;
   - `motion-helpers.test.tsx`: `Collapse`, `PresenceSwap`, `TextSwap`, `AnimatedDetails`, `useShake` e `usePulse` nos
     dois modos de movimento;
   - `pantry-agent-tab.test.tsx`.

@@ -2,14 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import axios from "axios"
-import { AnimatePresence, motion } from "framer-motion"
 import { Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Collapse } from "@/components/motion/Collapse"
 import { PresenceSwap } from "@/components/motion/PresenceSwap"
-import { DURATION } from "@/components/motion/presets"
 import { Label } from "@/components/ui/label"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
 import { Textarea } from "@/components/ui/textarea"
@@ -211,41 +209,31 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
                             <Collapse show={!expanded} className="-mt-3 pt-3">
                                 <ComposerCompact summary={summary} disabled={locked} onAdd={upload} onReject={rejectPhoto} />
                             </Collapse>
-                            <AnimatePresence initial={false}>
-                                {expanded && (
-                                    <motion.div
-                                        key="expandido"
-                                        className="flex flex-col gap-5 overflow-hidden"
-                                        initial={{ height: 0, opacity: 0 }}
-                                        animate={{ height: "auto", opacity: 1 }}
-                                        exit={{ height: 0, opacity: 0 }}
-                                        transition={{ duration: DURATION.base, ease: "easeOut" }}
-                                    >
-                                        {picker("nota", "Nota fiscal", "Fonte de verdade para o nome e a quantidade de cada item.")}
-                                        {picker("embalagem", "Embalagens", "Frente, verso ou os dois. Completam marca, categorias, código de barras e informações nutricionais.")}
-                                        <Collapse show={uploading} className="-mt-5 pt-5">
-                                            <p className="text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>
-                                        </Collapse>
-                                        <Collapse show={stale} className="-mt-5 pt-5">
-                                            <p className="text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>
-                                        </Collapse>
-                                        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                                            <Button type="button" variant="ghost" className={ACTION_CLASS} onClick={() => setExpanded(false)}>
-                                                Fechar
-                                            </Button>
-                                            {submission && (
-                                                <Button type="button" variant="outline" className={ACTION_CLASS} disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
-                                                    Descartar envio
-                                                </Button>
-                                            )}
-                                            <Button type="button" className={ACTION_CLASS} disabled={locked || uploading || stale || !hasContent} onClick={submit}>
-                                                <Sparkles className="mr-2 h-4 w-4" aria-hidden />
-                                                Ler com IA
-                                            </Button>
-                                        </div>
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
+                            {/* Expandir/recolher abre e fecha a altura; com movimento reduzido, troca na hora (`Collapse`). */}
+                            <Collapse show={expanded} className="flex flex-col gap-5" testId="composer-expanded">
+                                {picker("nota", "Nota fiscal", "Fonte de verdade para o nome e a quantidade de cada item.")}
+                                {picker("embalagem", "Embalagens", "Frente, verso ou os dois. Completam marca, categorias, código de barras e informações nutricionais.")}
+                                <Collapse show={uploading} className="-mt-5 pt-5">
+                                    <p className="text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>
+                                </Collapse>
+                                <Collapse show={stale} className="-mt-5 pt-5">
+                                    <p className="text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>
+                                </Collapse>
+                                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                                    <Button type="button" variant="ghost" className={ACTION_CLASS} onClick={() => setExpanded(false)}>
+                                        Fechar
+                                    </Button>
+                                    {submission && (
+                                        <Button type="button" variant="outline" className={ACTION_CLASS} disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
+                                            Descartar envio
+                                        </Button>
+                                    )}
+                                    <Button type="button" className={ACTION_CLASS} disabled={locked || uploading || stale || !hasContent} onClick={submit}>
+                                        <Sparkles className="mr-2 h-4 w-4" aria-hidden />
+                                        Ler com IA
+                                    </Button>
+                                </div>
+                            </Collapse>
                         </div>
                     </>
                 )}

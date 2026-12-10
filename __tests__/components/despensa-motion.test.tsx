@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { framerMotionMock, motionPropsOf } from "../helpers/framer-motion"
 import { fakeApi, fakeApiState, pantryItem, resetFakeApi, submissionDto, withQuery } from "../helpers/despensa-api"
 
@@ -43,6 +43,24 @@ describe("movimento da Minha despensa", () => {
         expect(motionPropsOf(screen.getByRole("button", { name: "Grãos", pressed: false }))).toMatchObject({ variants: json(popIn), exit: "exit" })
         expect(motionPropsOf(screen.getByText("2 pacotes de 5 kg"))).toEqual({ variants: json(textSwap), initial: "hidden", animate: "visible" })
         expect(motionPropsOf(screen.getByText("1 item"))).toMatchObject({ variants: json(textSwap) })
+    })
+
+    it("envio: expandir e recolher abrem e fecham a altura (`collapse`); com movimento reduzido, trocam na hora", async () => {
+        renderScreen()
+        fireEvent.focus(await screen.findByLabelText("O que você comprou?"))
+        const expanded = await screen.findByTestId("composer-expanded")
+        expect(motionPropsOf(expanded)).toMatchObject({ variants: json(collapse), initial: "hidden", animate: "visible", exit: "exit" })
+        fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
+        await waitFor(() => expect(screen.queryByTestId("composer-expanded")).toBeNull())
+        expect(screen.getByRole("button", { name: "Nota fiscal" })).toBeTruthy()
+        cleanup()
+
+        motion.reduced = true
+        renderScreen()
+        fireEvent.focus(await screen.findByLabelText("O que você comprou?"))
+        expect(motionPropsOf(await screen.findByTestId("composer-expanded"))).toEqual({ initial: false })
+        fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
+        expect(screen.queryByTestId("composer-expanded")).toBeNull()
     })
 
     it("etapa da conferência: tabSwap na coluna que preenche a altura", async () => {
