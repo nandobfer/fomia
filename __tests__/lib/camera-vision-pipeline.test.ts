@@ -11,21 +11,35 @@ import { isSharp } from "@/lib/camera-vision/quality"
 interface Page {
     width: number
     height: number
-    /** O detalhe (tinta) no ponto, com a página deslocada `offset` px. */
-    ink: (x: number, y: number, offset: number) => boolean
+    /** Tom do ponto (0–255) com a página deslocada `offset` px na horizontal (ou vertical, conforme a página). */
+    tone: (x: number, y: number, offset: number) => number
 }
 
-/** Uma linha só de 2 px em 90: no quadro inteiro, o deslizamento mudaria menos de 8 tons em média. */
-const ONE_LINE: Page = { width: 160, height: 90, ink: (_x, y, offset) => y - offset >= 40 && y - offset < 42 }
-/** Um traço de 28×2 px num quadro de 320×180: bem menos de 0,5% dos pixels com detalhe. */
-const TINY_TRACE: Page = { width: 320, height: 180, ink: (x, y, offset) => x - offset >= 140 && x - offset < 168 && y >= 90 && y < 92 }
+const PAPER = 190
+const inked = (ink: (x: number, y: number, offset: number) => boolean, tone = 40) => (x: number, y: number, offset: number) => (ink(x, y, offset) ? tone : PAPER)
 
-/** Quadro RGBA da página com um ruído leve que muda a cada quadro. */
+/** Uma linha só de 2 px em 90: no quadro inteiro, o deslizamento mudaria menos de 8 tons em média. */
+const ONE_LINE: Page = { width: 160, height: 90, tone: inked((_x, y, offset) => y - offset >= 40 && y - offset < 42) }
+/** Um traço de 28×2 px num quadro de 320×180: bem menos de 0,5% dos pixels com detalhe. */
+const TINY_TRACE: Page = { width: 320, height: 180, tone: inked((x, y, offset) => x - offset >= 140 && x - offset < 168 && y >= 90 && y < 92) }
+/** Traço fino e mais comprido (84×1 px, tom 46) em 320×240: andando ao longo de si mesmo, só as pontas mudam. */
+const THIN_TRACE: Page = { width: 320, height: 240, tone: inked((x, y, offset) => x - offset >= 100 && x - offset < 184 && y === 121, 46) }
+/** Embalagem com faixas verticais regulares (4 px, tons 160 e 192): textura que alinha igual a cada período. */
+const STRIPES: Page = { width: 320, height: 180, tone: (x, _y, offset) => (Math.floor((x - offset + 1000) / 4) % 2 ? 192 : 160) }
+
+/** Ruído do sensor (±2 tons) pseudoaleatório, diferente a cada quadro e sem padrão que se alinhe por deslocamento. */
+function sensorNoise(x: number, y: number, seed: number) {
+    let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0
+    h = Math.imul(h ^ (h >>> 13), 1274126177)
+    return (((h ^ (h >>> 16)) >>> 0) % 5) - 2
+}
+
+/** Quadro RGBA da página com o ruído do sensor daquele quadro. */
 function frame(page: Page, offset: number, seed: number) {
     const rgba = new Uint8ClampedArray(page.width * page.height * 4)
     for (let y = 0; y < page.height; y++) {
         for (let x = 0; x < page.width; x++) {
-            const value = (page.ink(x, y, offset) ? 40 : 190) + ((x * 7 + y * 3 + seed) % 5) - 2
+            const value = page.tone(x, y, offset) + sensorNoise(x, y, seed)
             rgba.set([value, value, value, 255], (y * page.width + x) * 4)
         }
     }
@@ -54,7 +68,7 @@ function decide(page: Page, offsets: readonly number[]) {
 
 describe("nota de perto, da análise ao disparo", () => {
     it("deslizando pela nota (a linha muda de lugar a cada quadro): não dispara", () => {
-        expect(decide(ONE_LINE, Array.from({ length: 15 }, (_, i) => i * 5))).toEqual([])
+        expect(decide(ONE_LINE, Array.from({ length: 15 }, (_, i) => i * 3))).toEqual([])
     })
 
     it("a mesma nota parada (só ruído do sensor): dispara depois da janela", () => {
@@ -67,5 +81,23 @@ describe("nota de perto, da análise ao disparo", () => {
 
     it("o mesmo trecho com o traço parado: dispara depois da janela", () => {
         expect(decide(TINY_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
+    })
+
+    it("traço fino e comprido (84×1 px) deslizando 4 px por quadro ao longo de si mesmo: não dispara", () => {
+        expect(decide(THIN_TRACE, Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
+    })
+
+    it("o mesmo traço fino parado: dispara depois da janela", () => {
+        expect(decide(THIN_TRACE, Array(10).fill(0))).toEqual([100 + AUTO_HOLD_MS])
+    })
+})
+
+describe("embalagem com faixas regulares de perto, da análise ao disparo", () => {
+    it("tremor de 2 px (dentro da tolerância), indo e voltando: não vira deslocamento grande e dispara", () => {
+        expect(decide(STRIPES, Array.from({ length: 10 }, (_, i) => (i % 2) * 2))).toEqual([100 + AUTO_HOLD_MS])
+    })
+
+    it("deslocamento real de 4 px por quadro: não dispara", () => {
+        expect(decide(STRIPES, Array.from({ length: 15 }, (_, i) => i * 4))).toEqual([])
     })
 })

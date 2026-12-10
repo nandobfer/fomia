@@ -458,10 +458,13 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   oculta. O worker guarda os tons do quadro anterior e cada observação traz o **movimento do conteúdo**
   (`frameMotion`, em meia resolução e **só nos pixels com detalhe** — contraste local ≥ 24 em um dos dois quadros —,
   por menor que seja o detalhe, para o papel liso não diluir um traço ou poucas linhas de texto): a diferença média
-  dos tons (0–255) no lugar e, acima do ruído (4), a busca do deslocamento que melhor alinha os dois quadros (até 4
-  px da meia resolução); conteúdo que andou 2 px ou mais (4 px do quadro analisado), inclusive ao longo do próprio
-  traço, vale 255 (andou). Sem nenhum pixel com detalhe, o movimento é inconclusivo e a foto de perto não conta como
-  parada. Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
+  dos tons (0–255) no lugar e, sempre (mesmo com essa diferença pequena, quando só as pontas de um traço fino
+  mudam), a busca do deslocamento que melhor alinha os dois quadros (até 4 px da meia resolução), comparando o
+  detalhe e a vizinhança 3×3 dele. Entre alinhamentos equivalentes (custo até o melhor + 5% + 0,25), vale o menor
+  deslocamento, para que o tremor numa textura repetitiva (faixas) não vire um deslocamento grande. Se esse
+  deslocamento for de 2 px ou mais (4 px do quadro analisado), inclusive ao longo do próprio traço, o movimento vale
+  255 (andou); senão, vale a diferença no lugar. Sem nenhum pixel com detalhe, o movimento é inconclusivo e a foto
+  de perto não conta como parada. Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
 - **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
   centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
   Cobertura ≥ 90% = **foto de perto** (vale a área visível inteira). Na nota: casca convexa reduzida a 4 cantos,
@@ -819,9 +822,10 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     liso, um traço só abaixo de 0,5% do quadro e quadro sem detalhe inconclusivo);
   - `camera-vision-framing.test.ts`: regras de enquadramento, IoU, suavização e o disparo automático (contagem,
     queda, só com análise nova, análise velha, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
-  - `camera-vision-pipeline.test.ts`: da análise do worker (`analyzeFrame` com o quadro anterior) à decisão, com uma
-    nota de perto de texto esparso e com um traço só (menos de 0,5% de detalhe), cada uma deslizando (não dispara) e
-    parada (dispara);
+  - `camera-vision-pipeline.test.ts`: da análise do worker (`analyzeFrame` com o quadro anterior, ruído do sensor
+    pseudoaleatório) à decisão, com uma nota de perto de texto esparso, um traço só (menos de 0,5% de detalhe) e um
+    traço fino e comprido (84×1 px), cada um deslizando (não dispara) e parado (dispara), e uma embalagem com faixas
+    regulares com tremor de 2 px (dispara) e com deslocamento real (não dispara);
   - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
     lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
@@ -856,8 +860,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     dois modos de movimento;
   - `pantry-agent-tab.test.tsx`;
   - `camera-vision.test.tsx` (segmentador mockado): destaque, foto automática recortada com vibração, sem repetir,
-    mal enquadrado sem disparo, manual com e sem objeto (sem objeto, a foto sai do vídeo de
-    agora mesmo com análise recente), foto de perto (parada e deslizando), foto saída do próprio quadro
+    mal enquadrado sem disparo, manual com e sem objeto (na mesma abertura, depois de o destaque sumir com análises
+    recentes sem objeto, a foto sai do vídeo de agora), foto de perto (parada e deslizando), foto saída do próprio quadro
     analisado, cópias cheias fechadas, análise que completaria a janela mas chega mais de 1 s depois do
     quadro (cancela, sem vibração nem JPEG), análise atrasada além
     do anel, pinça depois do anel, nota endireitada, pausa na captura e na pinça, movimento reduzido, carregando, sem

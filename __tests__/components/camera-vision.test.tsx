@@ -216,18 +216,21 @@ describe("Câmera da foto com reconhecimento", () => {
         fireEvent.click(shutter())
         await waitFor(() => expect(first.onAdd).toHaveBeenCalledTimes(1))
         expect(rounded(lastCrop())).toEqual(rounded(rectToFrame(expandRect(RECT), FRAME)))
-        cleanup()
-
         // O objeto reconhecido sai do próprio quadro analisado.
         expect((drawImage.mock.calls.at(-1)![0] as FakeBitmap).kind).toBe("full")
         cleanup()
 
-        engine.observation = () => seen(null)
+        // Na mesma abertura: primeiro o objeto (destaque), depois análises recentes sem objeto (o destaque some).
+        engine.observation = () => seen(region({ touchesEdge: true }))
         const second = setup()
         openCamera()
         await waitRunning()
-        // Uma análise recente sem objeto não prende a foto a um quadro anterior ao toque: sai o vídeo de agora.
-        await waitFor(() => expect(resolvedSources.length).toBeGreaterThan(0))
+        await screen.findByTestId("camera-highlight-frame")
+        const before = resolvedSources.length
+        engine.observation = () => seen(null)
+        await waitFor(() => expect(screen.queryByTestId("camera-highlight-frame")).toBeNull())
+        expect(resolvedSources.length).toBeGreaterThan(before)
+        // A análise recente sem objeto não prende a foto a um quadro anterior ao toque: sai o vídeo de agora.
         fireEvent.click(shutter())
         await waitFor(() => expect(second.onAdd).toHaveBeenCalledTimes(1))
         expect(drawImage.mock.calls.at(-1)![0]).toBeInstanceOf(HTMLVideoElement)
