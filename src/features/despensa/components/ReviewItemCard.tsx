@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { AlertTriangle, ChevronRight, Info, Package, ScanBarcode } from "lucide-react"
+import { Collapse } from "@/components/motion/Collapse"
 import { Badge } from "@/components/ui/badge"
 import { withBasePath } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
@@ -70,19 +71,23 @@ export function ReviewItemCard({ item, photos, mergeTarget, scanned = false, dis
                     {amount}
                     {item.marca ? ` · ${item.marca}` : ""}
                 </span>
-                {mergeTarget &&
-                    mergeTargetMessages(mergeTarget).map((message, index) => (
-                        <span key={index} className={cn("flex items-center gap-1.5 text-xs", index === 0 ? "text-muted-foreground" : "font-medium text-foreground")}>
-                            {index === 0 ? <Info className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-                            {message}
-                        </span>
-                    ))}
-                {issues.length > 0 && (
+                <Collapse as="span" show={mergeTarget !== null}>
+                    <span className="flex flex-col gap-1">
+                        {mergeTarget &&
+                            mergeTargetMessages(mergeTarget).map((message, index) => (
+                                <span key={index} className={cn("flex items-center gap-1.5 text-xs", index === 0 ? "text-muted-foreground" : "font-medium text-foreground")}>
+                                    {index === 0 ? <Info className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                                    {message}
+                                </span>
+                            ))}
+                    </span>
+                </Collapse>
+                <Collapse as="span" show={issues.length > 0}>
                     <span className="flex items-center gap-1.5 text-xs text-destructive">
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
                         {issues.join(". ")}.
                     </span>
-                )}
+                </Collapse>
             </span>
             <ChevronRight className="mt-4 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
         </button>

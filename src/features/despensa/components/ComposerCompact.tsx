@@ -3,6 +3,8 @@
 import Link from "next/link"
 import { Package, ReceiptText, ScanBarcode } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Collapse } from "@/components/motion/Collapse"
+import { TextSwap } from "@/components/motion/PresenceSwap"
 import type { PhotoRejection } from "@/components/ui/photo-picker"
 import type { PantryPhotoKind } from "../constants"
 import { PANTRY_SCANNER_HREF } from "../scanner/routes"
@@ -41,7 +43,11 @@ export function ComposerCompact({ summary, disabled, onAdd, onReject }: Composer
                     </Link>
                 </Button>
             </div>
-            {summary && <p className="text-xs text-muted-foreground">{summary}</p>}
+            <Collapse show={summary !== null} className="-mt-2 pt-2">
+                <p className="text-xs text-muted-foreground">
+                    <TextSwap value={summary ?? ""} />
+                </p>
+            </Collapse>
         </div>
     )
 }

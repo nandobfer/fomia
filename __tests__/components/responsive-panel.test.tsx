@@ -3,7 +3,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { RESPONSIVE_PANEL_DESKTOP_CLASS, RESPONSIVE_PANEL_MOBILE_CLASS, ResponsivePanel } from "@/components/ui/responsive-panel"
+import { RESPONSIVE_PANEL_DESKTOP_CLASS, RESPONSIVE_PANEL_MOBILE_CLASS, RESPONSIVE_PANEL_OVERLAY_CLASS, ResponsivePanel } from "@/components/ui/responsive-panel"
 import { CONFIRM_TOUCH_BUTTON_CLASS, ConfirmDialog } from "@/components/ui/confirm-dialog"
 
 /** O ambiente simulado não mede layout: os modos são conferidos pelas classes (a medida real fica para a tela). */
@@ -36,6 +36,31 @@ describe("ResponsivePanel", () => {
         for (const token of ["md:left-1/2", "md:top-1/2", "md:max-h-[85dvh]", "md:max-w-lg", "md:rounded-lg"]) {
             expect(RESPONSIVE_PANEL_DESKTOP_CLASS).toContain(token)
             expect(dialog.className).toContain(token)
+        }
+    })
+
+    it("entra e sai animado por classes (sem medir a tela): de baixo no celular, zoom na janela, saída mais curta", () => {
+        const matchMedia = vi.fn()
+        vi.stubGlobal("matchMedia", matchMedia)
+        try {
+            render(
+                <ResponsivePanel open onOpenChange={() => undefined} title="Editar" mobile="fullscreen">
+                    Conteúdo
+                </ResponsivePanel>,
+            )
+            const dialog = screen.getByRole("dialog", { name: "Editar" })
+            const tokens = dialog.className.split(/\s+/)
+            expect(tokens).toEqual(expect.arrayContaining(["data-[state=open]:animate-in", "data-[state=closed]:animate-out", "data-[state=closed]:duration-150", "motion-reduce:animate-none"]))
+            // Tela cheia: entrada e saída simétricas (desliza 1 rem).
+            expect(RESPONSIVE_PANEL_MOBILE_CLASS.fullscreen).toContain("data-[state=open]:slide-in-from-bottom-4")
+            expect(RESPONSIVE_PANEL_MOBILE_CLASS.fullscreen).toContain("data-[state=closed]:slide-out-to-bottom-4")
+            expect(RESPONSIVE_PANEL_MOBILE_CLASS.sheet).toContain("data-[state=closed]:slide-out-to-bottom")
+            expect(RESPONSIVE_PANEL_DESKTOP_CLASS).toContain("md:data-[state=open]:zoom-in-95")
+            // O overlay esmaece junto e, fechando, não intercepta toques.
+            for (const token of ["data-[state=closed]:fade-out-0", "data-[state=closed]:pointer-events-none", "motion-reduce:animate-none"]) expect(RESPONSIVE_PANEL_OVERLAY_CLASS).toContain(token)
+            expect(matchMedia).not.toHaveBeenCalled()
+        } finally {
+            vi.unstubAllGlobals()
         }
     })
 

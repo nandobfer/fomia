@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { AiModelDto } from "@nandobfer/integracoes/ia"
 import { withQuery } from "../helpers/despensa-api"
 
@@ -63,7 +63,8 @@ describe("aba do Agente de Despensa", () => {
         fireEvent.click(screen.getByRole("button", { name: "Desconhecido" }))
         expect(await screen.findByText("Não sabemos se este modelo lê imagens. Faça um envio com foto para conferir.")).toBeTruthy()
 
+        // O aviso sai animado (`Collapse`): some quando a saída termina.
         fireEvent.click(screen.getByRole("button", { name: "Com visão" }))
-        expect(screen.queryByText(/Não sabemos se este modelo lê imagens/)).toBeNull()
+        await waitFor(() => expect(screen.queryByText(/Não sabemos se este modelo lê imagens/)).toBeNull())
     })
 })

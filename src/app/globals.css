@@ -1,4 +1,9 @@
 @import "tailwindcss";
+/*
+ * Utilidades de entrada/saída dos componentes Radix (`animate-in`, `fade-in-0`, `zoom-in-95`, `slide-in-from-*`): o Radix
+ * espera a animação CSS terminar antes de desmontar (painel, menu, diálogo e select continuam montados na saída).
+ */
+@import "tw-animate-css";
 /* Componentes do @engramind/client (aba Memórias do Engramind): o Tailwind gera as classes que ele usa. */
 @source "../../node_modules/@engramind/client/dist";
 /* Central de integrações (@nandobfer/integracoes): lista, páginas, campos, rotinas, logs e módulos. */
@@ -176,4 +181,15 @@
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/*
+ * Movimento reduzido: as entradas e saídas em CSS (`animate-in`/`animate-out`, inclusive com variantes como
+ * `data-[state=open]:animate-in`) não animam — nada desliza, escala nem atrasa; o Radix desmonta na hora.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-in"],
+  [class*="animate-out"] {
+    animation: none !important;
+  }
 }

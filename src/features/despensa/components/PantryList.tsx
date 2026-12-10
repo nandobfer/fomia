@@ -2,6 +2,9 @@
 
 import { useMemo, useRef, useState } from "react"
 import { Package, Refrigerator } from "lucide-react"
+import { AnimatePresence } from "framer-motion"
+import { CollapseItem } from "@/components/motion/Collapse"
+import { PresenceSwap, TextSwap } from "@/components/motion/PresenceSwap"
 import { Accordion } from "@/components/ui/accordion"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SearchInput } from "@/components/list/SearchInput"
@@ -75,6 +78,7 @@ export function PantryList() {
         setPanel((current) => ({ item, open: true, session: (current?.session ?? 0) + 1 }))
     }
     const total = all.data?.length
+    const listState = items.isPending ? "carregando" : items.isError ? "erro" : items.data.length === 0 ? (filtered ? "vazio-filtro" : "vazio") : "lista"
 
     return (
         <section aria-labelledby="despensa-itens" className="flex flex-col">
@@ -83,47 +87,58 @@ export function PantryList() {
                     <h2 id="despensa-itens" ref={headingRef} tabIndex={-1} className="text-base font-semibold outline-none">
                         Itens
                     </h2>
-                    {total !== undefined && <span className="text-sm text-muted-foreground">{plural(total)}</span>}
+                    {total !== undefined && (
+                        <span className="text-sm text-muted-foreground">
+                            <TextSwap value={plural(total)} />
+                        </span>
+                    )}
                 </div>
                 <div className="flex min-w-0 flex-col gap-2">
                     <SearchInput value={searchText} onChange={setSearchText} placeholder="Buscar por nome" label="Buscar na despensa" className="[&_input]:h-11 md:[&_input]:h-9" />
                     <CategoryChips categories={categories.data ?? []} selected={categorias} onChange={setCategorias} />
                 </div>
             </div>
-            <div className="pt-2">
-                {items.isPending ? (
-                    <div className="flex flex-col gap-4" aria-label="Carregando a despensa">
-                        {Array.from({ length: 2 }, (_, group) => (
-                            <div key={group} className="flex flex-col gap-2">
-                                <Skeleton className="h-5 w-32" />
-                                {Array.from({ length: 3 }, (_, row) => (
-                                    <div key={row} className="flex items-center gap-3 px-2 py-2">
-                                        <Skeleton className="h-12 w-12 shrink-0" />
-                                        <div className="flex flex-1 flex-col gap-2">
-                                            <Skeleton className="h-4 w-2/3" />
-                                            <Skeleton className="h-3 w-1/3" />
+            {/* Busca/filtro novos: o resultado anterior fica esmaecido (`isPlaceholderData`) até o novo chegar. */}
+            <PresenceSwap swapKey={listState} className="pt-2">
+                <div data-testid="pantry-results" aria-busy={items.isPlaceholderData || undefined} className={cn("motion-safe:transition-opacity motion-safe:duration-200", items.isPlaceholderData && "opacity-60")}>
+                    {items.isPending ? (
+                        <div className="flex flex-col gap-4" aria-label="Carregando a despensa">
+                            {Array.from({ length: 2 }, (_, group) => (
+                                <div key={group} className="flex flex-col gap-2">
+                                    <Skeleton className="h-5 w-32" />
+                                    {Array.from({ length: 3 }, (_, row) => (
+                                        <div key={row} className="flex items-center gap-3 px-2 py-2">
+                                            <Skeleton className="h-12 w-12 shrink-0" />
+                                            <div className="flex flex-1 flex-col gap-2">
+                                                <Skeleton className="h-4 w-2/3" />
+                                                <Skeleton className="h-3 w-1/3" />
+                                            </div>
                                         </div>
-                                    </div>
-                                ))}
-                            </div>
-                        ))}
-                    </div>
-                ) : items.isError ? (
-                    <ErrorState title="Não foi possível carregar a sua despensa" onRetry={() => void items.refetch()} />
-                ) : items.data.length === 0 ? (
-                    filtered ? (
-                        <EmptyState icon={Package} title="Nenhum item encontrado" description="Mude a busca ou as categorias escolhidas." />
+                                    ))}
+                                </div>
+                            ))}
+                        </div>
+                    ) : items.isError ? (
+                        <ErrorState title="Não foi possível carregar a sua despensa" onRetry={() => void items.refetch()} />
+                    ) : items.data.length === 0 ? (
+                        filtered ? (
+                            <EmptyState icon={Package} title="Nenhum item encontrado" description="Mude a busca ou as categorias escolhidas." />
+                        ) : (
+                            <EmptyState icon={Refrigerator} title="Sua despensa está vazia" description="Faça o primeiro envio acima: descreva os itens ou fotografe as embalagens e a nota fiscal." />
+                        )
                     ) : (
-                        <EmptyState icon={Refrigerator} title="Sua despensa está vazia" description="Faça o primeiro envio acima: descreva os itens ou fotografe as embalagens e a nota fiscal." />
-                    )
-                ) : (
-                    <Accordion type="multiple" value={openGroups} onValueChange={setOpenGroups} className="flex flex-col">
-                        {groups.map((group) => (
-                            <PantryGroup key={group.key} group={group} onOpenItem={openItem} />
-                        ))}
-                    </Accordion>
-                )}
-            </div>
+                        <Accordion type="multiple" value={openGroups} onValueChange={setOpenGroups} className="flex flex-col">
+                            <AnimatePresence initial={false}>
+                                {groups.map((group) => (
+                                    <CollapseItem key={group.key}>
+                                        <PantryGroup group={group} onOpenItem={openItem} />
+                                    </CollapseItem>
+                                ))}
+                            </AnimatePresence>
+                        </Accordion>
+                    )}
+                </div>
+            </PresenceSwap>
             {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocus={returnFocus} onRemoved={() => (focusAfterPanel.current = { ...focusAfterPanel.current, removed: true })} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
         </section>
     )

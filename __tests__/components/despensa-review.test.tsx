@@ -21,6 +21,9 @@ vi.mock("framer-motion", async () => {
     return { ...framerMotionMock(), AnimatePresence: KeepingPresence }
 })
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
+/** A tremida de erro (`shakeOnError`) é conferida pela chamada; o movimento em si fica no teste dos helpers. */
+const feedback = vi.hoisted(() => ({ shake: vi.fn() }))
+vi.mock("@/components/motion/useShake", () => ({ useShake: () => [{ current: null }, feedback.shake], usePulse: () => [{ current: null }, () => undefined] }))
 
 const { ReviewPanel, reviewDisplayOrder, reviewSummary } = await import("@/features/despensa/components/ReviewPanel")
 
@@ -128,6 +131,22 @@ describe("Conferência", () => {
         fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
         await waitFor(() => expect(savedBody()).toBeTruthy())
         expect(savedBody()!.itens[0]!.fotos).toEqual(["e2", "e1"])
+    })
+
+    it("salvar falha: a barra de ações treme e a conferência continua; salvar certo não treme", async () => {
+        feedback.shake.mockReset()
+        fakeApi.post.mockImplementationOnce(async (url: string, body?: unknown) => {
+            fakeApiState.calls.push({ method: "post", url, body })
+            throw Object.assign(new Error("500"), { isAxiosError: true, response: { status: 500, data: { success: false, error: "Falha" } } })
+        })
+        renderPanel()
+        fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
+        await waitFor(() => expect(feedback.shake).toHaveBeenCalledTimes(1))
+        expect(screen.getByTestId("review-panel")).toBeTruthy()
+        await waitFor(() => expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(false))
+        fireEvent.click(screen.getByRole("button", { name: "Salvar na despensa" }))
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/salvar")).toHaveLength(2))
+        expect(feedback.shake).toHaveBeenCalledTimes(1)
     })
 
     it("resumo e ordem: funções puras", () => {

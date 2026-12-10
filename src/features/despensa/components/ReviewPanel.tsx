@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { listItem } from "@/components/motion/presets"
+import { fadeUp, listItem } from "@/components/motion/presets"
+import { useShake } from "@/components/motion/useShake"
 import { PANTRY_MESSAGES } from "../constants"
 import { planMerge, type MergeTarget } from "../merge"
 import { normalizeBarcode } from "../normalize"
@@ -129,6 +130,8 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
     const save = useSavePantryReview({ successToast })
     const cancel = useCancelPantrySubmission()
     const busy = save.isPending || cancel.isPending
+    /** Salvar falhou (o aviso sai no toast do hook): a barra de ações treme. */
+    const [actionsRef, shakeActions] = useShake()
     const marked = scanCode && drafts.some((draft) => draft.chave === markedKey) ? markedKey : null
     const scanPending = scanCode !== null && drafts.length > 0 && marked === null
     const effective = useMemo(() => withScannedDraft(drafts, marked, scanCode, scannedQuantity), [drafts, marked, scanCode, scannedQuantity])
@@ -154,7 +157,7 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
         const items = effective.map(draftToReviewItem)
         if (items.some((item) => item === null) || scanPending) return
         const itens = items as ReviewItem[]
-        save.mutate({ id: submission.id, revisao: submission.revisao, itens, escaneado: marked }, { onSuccess: (result) => onSaved?.(result, itens) })
+        save.mutate({ id: submission.id, revisao: submission.revisao, itens, escaneado: marked }, { onSuccess: (result) => onSaved?.(result, itens), onError: shakeActions })
     }
 
     return (
@@ -167,7 +170,9 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
             )}
             {scanCode && !implicitKey && drafts.length > 0 && <ScannedItemChoice codigo={scanCode} drafts={drafts} order={order} value={marked} disabled={busy} onChange={mark} />}
             {drafts.length === 0 ? (
-                <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Nenhum item na conferência. Cancele para fazer um novo envio.</p>
+                <motion.p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground" variants={fadeUp} initial="hidden" animate="visible">
+                    Nenhum item na conferência. Cancele para fazer um novo envio.
+                </motion.p>
             ) : (
                 <ul className={inPanel ? "grid grid-cols-1 gap-2" : "grid grid-cols-1 gap-2 lg:grid-cols-[repeat(2,minmax(0,1fr))]"}>
                     <AnimatePresence initial={false}>
@@ -202,6 +207,7 @@ export function ReviewPanel({ submission, existing, categories, saveLabel, succe
                 className={inPanel ? REVIEW_ACTION_BAR_PANEL_CLASS : undefined}
                 onCancel={() => setConfirmCancel(true)}
                 onSave={submit}
+                shakeRef={actionsRef}
             />
             <ReviewItemSheet
                 item={editingDraft}

@@ -1,3 +1,4 @@
+import { AnimatedDetails } from "@/components/motion/AnimatedDetails"
 import { Badge } from "@/components/ui/badge"
 import { NUTRITION_FIELDS } from "../schemas"
 import type { PantryItemDto } from "../types"
@@ -47,8 +48,7 @@ export function PantryItemDetails({ item }: { item: PantryItemDto }) {
                 )}
             </dl>
             {rows.length > 0 && (
-                <details className="rounded-md border px-3">
-                    <summary className="flex min-h-11 cursor-pointer items-center font-medium">Informações nutricionais</summary>
+                <AnimatedDetails className="rounded-md border px-3" summaryClassName="flex min-h-11 cursor-pointer items-center font-medium" summary="Informações nutricionais">
                     <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 pb-3">
                         {rows.map((row, index) => (
                             <div key={`${row.label}-${index}`} className="contents">
@@ -57,7 +57,7 @@ export function PantryItemDetails({ item }: { item: PantryItemDto }) {
                             </div>
                         ))}
                     </dl>
-                </details>
+                </AnimatedDetails>
             )}
         </div>
     )

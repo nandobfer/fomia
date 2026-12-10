@@ -1,5 +1,7 @@
 "use client"
 
+import type { Ref } from "react"
+import { Collapse } from "@/components/motion/Collapse"
 import { Button } from "@/components/ui/button"
 import { CONTENT_BLEED_X } from "@/features/layout/content-padding"
 import { cn } from "@/lib/utils"
@@ -18,6 +20,8 @@ interface ReviewActionBarProps {
     className?: string
     onCancel: () => void
     onSave: () => void
+    /** Elemento que treme quando salvar falha (`useShake`). */
+    shakeRef?: Ref<HTMLDivElement>
 }
 
 /**
@@ -34,12 +38,14 @@ export const REVIEW_ACTION_BAR_CLASS = cn("sticky bottom-0 z-10 -mb-6 mt-auto bo
  */
 export const REVIEW_ACTION_BAR_PANEL_CLASS = "sticky bottom-0 z-10 -mx-4 -mb-4 mt-auto border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6 md:px-6"
 
-export function ReviewActionBar({ ready, busy, saving, pendingIssues, pendingMessage, saveLabel = "Salvar na despensa", className, onCancel, onSave }: ReviewActionBarProps) {
+export function ReviewActionBar({ ready, busy, saving, pendingIssues, pendingMessage, saveLabel = "Salvar na despensa", className, onCancel, onSave, shakeRef }: ReviewActionBarProps) {
     const message = pendingIssues ? "Complete os itens destacados para salvar." : (pendingMessage ?? null)
     return (
         <div className={className ?? REVIEW_ACTION_BAR_CLASS} data-testid="review-action-bar">
-            {message && <p className="mb-2 text-center text-xs text-destructive sm:text-right">{message}</p>}
-            <div className="flex gap-2 sm:justify-end">
+            <Collapse show={Boolean(message)}>
+                <p className="mb-2 text-center text-xs text-destructive sm:text-right">{message}</p>
+            </Collapse>
+            <div ref={shakeRef} className="flex gap-2 sm:justify-end" data-testid="review-actions">
                 <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none md:h-9" disabled={busy} onClick={onCancel}>
                     Cancelar
                 </Button>

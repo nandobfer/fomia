@@ -2,7 +2,7 @@
 
 import { useEffect } from "react"
 import axios, { type AxiosProgressEvent } from "axios"
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { userChannel } from "@/lib/pusher/channel-names"
@@ -47,8 +47,16 @@ export async function fetchItemByBarcode(queryClient: QueryClient, codigo: strin
     return rows[0] ?? null
 }
 
+/**
+ * Ao trocar a busca ou o filtro, o resultado anterior continua na tela (`isPlaceholderData`) até chegar o novo: a
+ * lista troca item a item, animada, em vez de piscar o skeleton. O skeleton fica só para a primeira carga.
+ */
 export function usePantryItems(filters: PantryListFilters) {
-    return useQuery({ queryKey: pantryKeys.items(filters), queryFn: async () => unwrapApi((await api.get<ApiResponse<PantryItemDto[]>>(`/despensa/itens${pantryListQuery(filters)}`)).data) })
+    return useQuery({
+        queryKey: pantryKeys.items(filters),
+        queryFn: async () => unwrapApi((await api.get<ApiResponse<PantryItemDto[]>>(`/despensa/itens${pantryListQuery(filters)}`)).data),
+        placeholderData: keepPreviousData,
+    })
 }
 
 export function usePantryCategories() {

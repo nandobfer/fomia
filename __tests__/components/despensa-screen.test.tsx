@@ -66,9 +66,15 @@ describe("Minha despensa", () => {
         expect(screen.getByText("Nenhum item na conferência. Cancele para fazer um novo envio.")).toBeTruthy()
         expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
         // A conferência preenche a altura útil da área que rola (a barra vai à base mesmo sem itens).
+        // A etapa é uma coluna com a altura útil; o contêiner cresce nela e o painel cresce no estado (troca animada).
+        const step = screen.getByTestId("step-review")
+        expect(step.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-h-full", "flex", "flex-col"]))
         const container = screen.getByTestId("review-screen")
-        expect(container.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-h-full", "flex", "flex-col"]))
-        expect(screen.getByTestId("review-panel").parentElement).toBe(container)
+        expect(container.parentElement).toBe(step)
+        expect(container.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-h-full", "flex", "flex-col", "flex-1"]))
+        const statePane = screen.getByTestId("review-panel").parentElement!
+        expect(statePane.parentElement).toBe(container)
+        expect(statePane.className.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "flex-1", "flex-col"]))
     })
 
     it("não descarta com fotos subindo; depois descarta o envio mostrado", async () => {

@@ -246,6 +246,51 @@ Mesma hierarquia em todas as larguras, centralizada (`max-w-3xl`, `lg:max-w-5xl`
 que respeita `prefers-reduced-motion` (`MotionConfig reducedMotion="user"`); indicadores giratórios têm
 `motion-reduce:animate-none`.
 
+### Movimento (FOM-4)
+
+Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers de `src/components/motion`
+(`use-para-atualizar-tema-e-componentes-ui.md`, seção Animações), em 150–300 ms, sem atrasar o toque:
+
+- **Etapas** (`MinhaDespensaScreen`): lista ↔ conferência com `tabSwap` (`PresenceSwap` em `popLayout`: a etapa nova
+  já age desde o primeiro quadro; a que sai fica `inert`, por cima, até sumir).
+  A etapa da conferência é uma coluna `min-h-full` e o contêiner cresce nela (`flex-1`), para a barra de ações
+  continuar na base. Dentro de cada etapa, carregando → erro → conteúdo com `fadeUp`; o envio mantém a mesma chave
+  enquanto aparece (nenhuma animação o desmonta).
+- **Painéis e menus:** `ResponsivePanel` desliza de baixo no celular (`sheet` inteiro; `fullscreen` 1 rem, entrada e
+  saída simétricas) e faz zoom 95% → 100% na janela a partir de `md`; a saída dura 150 ms e o overlay deixa de
+  interceptar toques ao fechar (overlay e painel com `pointer-events: none` por `style` durante a saída). O editor da
+  conferência mantém o último item (título e campos, desabilitados) até o fim da saída, com um editor por item (`key`
+  pela `chave`). Se a pessoa já levou o foco a outro controle (ex.: a busca) durante a saída, ele fica lá. Os `Select`
+  do editor abrem animados; ao fechar, a lista real sai na hora (o próximo campo já responde ao toque) e uma cópia
+  inerte anima a saída. O menu Galeria/Câmera e o `ConfirmDialog` animam pelas classes
+  dos compartilhados (`tw-animate-css`).
+- **Envio:** "Lendo o envio…" ↔ formulário com `fadeUp`; erro de leitura, avisos, atalhos compactos, resumo do
+  rascunho e as dicas de fotos subindo/envio desatualizado entram e saem com `Collapse` (o resumo troca com `TextSwap`).
+- **Lista:** carregando/erro/vazio/lista com `fadeUp`; grupos entram e saem com `collapse`; itens com `listItem` (o item
+  removido sai animado quando a lista é relida); contadores ("N itens", "Grãos · 4") e a linha "2 pacotes de 5 kg"
+  trocam com `TextSwap`; o selo "Em falta" e os chips entram/saem com `popIn`; linha, chips e − / + afundam ao toque
+  (`PRESS_FEEDBACK_CLASS`).
+- **Busca e filtro:** `usePantryItems` usa `placeholderData: keepPreviousData`. Ao trocar a busca ou as categorias, o
+  resultado anterior fica na tela esmaecido (`opacity-60`, `aria-busy`) até o novo chegar; o skeleton fica só na
+  primeira carga.
+- **Painel do item:** cada − / + pulsa o campo (`usePulse`); "Em falta" entra com `popIn` e a dica/erro da quantidade
+  troca com `TextSwap`. Ajustar ou remover que falha (exceto 404) treme as ações do rodapé (`useShake`); na remoção, a
+  confirmação fecha antes. O 404 continua fechando o painel. Sucesso: toast e o painel fecha animado.
+- **Conferência:** avisos do cartão e do editor (fora da nota, "Será somado a…", divergência, pendências) e "Complete
+  os itens destacados" com `Collapse`; o resumo do topo troca com `TextSwap` dentro do `role="status"`; fotos da
+  embalagem trocam de posição com animação de layout (`layout="position"`) e o selo "Capa" entra com `popIn`; linhas
+  extras de nutrição só animam a entrada (a chave é a posição; uma saída animaria a última linha). Salvar que falha
+  treme a barra de ações.
+- **Informações nutricionais** (painel do item e editor): `AnimatedDetails`, o conteúdo cresce ao abrir e encolhe ao
+  fechar antes de o `<details>` fechar; enquanto encolhe, os campos ficam `inert` (Tab segue para depois da seção).
+  Teclado e estado acessível continuam nativos; com movimento reduzido, na hora.
+- **Linha saindo da lista** (busca, filtro, remoção): continua só para a animação, `inert` e com o botão desativado
+  (não abre o painel de um item que já saiu).
+- **Aba do agente:** carregando/erro/formulário com `fadeUp`; aviso de modalidade desconhecida e erros de campo com
+  `Collapse`.
+- **Movimento reduzido:** nada desliza, escala nem atrasa; trocas e blocos aparecem na hora e as entradas/saídas CSS
+  ficam desligadas pela regra global do `globals.css`.
+
 ### Envio (`SubmissionComposer`)
 
 - No topo, logo abaixo do cabeçalho "Minha despensa" e do aviso "Não foi possível atualizar o envio…" (quando
@@ -340,6 +385,13 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
 - (FOM-3) os quatro campos da embalagem na edição da conferência em 360 px e em tela larga, o aviso de código com
   outra embalagem e textos longos como "2 porções a granel de 1,234 kg · Marca" na linha e no cartão, nos modos Claro
   e Escuro.
+- (FOM-4) movimento no navegador, no celular e no desktop, com movimento reduzido ligado e desligado (preset do
+  DevTools): painel do item e editor da conferência entrando/saindo sem corte nem "pulo" (inclusive a barra da
+  conferência na base depois da troca de etapa), menu Galeria/Câmera, troca envio → conferência → lista, busca/filtro
+  com o resultado anterior esmaecido, grupos e itens entrando/saindo, item removido saindo, tremida das ações na
+  falha, fotos da conferência trocando de posição sem distorcer a imagem; e as telas fora da despensa que passaram a
+  animar pelo `tw-animate-css` (Integrações, Perfis/usuários, Termos, Landing e Auditoria: diálogos, selects,
+  popovers, tooltips e menus), nos modos Claro e Escuro.
 - (FOM-5, escaneador) **em aparelho real**: um EAN-13 decodificado no Android/Chrome (nativo) e no iOS/Safari
   (ponyfill + `.wasm` do app); a câmera apagada ao trocar de app no iOS e reaberta ao voltar (e se o iOS pede a
   permissão de novo); a câmera nativa do botão "Câmera" do painel com o leitor parado; a tela cheia sem bordas, a
@@ -553,9 +605,19 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `responsive-panel.test.tsx` (`ResponsivePanel` e `ConfirmDialog` com `touch`);
   - `despensa-composer.test.tsx`: envio fechado, expandido e retomado, menu Galeria/Câmera e percentual;
   - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
-  - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição e barra;
-  - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404);
+  - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição, barra e a tremida quando
+    salvar falha;
+  - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404), resultado anterior
+    esmaecido na busca, item removido saindo e a tremida quando ajustar ou remover falha;
   - `despensa-screen.test.tsx`;
+  - `despensa-motion.test.tsx`: presets que chegam aos nós animados (etapas, estados, grupos, itens, chips, textos) e
+    a troca na hora com movimento reduzido;
+  - `motion-exit-real.test.tsx`: saídas reais — etapa nova já acionável com a antiga saindo, linha saindo desativada,
+    editor da conferência mantendo título e campos até o `animationend` com retorno de foco, overlay/painel sem
+    interceptar toques ao fechar, foco levado para fora mantido no fim da saída, outro item aberto durante a saída sem
+    texto herdado e o `Select` soltando a trava na hora com a cópia inerte animando a saída;
+  - `motion-helpers.test.tsx`: `Collapse`, `PresenceSwap`, `TextSwap`, `AnimatedDetails`, `useShake` e `usePulse` nos
+    dois modos de movimento;
   - `pantry-agent-tab.test.tsx`;
   - `despensa-scanner.test.tsx`: escaneador com câmera e decodificador simulados (overlay, cadastrado, 404,
     desconhecido, retomada, descarte, conferência no painel, repetição, câmera desligada, erros e "Digitar código").

@@ -1,7 +1,11 @@
 "use client"
 
 import { useId } from "react"
+import { AnimatePresence, motion } from "framer-motion"
 import { AlertTriangle, Info, Plus, Star, X } from "lucide-react"
+import { AnimatedDetails } from "@/components/motion/AnimatedDetails"
+import { Collapse } from "@/components/motion/Collapse"
+import { DURATION, listItem, popIn } from "@/components/motion/presets"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ChipInput } from "@/components/ui/chip-input"
@@ -107,30 +111,34 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
 
     return (
         <section className="flex min-w-0 flex-col" data-invalid={issues.length > 0 || undefined} aria-label={title}>
-            {item.foraDaNota && (
+            <Collapse show={item.foraDaNota}>
                 <div>
                     <Badge variant="warning">{PANTRY_MESSAGES.notOnReceipt}</Badge>
                 </div>
-            )}
+            </Collapse>
 
-            {mergeTarget && (
-                <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    {mergeTargetMessages(mergeTarget)[0]}
-                </p>
-            )}
-            {mergeTarget?.divergente && (
-                <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-foreground" data-divergent>
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    {mergeTargetMessages(mergeTarget)[1]}
-                </p>
-            )}
-            {issues.length > 0 && (
+            <Collapse show={mergeTarget !== null}>
+                {mergeTarget && (
+                    <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        {mergeTargetMessages(mergeTarget)[0]}
+                    </p>
+                )}
+            </Collapse>
+            <Collapse show={Boolean(mergeTarget?.divergente)}>
+                {mergeTarget?.divergente && (
+                    <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-foreground" data-divergent>
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        {mergeTargetMessages(mergeTarget)[1]}
+                    </p>
+                )}
+            </Collapse>
+            <Collapse show={issues.length > 0}>
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-destructive" role="alert">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
                     {issues.join(". ")}.
                 </p>
-            )}
+            </Collapse>
 
             <div className={cn("mt-4", REVIEW_EDITOR_GRID)}>
                 <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
@@ -217,8 +225,7 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 </div>
             </div>
 
-            <details className="mt-4 rounded-md border px-3 py-2">
-                <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium">Informações nutricionais</summary>
+            <AnimatedDetails className="mt-4 rounded-md border px-3 py-2" summaryClassName="flex min-h-11 cursor-pointer items-center text-sm font-medium" summary="Informações nutricionais">
                 <div className={cn("mt-3", REVIEW_EDITOR_GRID)}>
                     <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor={`${id}-porcao`}>Porção</Label>
@@ -239,22 +246,25 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 </div>
                 <div className="mt-4 flex flex-col gap-2">
                     <p className="text-xs font-medium text-muted-foreground">Outros dados da embalagem (vitaminas, minerais…)</p>
-                    {item.nutricionalExtra.map((row, index) => (
-                        <div key={index} className={REVIEW_EXTRA_ROW_GRID}>
-                            <Input className={cn("col-span-3 sm:col-span-1", TOUCH_FIELD)} aria-label="Nome" value={row.nome} maxLength={80} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, nome: event.target.value } : current)))} />
-                            <DecimalInput className={TOUCH_FIELD} aria-label="Valor" value={row.valor} disabled={disabled} onValueChange={(value) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, valor: value ?? 0 } : current)))} />
-                            <Input className={TOUCH_FIELD} aria-label="Unidade" value={row.unidade} maxLength={20} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, unidade: event.target.value } : current)))} />
-                            <Button type="button" size="icon" variant="ghost" className="h-11 w-11 md:h-9 md:w-9" disabled={disabled} aria-label={`Remover ${row.nome || "linha"}`} onClick={() => set("nutricionalExtra", item.nutricionalExtra.filter((_, i) => i !== index))}>
-                                <X className="h-4 w-4" aria-hidden />
-                            </Button>
-                        </div>
-                    ))}
+                    {/* Linhas sem id (chave = posição): só a entrada anima; uma saída animaria a última linha, não a removida. */}
+                    <AnimatePresence initial={false}>
+                        {item.nutricionalExtra.map((row, index) => (
+                            <motion.div key={index} className={REVIEW_EXTRA_ROW_GRID} variants={listItem} initial="hidden" animate="visible">
+                                <Input className={cn("col-span-3 sm:col-span-1", TOUCH_FIELD)} aria-label="Nome" value={row.nome} maxLength={80} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, nome: event.target.value } : current)))} />
+                                <DecimalInput className={TOUCH_FIELD} aria-label="Valor" value={row.valor} disabled={disabled} onValueChange={(value) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, valor: value ?? 0 } : current)))} />
+                                <Input className={TOUCH_FIELD} aria-label="Unidade" value={row.unidade} maxLength={20} disabled={disabled} onChange={(event) => set("nutricionalExtra", item.nutricionalExtra.map((current, i) => (i === index ? { ...current, unidade: event.target.value } : current)))} />
+                                <Button type="button" size="icon" variant="ghost" className="h-11 w-11 md:h-9 md:w-9" disabled={disabled} aria-label={`Remover ${row.nome || "linha"}`} onClick={() => set("nutricionalExtra", item.nutricionalExtra.filter((_, i) => i !== index))}>
+                                    <X className="h-4 w-4" aria-hidden />
+                                </Button>
+                            </motion.div>
+                        ))}
+                    </AnimatePresence>
                     <Button type="button" size="sm" variant="outline" className={cn("self-start", TOUCH_SMALL)} disabled={disabled} onClick={() => set("nutricionalExtra", [...item.nutricionalExtra, { nome: "", valor: 0, unidade: "" }])}>
                         <Plus className="mr-1 h-4 w-4" aria-hidden />
                         Adicionar linha
                     </Button>
                 </div>
-            </details>
+            </AnimatedDetails>
 
             {embalagens.length > 0 && (
                 <div className="mt-4 flex flex-col gap-2">
@@ -265,11 +275,17 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                             const selected = position >= 0
                             const name = photo.nome || `Foto ${index + 1}`
                             return (
-                                <li key={photo.id} className={cn("flex w-24 flex-col gap-1", !selected && "opacity-60")} data-selected={selected || undefined}>
-                                    <div className={cn("relative h-24 w-24 overflow-hidden rounded-md border bg-muted", selected && "border-primary")}>
+                                <motion.li key={photo.id} layout="position" transition={{ layout: { duration: DURATION.base, ease: "easeOut" } }} className={cn("flex w-24 flex-col gap-1 motion-safe:transition-opacity motion-safe:duration-200", !selected && "opacity-60")} data-selected={selected || undefined}>
+                                    <div className={cn("relative h-24 w-24 overflow-hidden rounded-md border bg-muted motion-safe:transition-colors motion-safe:duration-200", selected && "border-primary")}>
                                         {/* eslint-disable-next-line @next/next/no-img-element -- foto privada, servida pela API com a sessão da dona */}
                                         {browserShows(photo.mediaType) ? <img src={photoUrl(photo.id)} alt={name} className="h-full w-full object-cover" loading="lazy" /> : <span className="flex h-full items-center justify-center p-1 text-center text-xs text-muted-foreground">{name}</span>}
-                                        {position === 0 && <span className="absolute inset-x-0 bottom-0 bg-background/80 text-center text-xs">Capa</span>}
+                                        <AnimatePresence initial={false}>
+                                            {position === 0 && (
+                                                <motion.span key="capa" className="absolute inset-x-0 bottom-0 bg-background/80 text-center text-xs" variants={popIn} initial="hidden" animate="visible" exit="exit">
+                                                    Capa
+                                                </motion.span>
+                                            )}
+                                        </AnimatePresence>
                                     </div>
                                     <Button type="button" size="sm" variant={selected ? "outline" : "secondary"} className={cn("px-2 text-xs", TOUCH_SMALL)} disabled={disabled} aria-pressed={selected} aria-label={`${selected ? "Tirar" : "Usar"} ${name} ${selected ? "deste item" : "neste item"}`} onClick={() => togglePhoto(photo.id)}>
                                         {selected ? "Tirar" : "Usar"}
@@ -280,7 +296,7 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                                             Capa
                                         </Button>
                                     )}
-                                </li>
+                                </motion.li>
                             )
                         })}
                     </ul>
