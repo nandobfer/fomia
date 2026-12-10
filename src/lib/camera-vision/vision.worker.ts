@@ -76,6 +76,8 @@ async function createSegmenter(request: Extract<VisionRequest, { type: "load" }>
 
 let segmenter: Segmenter | null = null
 let pixels: OffscreenCanvasRenderingContext2D | null = null
+/** Tons do quadro analisado antes, para medir o movimento do conteúdo (foto de perto). */
+let previousGray: Float32Array | null = null
 /** Só na GPU: mede os primeiros quadros e avisa a página se estiver lenta (ela troca por um worker na CPU). */
 let probe: ((ms: number) => boolean | null) | null = null
 
@@ -126,7 +128,8 @@ function analyze(request: Extract<VisionRequest, { type: "analyze" }>) {
         if (!pixels) throw new Error("Sem canvas 2D")
         pixels.drawImage(bitmap, 0, 0)
         const rgba = pixels.getImageData(0, 0, bitmap.width, bitmap.height).data
-        const observation = analyzeFrame({ mask: mask.data, maskWidth: mask.width, maskHeight: mask.height, rgba, width: bitmap.width, height: bitmap.height, withQuad: request.withQuad })
+        const { observation, gray } = analyzeFrame({ mask: mask.data, maskWidth: mask.width, maskHeight: mask.height, rgba, width: bitmap.width, height: bitmap.height, withQuad: request.withQuad, previousGray })
+        previousGray = gray
         scope.postMessage({ type: "result", id: request.id, observation, ms: performance.now() - started })
     } catch (error) {
         scope.postMessage({ type: "analyze-error", id: request.id, message: error instanceof Error ? error.message : "Falha" })

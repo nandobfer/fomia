@@ -11,6 +11,9 @@ import { withQuery } from "../helpers/despensa-api"
  */
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+const access = vi.hoisted(() => ({ permissions: new Set<string>(["integrations.view", "integrations.edit"]) }))
+
+vi.mock("@nandobfer/perfix/react", () => ({ usePermissions: () => ({ can: (key: string) => access.permissions.has(key) }) }))
 
 vi.mock("@nandobfer/integracoes/ia/react", () => ({
     AiProviderTabs: ({ extraOptions, value, onChange, disabled }: { extraOptions: { value: string; label: string }[]; value: string | null; onChange: (next: string) => void; disabled?: boolean }) => (
@@ -33,6 +36,22 @@ describe("aba Câmera da foto", () => {
     beforeEach(() => {
         api.get.mockReset()
         api.put.mockReset()
+        access.permissions = new Set(["integrations.view", "integrations.edit"])
+    })
+
+    it("só leitura (sem integrations.edit): campos desabilitados, sem Salvar e nenhuma gravação", async () => {
+        access.permissions = new Set(["integrations.view"])
+        api.get.mockResolvedValue(dto({ enabled: true, model: "magic-touch" }))
+        render(withQuery(<CameraVisionTab onDirtyChange={() => undefined} />))
+        const split = (await screen.findByRole("radio", { name: /Interactive Segmenter/ })) as HTMLButtonElement
+        expect(split.disabled).toBe(true)
+        expect((screen.getByLabelText("Ligado") as HTMLButtonElement).disabled).toBe(true)
+        fireEvent.click(split)
+        fireEvent.click(screen.getByLabelText("Ligado"))
+        expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull()
+        expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull()
+        expect(screen.getByTestId("camera-vision-readonly").textContent).toContain("Somente leitura")
+        expect(api.put).not.toHaveBeenCalled()
     })
     afterEach(cleanup)
 

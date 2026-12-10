@@ -92,9 +92,12 @@ export function useCameraVision({ videoRef, previewRef, model, active, paused, w
                 bitmap.close()
                 return
             }
-            const { observation } = await ready.analyze(bitmap, withQuad)
+            const result = await ready.analyze(bitmap, withQuad)
+            // `null`: o motor ainda analisava outro quadro (ex.: de uma abertura já fechada); este foi descartado.
+            if (!result) return
             failures = 0
             if (stopped) return
+            const { observation } = result
             const rect = observation.region?.rect ?? null
             setFrame((previous) => ({ observation, at: now, visible, highlight: rect && smoothRect(previous?.highlight ?? null, rect) }))
         }

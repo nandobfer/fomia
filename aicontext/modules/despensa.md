@@ -433,7 +433,10 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Configuração:** `ai_feature_settings`, chave `camera-visao`, `{ enabled, model }` (padrão: ligado,
   `magic-touch`), gravada pela central (`persistAgentSettings`: auditoria `FeatureIA` e o aviso ao app). Sem provedor
   de IA e sem `defineAiAgent`: o modelo roda no aparelho. A aba usa a mesma escolha visual dos provedores
-  (`AiProviderTabs` com as opções dos modelos, nome e tamanho do download) e o interruptor **Ligado**. A câmera lê
+  (`AiProviderTabs` com as opções dos modelos, nome e tamanho do download) e o interruptor **Ligado**. Sem
+  `integrations.edit` (a página abre com `integrations.view`), a aba fica **somente leitura**: campos desabilitados,
+  sem Desfazer/Salvar e o aviso "Somente leitura: alterar esta configuração exige a permissão de editar
+  integrações." (o `PUT` continua recusando com 403). A câmera lê
   `GET /api/despensa/camera` (`pantry.use`, só `{ vision: { model } | null }`) pelo `useCameraVisionSettings`; sem
   resposta, desligado ou falha, a câmera abre sem reconhecimento.
 - **Carga:** o motor entra por `import()` só quando a câmera abre, num **Web Worker** de módulo (a inferência fica
@@ -442,12 +445,16 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   **GPU**; se ela falhar (inclusive a máscara toda zerada no aquecimento, visto no modelo novo com GPU emulada) ou se
   os quadros reais passarem de 300 ms (mediana de 3, depois do primeiro; um quadro acima de 1,5 s já decide), um
   worker novo na **CPU** assume e o antigo termina o quadro em análise. Tempo máximo de carga: 20 s (clássico) ou
-  60 s (novo). Um motor por modelo por sessão da página, reaproveitado entre aberturas.
+  60 s (novo). Um motor por modelo por sessão da página, reaproveitado entre aberturas, com **no máximo uma
+  análise em andamento** entre todas elas: fechar e reabrir com uma análise pendente descarta os quadros da nova
+  abertura (bitmap fechado, resposta `null`, sem contar como falha) até a pendente responder; nada se acumula no
+  worker.
 - **Laço** (`useCameraVision`): com a câmera mostrando quadros, uma cópia reduzida da **área visível**
   (`visibleFrameRect`: cover e zoom digital já descontados; lado maior de 320 px, `createImageBitmap`) vai ao worker,
   uma por vez e no máximo a cada 66 ms (`requestVideoFrameCallback`, senão `requestAnimationFrame`): quadros que
   chegam com outro em análise são descartados. Pausa na captura, na pinça (e até o fator de zoom sumir) e com a aba
-  oculta. Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
+  oculta. O worker guarda os tons do quadro anterior e cada observação traz o **movimento do conteúdo**
+  (`frameMotion`: diferença média absoluta entre os dois quadros, 0–255). Três falhas seguidas desligam o reconhecimento naquela abertura, em silêncio.
 - **Da máscara ao objeto** (`region.ts`, puro): limiar de Otsu entre 0,5 e 0,9; componente conectado que contém o
   centro (centro fora do objeto = nada reconhecido); retângulo normalizado, cobertura e toque na borda (2%).
   Cobertura ≥ 90% = **foto de perto** (vale a área visível inteira). Na nota: casca convexa reduzida a 4 cantos,
@@ -459,10 +466,15 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   percentual da prévia. A borda anda por mola entre as análises; com movimento reduzido, vai direto e não pulsa. Não
   intercepta toques. Leitor de tela: "Produto reconhecido", "Nota reconhecida" e "Foto em instantes".
 - **Disparo automático** (`autoCaptureStep`, puro; `useAutoCapture`): objeto parado (IoU ≥ 0,9 com a análise
-  anterior), retângulo entre 30% e 85% da área visível sem encostar na borda (ou foto de perto), nítido e com
-  exposição aceitável por **600 ms seguidos**: o anel de contagem em volta do disparo enche nesse tempo, volta a zero
-  se algo cair, e a foto sai no fim do anel (pelo relógio, sem esperar a próxima análise), com
-  `navigator.vibrate(30)`. Depois de um disparo, o automático desarma até o objeto sumir da mira por 400 ms ou a mira
+  anterior; na **foto de perto**, cujo retângulo é sempre a tela inteira, parado = movimento do conteúdo ≤ 8, para
+  não disparar deslizando pela nota comprida), retângulo entre 30% e 85% da área visível sem encostar na borda (ou
+  foto de perto), nítido e com exposição aceitável por **600 ms seguidos**: o anel de contagem em volta do disparo
+  enche nesse tempo (animação) e volta a zero se algo cair. A foto **só sai numa análise nova** que completa os
+  600 ms, com o objeto daquele quadro (o fim do anel sem resultado novo não dispara: o objeto pode ter saído
+  depois da última análise), com `navigator.vibrate(30)`. Lacuna entre duas análises maior que 1 s recomeça a
+  janela (modelos mais lentos que isso não disparam sozinhos; o manual continua). A pinça (e o ajuste do zoom até
+  o fator sumir) e a captura suspendem o automático: a contagem some na hora e só recomeça, do zero, com duas
+  análises da nova escala. Depois de um disparo, o automático desarma até o objeto sumir da mira por 400 ms ou a mira
   passar para outro objeto (IoU < 0,3): uma foto que falhou não é repetida em sequência.
 - **Botão manual:** discreto (menor e translúcido) enquanto há objeto reconhecido; volta ao destaque 4 s sem
   reconhecimento ou sem modelo. Usa o objeto da última análise se ela tiver até 500 ms; senão, a área visível.
@@ -793,9 +805,11 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     conhecida;
   - `camera-vision-region.test.ts`: componente sob a mira, centro fora, cobertura, borda, foto de perto, cantos
     (aceitos e recusados) e o limiar adaptativo;
-  - `camera-vision-quality.test.ts`: nitidez e exposição;
+  - `camera-vision-quality.test.ts`: nitidez, exposição e movimento do conteúdo;
   - `camera-vision-framing.test.ts`: regras de enquadramento, IoU, suavização e o disparo automático (contagem,
-    queda, relógio, sem repetir, rearme);
+    queda, só com análise nova, lacuna, suspensão, foto de perto deslizando, sem repetir, rearme);
+  - `camera-vision-engine.test.ts` (worker simulado): uma análise por vez entre aberturas, erro liberando o motor, GPU
+    lenta trocada pela CPU e GPU que falha ao carregar;
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
     delegado e o hash do WASM e dos modelos.
 - `__tests__/components/`:
@@ -828,9 +842,12 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     dois modos de movimento;
   - `pantry-agent-tab.test.tsx`;
   - `camera-vision.test.tsx` (segmentador mockado): destaque, foto automática recortada com vibração, sem repetir,
-    mal enquadrado sem disparo, manual com e sem objeto, foto de perto, nota endireitada, pausa na captura e na pinça,
-    movimento reduzido, carregando, sem suporte, falhas seguidas e sem configuração;
-  - `camera-vision-tab.test.tsx`: aba "Câmera da foto" (modelos, salvar, desligado e erro);
+    mal enquadrado sem disparo, manual com e sem objeto, foto de perto (parada e deslizando), análise atrasada além
+    do anel, pinça depois do anel, nota endireitada, pausa na captura e na pinça, movimento reduzido, carregando, sem
+    suporte, falhas seguidas e sem configuração;
+  - `camera-vision-tab.test.tsx`: aba "Câmera da foto" (modelos, salvar, desligado, erro e somente leitura);
+  - `despensa-camera-vision-wiring.test.tsx`: o modelo de `GET /despensa/camera` chegando ao motor pelos atalhos do
+    envio fechado, pelo envio expandido e pelo produto desconhecido; cantos só na Nota fiscal; desligado sem carga;
   - `despensa-scanner.test.tsx`: escaneador com câmera e decodificador simulados (overlay, cadastrado, 404,
     desconhecido, retomada, descarte, conferência no painel, repetição, câmera desligada, erros e "Digitar código").
 - `__tests__/helpers/memory-model.ts` é um modelo Mongoose em memória para os testes de serviço, com índices únicos

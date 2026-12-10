@@ -74,5 +74,17 @@ export function exposureOf(gray: ArrayLike<number>, width: number, height: numbe
     return count ? { mean: sum / count, clipped: clipped / count } : { mean: 0, clipped: 0 }
 }
 
+/**
+ * Movimento do conteúdo entre dois quadros analisados seguidos: diferença média absoluta dos tons (0–255). Na foto de
+ * perto (texto de uma nota comprida deslizando), é o que mostra que a imagem mudou mesmo com a área salva sendo a tela
+ * inteira. `null` sem anterior ou com outro tamanho.
+ */
+export function frameMotion(previous: ArrayLike<number> | null, current: ArrayLike<number>): number | null {
+    if (!previous || previous.length !== current.length || !current.length) return null
+    let sum = 0
+    for (let i = 0; i < current.length; i++) sum += Math.abs(current[i]! - previous[i]!)
+    return sum / current.length
+}
+
 export const isSharp = (sharpness: number) => sharpness >= SHARPNESS_MIN
 export const exposureOk = ({ mean, clipped }: Exposure) => mean >= EXPOSURE_MEAN_MIN && mean <= EXPOSURE_MEAN_MAX && clipped <= EXPOSURE_CLIPPED_MAX

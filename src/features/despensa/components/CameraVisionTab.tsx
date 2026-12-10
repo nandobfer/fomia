@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Controller, useForm, useWatch } from "react-hook-form"
 import { toast } from "sonner"
 import { AiProviderTabs, type AiHubTabProps } from "@nandobfer/integracoes/ia/react"
+import { usePermissions } from "@nandobfer/perfix/react"
 import { PresenceSwap } from "@/components/motion/PresenceSwap"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -34,6 +35,8 @@ const MODEL_OPTIONS = CAMERA_VISION_MODEL_IDS.map((id) => {
 export function CameraVisionTab({ onDirtyChange }: AiHubTabProps) {
     const ids = useId()
     const client = useQueryClient()
+    // A página abre com `integrations.view`; só `integrations.edit` grava (o PUT também confere).
+    const canEdit = usePermissions().can("integrations.edit")
     const query = useQuery({ queryKey: cameraVisionKeys.settings, queryFn: async () => unwrapApi((await api.get<ApiResponse<CameraVisionSettingsDto>>(SETTINGS_PATH)).data) })
     const form = useForm<CameraVisionSettings>({ resolver: zodResolver(cameraVisionSettingsSchema), values: query.data?.settings })
     const dirty = form.formState.isDirty
@@ -77,7 +80,7 @@ export function CameraVisionTab({ onDirtyChange }: AiHubTabProps) {
                         </CardHeader>
                         <CardContent className="flex flex-col gap-2">
                             <div className="flex items-center gap-2">
-                                <Controller control={form.control} name="enabled" render={({ field }) => <Switch id={`${ids}-on`} checked={field.value} onCheckedChange={field.onChange} />} />
+                                <Controller control={form.control} name="enabled" render={({ field }) => <Switch id={`${ids}-on`} checked={field.value} disabled={!canEdit} onCheckedChange={field.onChange} />} />
                                 <Label htmlFor={`${ids}-on`}>Ligado</Label>
                             </div>
                             <p className="text-xs text-muted-foreground">{enabled ? "A câmera reconhece e fotografa sozinha; o botão de tirar foto continua disponível." : "Desligado: a câmera só tira a foto pelo botão, com a área visível da tela."}</p>
@@ -97,7 +100,7 @@ export function CameraVisionTab({ onDirtyChange }: AiHubTabProps) {
                                     allowed={[]}
                                     extraOptions={MODEL_OPTIONS}
                                     value={modelId ?? null}
-                                    disabled={!enabled}
+                                    disabled={!enabled || !canEdit}
                                     onChange={(next) => form.setValue("model", next as CameraVisionModelId, { shouldDirty: true, shouldValidate: true })}
                                 />
                             </Field>
@@ -105,14 +108,20 @@ export function CameraVisionTab({ onDirtyChange }: AiHubTabProps) {
                         </CardContent>
                     </Card>
 
-                    <div className="flex justify-end gap-2">
-                        <Button type="button" variant="outline" disabled={!dirty || save.isPending} onClick={() => form.reset(query.data.settings)}>
-                            Desfazer
-                        </Button>
-                        <Button type="button" disabled={!dirty || save.isPending} onClick={() => void submit()}>
-                            Salvar
-                        </Button>
-                    </div>
+                    {canEdit ? (
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="outline" disabled={!dirty || save.isPending} onClick={() => form.reset(query.data.settings)}>
+                                Desfazer
+                            </Button>
+                            <Button type="button" disabled={!dirty || save.isPending} onClick={() => void submit()}>
+                                Salvar
+                            </Button>
+                        </div>
+                    ) : (
+                        <p className="text-sm text-muted-foreground" data-testid="camera-vision-readonly">
+                            Somente leitura: alterar esta configuração exige a permissão de editar integrações.
+                        </p>
+                    )}
                 </div>
             )}
         </PresenceSwap>

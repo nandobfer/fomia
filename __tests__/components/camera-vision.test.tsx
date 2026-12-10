@@ -20,6 +20,8 @@ const engine = vi.hoisted(() => ({
     load: null as null | ((model: string) => Promise<unknown>),
     observation: null as null | (() => Observation),
     analyze: null as null | ReturnType<typeof import("vitest").vi.fn>,
+    /** Com valor, as análises esperam esta promessa antes de responder (inferência lenta). */
+    gate: null as null | Promise<void>,
 }))
 vi.mock("@/lib/camera-vision/engine", () => ({ loadVisionEngine: (model: string) => engine.load!(model) }))
 
@@ -31,7 +33,7 @@ const MIME = ["image/jpeg"]
 const FRAME = { x: 0, y: 0, width: 1920, height: 1080 }
 const RECT = { x: 0.2, y: 0.25, width: 0.6, height: 0.55 }
 const region = (extra: Partial<VisionRegion> = {}): VisionRegion => ({ rect: RECT, coverage: 0.3, touchesEdge: false, closeUp: false, quad: null, ...extra })
-const seen = (value: VisionRegion | null): Observation => ({ region: value, sharpness: 500, exposure: { mean: 120, clipped: 0 } })
+const seen = (value: VisionRegion | null, motion: number | null = 1): Observation => ({ region: value, sharpness: 500, exposure: { mean: 120, clipped: 0 }, motion })
 
 let tracks: { stop: ReturnType<typeof vi.fn> }[] = []
 const getUserMedia = vi.fn(async () => {
@@ -91,8 +93,10 @@ describe("Câmera da foto com reconhecimento", () => {
         blobCanvases.length = 0
         motion.reduced = false
         engine.observation = () => seen(region())
+        engine.gate = null
         engine.analyze = vi.fn(async (bitmap: { close: () => void }) => {
             bitmap.close()
+            if (engine.gate) await engine.gate
             return { observation: engine.observation!(), ms: 5 }
         })
         engine.load = async () => ({ delegate: "CPU", analyze: engine.analyze })
@@ -197,6 +201,63 @@ describe("Câmera da foto com reconhecimento", () => {
         await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
         expect(rounded(lastCrop())).toEqual(FRAME)
     })
+
+    it("foto de perto com o conteúdo deslizando (nota comprida): destaca, mas não dispara", async () => {
+        engine.observation = () => seen(region({ rect: { x: 0, y: 0, width: 1, height: 1 }, coverage: 0.95, touchesEdge: true, closeUp: true }), 30)
+        const { onAdd } = setup({ subject: "nota" })
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-highlight-frame")
+        await sleep(1200)
+        expect(screen.queryByTestId("camera-countdown")).toBeNull()
+        expect(onAdd).not.toHaveBeenCalled()
+    })
+
+    it("o fim do anel sem análise nova não tira a foto; a análise atrasada com o objeto em outro lugar recomeça a contagem", async () => {
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-countdown")
+        // A próxima inferência fica pendente além do fim do anel.
+        let release: () => void = () => undefined
+        engine.gate = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        await sleep(1000)
+        expect(onAdd).not.toHaveBeenCalled()
+        expect(vibrate).not.toHaveBeenCalled()
+        expect(toBlob).not.toHaveBeenCalled()
+        // Chega com a embalagem movida: nada de foto com o retângulo antigo.
+        engine.observation = () => seen(region({ rect: { x: 0.05, y: 0.3, width: 0.6, height: 0.55 } }))
+        engine.gate = null
+        act(() => release())
+        await sleep(150)
+        expect(onAdd).not.toHaveBeenCalled()
+        expect(vibrate).not.toHaveBeenCalled()
+    })
+
+    it("pinça depois de o anel aparecer: cancela a contagem, sem vibração nem foto", async () => {
+        const { onAdd } = setup()
+        openCamera()
+        await waitRunning()
+        await screen.findByTestId("camera-countdown")
+        const preview = screen.getByTestId("camera-capture-preview")
+        const touch = (type: "pointerDown" | "pointerMove" | "pointerUp", id: number, x: number) => fireEvent[type](preview, { pointerId: id, clientX: x, clientY: 400, pointerType: "touch", button: 0, isPrimary: id === 1 })
+        touch("pointerDown", 1, 100)
+        touch("pointerDown", 2, 200)
+        touch("pointerMove", 2, 260)
+        await waitFor(() => expect(screen.queryByTestId("camera-countdown")).toBeNull())
+        touch("pointerUp", 2, 260)
+        touch("pointerUp", 1, 100)
+        await sleep(600)
+        expect(vibrate).not.toHaveBeenCalled()
+        expect(toBlob).not.toHaveBeenCalled()
+        // Depois do ajuste do zoom, a contagem recomeça do zero com quadros da nova escala (não sai na hora).
+        await screen.findByTestId("camera-highlight-frame", undefined, { timeout: 2000 })
+        const resumed = performance.now()
+        await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1), { timeout: 3000 })
+        expect(performance.now() - resumed).toBeGreaterThanOrEqual(500)
+    }, 10_000)
 
     it("nota com os 4 cantos: pede os cantos ao reconhecimento e salva a nota endireitada", async () => {
         const quad = [

@@ -16,9 +16,11 @@ export interface FakeApiState {
     failSubmission: boolean
     /** Segura o upload de fotos até o teste liberar. */
     uploadGate: Promise<void>
+    /** Resposta de `GET /despensa/camera` (reconhecimento da câmera da foto). */
+    cameraVision: { model: string } | null
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve() }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
@@ -36,6 +38,7 @@ export const fakeApi = {
         }
         if (url.startsWith("/despensa/itens")) return ok(fakeApiState.items)
         if (url.startsWith("/despensa/categorias")) return ok(fakeApiState.categories)
+        if (url === "/despensa/camera") return ok({ vision: fakeApiState.cameraVision })
         throw new Error(`GET ${url} sem resposta no teste`)
     }),
     post: vi.fn(async (url: string, body?: unknown) => {
@@ -68,7 +71,7 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve() })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null })
 }
 
 export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {

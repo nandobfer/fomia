@@ -19,8 +19,12 @@ export interface VisionResult {
 
 export interface VisionEngine {
     readonly delegate: VisionDelegate
-    /** Analisa o quadro (o bitmap é transferido e fechado pelo worker). */
-    analyze(bitmap: ImageBitmap, withQuad: boolean): Promise<VisionResult>
+    /**
+     * Analisa o quadro (o bitmap é transferido e fechado pelo worker). No máximo uma análise em andamento por motor,
+     * entre todas as aberturas da câmera: com outra pendente (ex.: a de uma abertura já fechada), o quadro é
+     * descartado na hora (bitmap fechado) e a resposta é `null`, sem enfileirar nada no worker.
+     */
+    analyze(bitmap: ImageBitmap, withQuad: boolean): Promise<VisionResult | null>
 }
 
 interface WorkerHandle {
@@ -119,11 +123,23 @@ async function createEngine(model: CameraVisionModelId): Promise<VisionEngine> {
     } catch {
         current = await startWorker(definition, "CPU", () => undefined)
     }
+    let inFlight = false
     return {
         get delegate() {
             return current.delegate
         },
-        analyze: (bitmap, withQuad) => current.analyze(bitmap, withQuad),
+        async analyze(bitmap, withQuad) {
+            if (inFlight) {
+                bitmap.close()
+                return null
+            }
+            inFlight = true
+            try {
+                return await current.analyze(bitmap, withQuad)
+            } finally {
+                inFlight = false
+            }
+        },
     }
 }
 

@@ -125,7 +125,8 @@ function CameraView({ active, maxBytes, subject, vision, onCapture, onClose, onF
 
     const auto = useAutoCapture({
         frame,
-        enabled: recognizing && !capturing,
+        // Pinça (e o ajuste do zoom logo depois) suspende o automático: cancela a contagem e só volta com quadros da nova escala.
+        enabled: recognizing && !capturing && !pinching,
         onFire: (analyzed) => {
             navigator.vibrate?.(VIBRATION_MS)
             void shoot(analyzed)

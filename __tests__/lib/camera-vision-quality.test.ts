@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { exposureOf, exposureOk, isSharp, laplacianVariance, toGray } from "@/lib/camera-vision/quality"
+import { exposureOf, exposureOk, frameMotion, isSharp, laplacianVariance, toGray } from "@/lib/camera-vision/quality"
+import { CLOSE_UP_MOTION_MAX } from "@/lib/camera-vision/framing"
 
 /** Qualidade do quadro reduzido: nitidez (variância do Laplaciano) e exposição, no recorte do objeto. */
 
@@ -29,6 +30,22 @@ describe("nitidez", () => {
         const half = gray((x, y) => (y < H / 2 ? (Math.floor(x / 4) % 2 ? 230 : 30) : 128))
         expect(laplacianVariance(half, W, H, { x: 0, y: 0.55, width: 1, height: 0.45 })).toBe(0)
         expect(isSharp(laplacianVariance(half, W, H, { x: 0, y: 0, width: 1, height: 0.45 }))).toBe(true)
+    })
+})
+
+describe("movimento do conteúdo (foto de perto)", () => {
+    it("dois quadros nítidos de perto com o conteúdo deslocado: movimento alto; parado (só ruído), baixo", () => {
+        // Linhas de texto (listras horizontais) deslizando 3 px, como ao correr a câmera pela nota comprida.
+        const lines = (offset: number) => gray((_x, y) => (Math.floor((y + offset) / 4) % 2 ? 230 : 30))
+        expect(isSharp(laplacianVariance(lines(3), W, H))).toBe(true)
+        expect(frameMotion(lines(0), lines(3))!).toBeGreaterThan(CLOSE_UP_MOTION_MAX)
+        const noisy = gray((x, y) => (Math.floor(y / 4) % 2 ? 230 : 30) + ((x * 7 + y * 3) % 5) - 2)
+        expect(frameMotion(lines(0), noisy)!).toBeLessThanOrEqual(CLOSE_UP_MOTION_MAX)
+    })
+
+    it("sem anterior ou com outro tamanho: desconhecido", () => {
+        expect(frameMotion(null, stripes)).toBeNull()
+        expect(frameMotion(new Float32Array(4), stripes)).toBeNull()
     })
 })
 
