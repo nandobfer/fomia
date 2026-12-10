@@ -7,12 +7,25 @@ import { framerMotionMock } from "../helpers/framer-motion"
 
 vi.mock("framer-motion", () => framerMotionMock())
 
-const { PhotoPicker } = await import("@/components/ui/photo-picker")
+const { PhotoPicker, usePhotoInputs, uploadPercent } = await import("@/components/ui/photo-picker")
+
+/** Atalho fora do `PhotoPicker` (ex.: menu Galeria/Câmera do envio fechado) usando o mesmo hook. */
+function Shortcut({ onAdd, onReject }: { onAdd: (files: File[]) => void; onReject: (file: File, reason: "type" | "size") => void }) {
+    const { openGallery, inputs } = usePhotoInputs({ label: "Nota fiscal", mimeTypes: MIME, maxBytes: 100, onAdd, onReject })
+    return (
+        <>
+            <button type="button" onClick={openGallery}>
+                Abrir
+            </button>
+            {inputs}
+        </>
+    )
+}
 
 const MIME = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]
 const file = (name: string, type: string, size = 10) => new File([new Uint8Array(size)], name, { type })
 
-function setup(photos: { id: string; name: string; previewUrl: string | null; uploading?: boolean }[] = []) {
+function setup(photos: { id: string; name: string; previewUrl: string | null; uploading?: boolean; progress?: number }[] = []) {
     const onAdd = vi.fn()
     const onReject = vi.fn()
     const onRemove = vi.fn()
@@ -46,6 +59,37 @@ describe("PhotoPicker", () => {
             ["c.gif", "type"],
             ["d.png", "size"],
         ])
+    })
+
+    it("o atalho com usePhotoInputs faz a mesma triagem e dá os mesmos nomes aos inputs", () => {
+        const onAdd = vi.fn()
+        const onReject = vi.fn()
+        render(<Shortcut onAdd={onAdd} onReject={onReject} />)
+        const gallery = screen.getByTestId("photo-picker-gallery") as HTMLInputElement
+        expect(gallery.getAttribute("aria-label")).toBe("Nota fiscal: Galeria")
+        const click = vi.spyOn(gallery, "click")
+        fireEvent.click(screen.getByRole("button", { name: "Abrir" }))
+        expect(click).toHaveBeenCalled()
+        fireEvent.change(gallery, { target: { files: [file("a.jpg", "image/jpeg"), file("c.gif", "image/gif")] } })
+        expect((onAdd.mock.calls[0]![0] as File[]).map((item) => item.name)).toEqual(["a.jpg"])
+        expect(onReject.mock.calls.map((call) => call[1])).toEqual(["type"])
+    })
+
+    it("mostra o percentual da foto subindo (e o giro sem fração)", () => {
+        setup([
+            { id: "1", name: "a.jpg", previewUrl: null, uploading: true, progress: 0.456 },
+            { id: "2", name: "b.jpg", previewUrl: null, uploading: true },
+        ])
+        expect(screen.getByRole("status", { name: "Enviando 46%" }).textContent).toBe("46%")
+        expect(screen.getByLabelText("Enviando")).toBeTruthy()
+        expect([uploadPercent(-1), uploadPercent(2)]).toEqual([0, 100])
+    })
+
+    it("botões com 44 px no celular", () => {
+        setup([{ id: "1", name: "a.jpg", previewUrl: null }])
+        expect(screen.getByRole("button", { name: /Galeria/ }).className).toContain("h-11")
+        expect(screen.getByRole("button", { name: /Câmera/ }).className).toContain("h-11")
+        expect(screen.getByRole("button", { name: "Remover a.jpg" }).className).toContain("h-11 w-11")
     })
 
     it("a câmera também entrega a foto", () => {

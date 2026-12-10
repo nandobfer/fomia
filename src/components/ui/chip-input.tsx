@@ -21,6 +21,11 @@ interface ChipInputProps {
     suggestionsFooter?: string
     max?: number
     className?: string
+    /**
+     * Alvos de 44 px no celular (campo, "Adicionar", sugestões e remover chip); tamanho padrão a partir de `md`. Sem ela,
+     * nada muda.
+     */
+    touch?: boolean
     "aria-label"?: string
     "aria-describedby"?: string
 }
@@ -32,7 +37,7 @@ export const splitValues = (text: string) => text.split(/[,;\n]/).map((item) => 
  * Valores livres: digita e Enter (ou "Adicionar") vira um chip ABAIXO do campo, com "X" para
  * remover. Repetidos são ignorados sem considerar acento/caixa. Sugestões opcionais.
  */
-export function ChipInput({ value, onChange, id, placeholder, disabled, suggestions = [], onQueryChange, suggestionsFooter, max, className, ...aria }: ChipInputProps) {
+export function ChipInput({ value, onChange, id, placeholder, disabled, suggestions = [], onQueryChange, suggestionsFooter, max, className, touch = false, ...aria }: ChipInputProps) {
     const autoId = useId()
     const inputId = id ?? `${autoId}-input`
     const listId = `${autoId}-list`
@@ -97,9 +102,12 @@ export function ChipInput({ value, onChange, id, placeholder, disabled, suggesti
                             onBackspaceEmpty: () => value.length && onChange(value.slice(0, -1)),
                         })
                     }
-                    className="flex h-9 w-full min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 text-base shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+                    className={cn(
+                        "flex h-9 w-full min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 text-base shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+                        touch && "h-11 md:h-9",
+                    )}
                 />
-                <Button type="button" variant="outline" onClick={() => add(splitValues(text))} disabled={disabled || full || !text.trim()}>
+                <Button type="button" variant="outline" className={touch ? "h-11 md:h-9" : undefined} onClick={() => add(splitValues(text))} disabled={disabled || full || !text.trim()}>
                     <Plus className="h-4 w-4" aria-hidden /> Adicionar
                 </Button>
                 <AutocompleteList
@@ -110,9 +118,10 @@ export function ChipInput({ value, onChange, id, placeholder, disabled, suggesti
                     footer={suggestionsFooter}
                     onPick={(option) => add([option.value])}
                     onHover={nav.setActiveIndex}
+                    touch={touch}
                 />
             </div>
-            <ChipList items={value.map((item) => ({ value: item, label: item }))} onRemove={(item) => onChange(value.filter((current) => current !== item))} disabled={disabled} aria-label="Adicionados" />
+            <ChipList items={value.map((item) => ({ value: item, label: item }))} onRemove={(item) => onChange(value.filter((current) => current !== item))} disabled={disabled} touch={touch} aria-label="Adicionados" />
         </div>
     )
 }

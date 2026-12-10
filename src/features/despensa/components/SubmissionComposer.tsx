@@ -2,12 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import axios from "axios"
-import { Loader2, RotateCw, Sparkles } from "lucide-react"
+import { AnimatePresence, motion } from "framer-motion"
+import { Sparkles } from "lucide-react"
 import { toast } from "sonner"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { DURATION } from "@/components/motion/presets"
 import { Label } from "@/components/ui/label"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
 import { Textarea } from "@/components/ui/textarea"
@@ -15,6 +15,8 @@ import { withBasePath } from "@/lib/base-path"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_TEXT_MAX_LENGTH, type PantryPhotoKind } from "../constants"
 import { useAddPantryPhoto, useCancelPantrySubmission, useOpenPantryDraft, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
 import type { PantrySubmissionDto } from "../types"
+import { ComposerCompact, draftSummary } from "./ComposerCompact"
+import { ComposerNotice, ComposerReadError, ComposerReading } from "./ComposerStatus"
 
 interface PendingUpload {
     localId: string
@@ -25,6 +27,12 @@ interface PendingUpload {
 
 const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
 const rejectionMessage = (file: File, reason: PhotoRejection) => `${file.name}: ${reason === "size" ? PANTRY_MESSAGES.photoTooLarge : PANTRY_MESSAGES.photoInvalidType}`
+const rejectPhoto = (file: File, reason: PhotoRejection) => toast.error(rejectionMessage(file, reason))
+/** Botões do envio: 44 px e largura toda no celular. */
+const ACTION_CLASS = "h-11 w-full sm:w-auto md:h-9"
+
+/** O envio abre expandido quando o rascunho carregado já tem texto ou fotos. */
+export const draftHasContent = (submission: PantrySubmissionDto | null) => Boolean(submission && (submission.texto.trim().length > 0 || submission.fotos.length > 0))
 
 interface SubmissionComposerProps {
     submission: PantrySubmissionDto | null
@@ -37,11 +45,18 @@ interface SubmissionComposerProps {
     stale?: boolean
 }
 
-/** Envio à IA: texto livre, fotos de nota fiscal e de embalagem (Galeria ou Câmera) e os estados da leitura. */
+/**
+ * Envio à IA: texto livre, fotos de nota fiscal e de embalagem (Galeria ou Câmera) e os estados da leitura. Compacto
+ * (campo de uma linha e atalhos de foto) até a pessoa tocar no campo, digitar ou adicionar uma foto; recolher não
+ * desmonta nada (texto, fila e uploads continuam).
+ */
 export function SubmissionComposer({ submission, available, stale = false }: SubmissionComposerProps) {
     const id = useId()
     const [texto, setTexto] = useState(submission?.texto ?? "")
     const [pending, setPending] = useState<PendingUpload[]>([])
+    /** Fração enviada de cada foto na fila (`localId`). */
+    const [progress, setProgress] = useState<Record<string, number>>({})
+    const [expanded, setExpanded] = useState(() => draftHasContent(submission))
     const [confirmDiscard, setConfirmDiscard] = useState(false)
     const queue = useRef(Promise.resolve())
     /**
@@ -80,6 +95,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
 
     // Uma foto por requisição, em fila (mantém a ordem e respeita o limite de corpo do servidor).
     const upload = (files: File[], tipo: PantryPhotoKind) => {
+        setExpanded(true)
         // Lote novo (fila vazia): prende ao envio mostrado AGORA, nunca a um rascunho de um lote anterior (que pode ter
         // sido descartado em outra aba). Com fotos ainda na fila, o lote continua preso ao rascunho dele.
         if (inFlight.current === 0) batch.current = { generation: batch.current.generation + 1, envioId: currentId }
@@ -105,7 +121,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
             queue.current = queue.current.then(async () => {
                 try {
                     if (startedIn !== batch.current.generation || !batch.current.envioId) return
-                    await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId })
+                    await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId, onProgress: (fraction) => setProgress((current) => ({ ...current, [item.localId]: fraction })) })
                 } catch (error) {
                     // A mensagem já saiu no toast do hook. Só o 409 (rascunho descartado, substituído ou fora de edição)
                     // invalida a fila; falha pontual (ex.: 503 do Storage) perde só esta foto e as seguintes continuam.
@@ -113,6 +129,11 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
                 } finally {
                     inFlight.current -= 1
                     setPending((current) => current.filter((row) => row.localId !== item.localId))
+                    setProgress((current) => {
+                        const rest = { ...current }
+                        delete rest[item.localId]
+                        return rest
+                    })
                     if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
                 }
             })
@@ -121,7 +142,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
 
     const pickerItems = (tipo: PantryPhotoKind): PhotoPickerItem[] => [
         ...photos.filter((photo) => photo.tipo === tipo).map((photo) => ({ id: photo.id, name: photo.nome || "Foto", previewUrl: browserShows(photo.mediaType) ? withBasePath(`/api/despensa/envio/fotos/${photo.id}`) : null })),
-        ...pending.filter((item) => item.tipo === tipo).map((item) => ({ id: item.localId, name: item.name, previewUrl: item.previewUrl, uploading: true })),
+        ...pending.filter((item) => item.tipo === tipo).map((item) => ({ id: item.localId, name: item.name, previewUrl: item.previewUrl, uploading: true, progress: progress[item.localId] })),
     ]
 
     const submit = () => {
@@ -133,84 +154,86 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
         read.mutate({ texto, id: submission?.id ?? null, revisao: submission?.revisao ?? null })
     }
 
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                    <Sparkles className="h-5 w-5" aria-hidden />
-                    Adicionar à despensa
-                </CardTitle>
-                <CardDescription>Descreva o que comprou, fotografe as embalagens ou a nota fiscal — ou tudo junto. A IA lê e você confere antes de salvar.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-5">
-                {unavailable && (
-                    <Alert variant="warning">
-                        <AlertDescription>{PANTRY_MESSAGES.agentUnavailable}</AlertDescription>
-                    </Alert>
-                )}
-                {processing && (
-                    <div role="status" className="flex items-center gap-2 rounded-lg border bg-muted/40 p-4 text-sm">
-                        <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-                        Lendo o envio… isso pode levar alguns segundos.
-                    </div>
-                )}
-                {!processing && status === "erro" && (
-                    <Alert variant="destructive">
-                        <AlertTitle>{PANTRY_MESSAGES.readFailed}</AlertTitle>
-                        <AlertDescription className="mt-2">
-                            <Button type="button" size="sm" variant="outline" disabled={locked || stale} onClick={submit}>
-                                <RotateCw className="mr-2 h-3.5 w-3.5" aria-hidden />
-                                Tentar novamente
-                            </Button>
-                        </AlertDescription>
-                    </Alert>
-                )}
-                {!processing && status === "rascunho" && submission?.semItens && (
-                    <Alert variant="warning">
-                        <AlertDescription>{PANTRY_MESSAGES.noItems}</AlertDescription>
-                    </Alert>
-                )}
+    const summary = draftSummary({ photos: photos.length, hasText: texto.trim().length > 0, uploading: pending.length })
+    const picker = (tipo: PantryPhotoKind, label: string, description: string) => (
+        <PhotoPicker
+            label={label}
+            description={description}
+            mimeTypes={PANTRY_PHOTO_MIME_TYPES}
+            maxBytes={PANTRY_PHOTO_MAX_BYTES}
+            photos={pickerItems(tipo)}
+            disabled={locked}
+            onAdd={(files) => upload(files, tipo)}
+            onRemove={(photoId) => removePhoto.mutate(photoId)}
+            onReject={rejectPhoto}
+        />
+    )
 
-                <div className="flex flex-col gap-1.5">
-                    <Label htmlFor={`${id}-texto`}>Texto</Label>
-                    <Textarea id={`${id}-texto`} rows={3} maxLength={PANTRY_TEXT_MAX_LENGTH} value={texto} disabled={locked} placeholder='Ex.: "comprei 2 kg de arroz e uma dúzia de ovos" ou "comprei 3 destes"' onChange={(event) => setTexto(event.target.value)} />
-                </div>
-                <PhotoPicker
-                    label="Nota fiscal"
-                    description="Fonte de verdade para o nome e a quantidade de cada item."
-                    mimeTypes={PANTRY_PHOTO_MIME_TYPES}
-                    maxBytes={PANTRY_PHOTO_MAX_BYTES}
-                    photos={pickerItems("nota")}
-                    disabled={locked}
-                    onAdd={(files) => upload(files, "nota")}
-                    onRemove={(photoId) => removePhoto.mutate(photoId)}
-                    onReject={(file, reason) => toast.error(rejectionMessage(file, reason))}
-                />
-                <PhotoPicker
-                    label="Embalagens"
-                    description="Frente, verso ou os dois. Completam marca, categorias, código de barras e informações nutricionais."
-                    mimeTypes={PANTRY_PHOTO_MIME_TYPES}
-                    maxBytes={PANTRY_PHOTO_MAX_BYTES}
-                    photos={pickerItems("embalagem")}
-                    disabled={locked}
-                    onAdd={(files) => upload(files, "embalagem")}
-                    onRemove={(photoId) => removePhoto.mutate(photoId)}
-                    onReject={(file, reason) => toast.error(rejectionMessage(file, reason))}
-                />
-                {uploading && <p className="text-right text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>}
-                {stale && <p className="text-right text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>}
-                <div className="flex flex-wrap justify-end gap-2">
-                    {submission && (
-                        <Button type="button" variant="outline" disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
-                            Descartar envio
-                        </Button>
-                    )}
-                    <Button type="button" disabled={locked || uploading || stale || !hasContent} onClick={submit}>
-                        <Sparkles className="mr-2 h-4 w-4" aria-hidden />
-                        Ler com IA
-                    </Button>
-                </div>
-            </CardContent>
+    return (
+        <section aria-label="Adicionar à despensa" className="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm">
+            {processing ? (
+                <ComposerReading />
+            ) : (
+                <>
+                    {status === "erro" && <ComposerReadError disabled={locked || stale} onRetry={submit} />}
+                    {status === "rascunho" && submission?.semItens && <ComposerNotice>{PANTRY_MESSAGES.noItems}</ComposerNotice>}
+                    {unavailable && <ComposerNotice>{PANTRY_MESSAGES.agentUnavailable}</ComposerNotice>}
+                    <div className="flex flex-col gap-3 p-4">
+                        <div className="flex flex-col gap-1.5">
+                            <Label htmlFor={`${id}-texto`} className="flex items-center gap-2 text-sm font-semibold">
+                                <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+                                O que você comprou?
+                            </Label>
+                            <Textarea
+                                id={`${id}-texto`}
+                                rows={expanded ? 4 : 1}
+                                maxLength={PANTRY_TEXT_MAX_LENGTH}
+                                value={texto}
+                                disabled={locked}
+                                className={expanded ? undefined : "min-h-11 resize-none"}
+                                placeholder='Ex.: "comprei 2 kg de arroz e uma dúzia de ovos" ou "comprei 3 destes"'
+                                onFocus={() => setExpanded(true)}
+                                onChange={(event) => {
+                                    setTexto(event.target.value)
+                                    setExpanded(true)
+                                }}
+                            />
+                        </div>
+                        {!expanded && <ComposerCompact summary={summary} disabled={locked} onAdd={upload} onReject={rejectPhoto} />}
+                        <AnimatePresence initial={false}>
+                            {expanded && (
+                                <motion.div
+                                    key="expandido"
+                                    className="flex flex-col gap-5 overflow-hidden"
+                                    initial={{ height: 0, opacity: 0 }}
+                                    animate={{ height: "auto", opacity: 1 }}
+                                    exit={{ height: 0, opacity: 0 }}
+                                    transition={{ duration: DURATION.base, ease: "easeOut" }}
+                                >
+                                    {picker("nota", "Nota fiscal", "Fonte de verdade para o nome e a quantidade de cada item.")}
+                                    {picker("embalagem", "Embalagens", "Frente, verso ou os dois. Completam marca, categorias, código de barras e informações nutricionais.")}
+                                    {uploading && <p className="text-xs text-muted-foreground">Aguarde as fotos terminarem de subir para ler ou descartar o envio.</p>}
+                                    {stale && <p className="text-xs text-muted-foreground">Atualize o envio para ler com IA.</p>}
+                                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                                        <Button type="button" variant="ghost" className={ACTION_CLASS} onClick={() => setExpanded(false)}>
+                                            Fechar
+                                        </Button>
+                                        {submission && (
+                                            <Button type="button" variant="outline" className={ACTION_CLASS} disabled={locked || uploading} onClick={() => setConfirmDiscard(true)}>
+                                                Descartar envio
+                                            </Button>
+                                        )}
+                                        <Button type="button" className={ACTION_CLASS} disabled={locked || uploading || stale || !hasContent} onClick={submit}>
+                                            <Sparkles className="mr-2 h-4 w-4" aria-hidden />
+                                            Ler com IA
+                                        </Button>
+                                    </div>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                    </div>
+                </>
+            )}
             <ConfirmDialog
                 open={confirmDiscard}
                 onOpenChange={setConfirmDiscard}
@@ -219,6 +242,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
                 confirmLabel="Descartar"
                 cancelLabel="Voltar"
                 variant="destructive"
+                touch
                 pending={cancel.isPending}
                 onConfirm={() => {
                     if (!submission || uploading) return
@@ -226,12 +250,15 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
                     cancel.mutate(
                         { id: submission.id, revisao: submission.revisao },
                         {
-                            onSuccess: () => setTexto(""),
+                            onSuccess: () => {
+                                setTexto("")
+                                setExpanded(false)
+                            },
                             onSettled: () => setConfirmDiscard(false),
                         },
                     )
                 }}
             />
-        </Card>
+        </section>
     )
 }

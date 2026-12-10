@@ -25,12 +25,17 @@ interface AutocompleteListProps {
     onHover: (index: number) => void
     /** Ação no cabeçalho de cada grupo (ex.: "Selecionar todas"). */
     groupAction?: (group: string) => ReactNode
+    /** Opções com 44 px de altura no celular (tamanho padrão a partir de `md`). Sem ela, nada muda. */
+    touch?: boolean
 }
+
+/** Altura mínima das opções com `touch`. */
+export const AUTOCOMPLETE_TOUCH_OPTION_CLASS = "min-h-11 md:min-h-0"
 
 export const optionId = (listId: string, index: number) => `${listId}-opt-${index}`
 
 /** Lista suspensa (`listbox`) compartilhada pelos campos de autocomplete. O foco fica no input. */
-export function AutocompleteList({ id, open, options, activeIndex, selected = [], emptyText, footer, onPick, onHover, groupAction }: AutocompleteListProps) {
+export function AutocompleteList({ id, open, options, activeIndex, selected = [], emptyText, footer, onPick, onHover, groupAction, touch = false }: AutocompleteListProps) {
     return (
         <AnimatePresence>
             {open && (
@@ -62,7 +67,7 @@ export function AutocompleteList({ id, open, options, activeIndex, selected = []
                                         aria-selected={isSelected}
                                         onClick={() => onPick(option)}
                                         onMouseEnter={() => onHover(index)}
-                                        className={cn("flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm", index === activeIndex && "bg-accent text-accent-foreground")}
+                                        className={cn("flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm", touch && AUTOCOMPLETE_TOUCH_OPTION_CLASS, index === activeIndex && "bg-accent text-accent-foreground")}
                                     >
                                         <Check className={cn("h-4 w-4 shrink-0 text-primary", isSelected ? "opacity-100" : "opacity-0")} aria-hidden />
                                         <span className="min-w-0 flex-1 truncate">{option.label}</span>

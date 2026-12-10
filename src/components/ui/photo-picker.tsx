@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useRef, useState, type ChangeEvent } from "react"
+import { useId, useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import { Camera, ImageIcon, ImagePlus, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,6 +18,8 @@ export interface PhotoPickerItem {
     /** `null` = formato que o navegador não mostra (ex.: HEIC): aparece com ícone e nome. */
     previewUrl: string | null
     uploading?: boolean
+    /** Fração já enviada (0 a 1) enquanto `uploading`; sem ela, o indicador gira sem percentual. */
+    progress?: number
 }
 
 export type PhotoRejection = "type" | "size"
@@ -61,11 +63,27 @@ export function screenPhotos(files: readonly File[], mimeTypes: readonly string[
     return { accepted, rejected }
 }
 
-export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className }: PhotoPickerProps) {
-    const id = useId()
+/** Percentual mostrado sobre a miniatura (0 a 100, inteiro). */
+export const uploadPercent = (progress: number) => Math.min(100, Math.max(0, Math.round(progress * 100)))
+
+interface PhotoInputsOptions {
+    /** Nome dos inputs para leitor de tela ("<label>: Galeria"). */
+    label: string
+    mimeTypes: readonly string[]
+    maxBytes: number
+    onAdd: (files: File[]) => void
+    onReject?: (file: File, reason: PhotoRejection) => void
+    galleryLabel?: string
+    cameraLabel?: string
+}
+
+/**
+ * Inputs de arquivo da Galeria (vários) e da Câmera (traseira), com a mesma triagem de tipo e tamanho. Ponto único:
+ * o `PhotoPicker` e qualquer atalho que abra a Galeria ou a Câmera de fora dele usam este hook.
+ */
+export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera" }: PhotoInputsOptions): { openGallery: () => void; openCamera: () => void; inputs: ReactNode } {
     const gallery = useRef<HTMLInputElement>(null)
     const camera = useRef<HTMLInputElement>(null)
-    const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
     const accept = mimeTypes.join(",")
 
     const handle = (event: ChangeEvent<HTMLInputElement>) => {
@@ -77,6 +95,26 @@ export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, o
         if (accepted.length) onAdd(accepted)
     }
 
+    return {
+        openGallery: () => gallery.current?.click(),
+        openCamera: () => camera.current?.click(),
+        inputs: (
+            <>
+                <input ref={gallery} type="file" accept={accept} multiple hidden aria-label={`${label}: ${galleryLabel}`} data-testid="photo-picker-gallery" onChange={handle} />
+                <input ref={camera} type="file" accept={accept} capture="environment" hidden aria-label={`${label}: ${cameraLabel}`} data-testid="photo-picker-camera" onChange={handle} />
+            </>
+        ),
+    }
+}
+
+/** Altura de toque dos botões: 44 px no celular, compacta a partir de `md`. */
+export const PHOTO_PICKER_BUTTON_CLASS = "h-11 md:h-8"
+
+export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className }: PhotoPickerProps) {
+    const id = useId()
+    const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
+    const { openGallery, openCamera, inputs } = usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel, cameraLabel })
+
     return (
         <div className={cn("flex flex-col gap-3", className)}>
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -87,17 +125,16 @@ export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, o
                     {description && <p className="text-xs text-muted-foreground">{description}</p>}
                 </div>
                 <div className="flex gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => gallery.current?.click()}>
+                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={openGallery}>
                         <ImagePlus className="mr-2 h-4 w-4" aria-hidden />
                         {galleryLabel}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => camera.current?.click()}>
+                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={openCamera}>
                         <Camera className="mr-2 h-4 w-4" aria-hidden />
                         {cameraLabel}
                     </Button>
                 </div>
-                <input ref={gallery} type="file" accept={accept} multiple hidden aria-label={`${label}: ${galleryLabel}`} data-testid="photo-picker-gallery" onChange={handle} />
-                <input ref={camera} type="file" accept={accept} capture="environment" hidden aria-label={`${label}: ${cameraLabel}`} data-testid="photo-picker-camera" onChange={handle} />
+                {inputs}
             </div>
             {photos.length > 0 && (
                 <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6" aria-labelledby={`${id}-label`}>
@@ -114,13 +151,26 @@ export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, o
                                     </div>
                                 )}
                                 {photo.uploading && (
-                                    <div className="absolute inset-0 flex items-center justify-center bg-background/70">
-                                        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Enviando" />
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-background/70">
+                                        {photo.progress === undefined ? (
+                                            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Enviando" />
+                                        ) : (
+                                            <>
+                                                <span className="text-xs font-medium tabular-nums text-foreground" role="status" aria-label={`Enviando ${uploadPercent(photo.progress)}%`}>
+                                                    {uploadPercent(photo.progress)}%
+                                                </span>
+                                                <span className="h-1 w-3/4 overflow-hidden rounded-full bg-muted" aria-hidden>
+                                                    <span className="block h-full bg-primary transition-[width]" style={{ width: `${uploadPercent(photo.progress)}%` }} />
+                                                </span>
+                                            </>
+                                        )}
                                     </div>
                                 )}
                                 {!photo.uploading && (
-                                    <Button type="button" size="icon" variant="secondary" disabled={disabled} className="absolute right-1 top-1 h-7 w-7" aria-label={removeLabel(photo.name)} onClick={() => onRemove(photo.id)}>
-                                        <X className="h-4 w-4" aria-hidden />
+                                    <Button type="button" size="icon" variant="secondary" disabled={disabled} className="absolute right-0 top-0 h-11 w-11 bg-transparent p-0 hover:bg-transparent" aria-label={removeLabel(photo.name)} onClick={() => onRemove(photo.id)}>
+                                        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-secondary">
+                                            <X className="h-4 w-4" aria-hidden />
+                                        </span>
                                     </Button>
                                 )}
                             </motion.li>
