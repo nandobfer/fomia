@@ -28,6 +28,6 @@ export async function cleanupPantrySubmissions(now = new Date()): Promise<{ desc
         })
         if (removed) descartados += 1
     }
-    const fotos = await flushPhotoDeletion()
+    const fotos = await flushPhotoDeletion(undefined, now)
     return { descartados, parados, fotosApagadas: fotos.apagadas, fotosPendentes: fotos.pendentes }
 }

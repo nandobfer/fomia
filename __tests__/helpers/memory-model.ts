@@ -2,7 +2,7 @@ import { Types } from "mongoose"
 
 /**
  * Modelo Mongoose em memória para os testes de serviço (sem banco): só os filtros e as atualizações que os serviços
- * usam (`$in`, `$lt`, `$ne`, `$exists`, `$regex`; `$set`, `$unset`, `$setOnInsert`, `$push`, `$pull`, `$addToSet`; `upsert`).
+ * usam (`$in`, `$lt`, `$ne`, `$exists`, `$regex`; `$set`, `$unset`, `$setOnInsert`, `$push` (com `$each`/`$position`), `$pull`, `$addToSet`; `upsert`).
  */
 
 type Doc = Record<string, unknown> & { _id: Types.ObjectId }
@@ -55,7 +55,15 @@ function apply(doc: Doc, update: Record<string, Record<string, unknown>>, insert
     for (const [key, value] of Object.entries(update.$set ?? {})) setPath(doc, key, deepClone(value))
     for (const key of Object.keys(update.$unset ?? {})) delete doc[key]
     if (inserting) for (const [key, value] of Object.entries(update.$setOnInsert ?? {})) setPath(doc, key, deepClone(value))
-    for (const [key, value] of Object.entries(update.$push ?? {})) doc[key] = [...((doc[key] as unknown[]) ?? []), deepClone(value)]
+    for (const [key, value] of Object.entries(update.$push ?? {})) {
+        const list = [...((doc[key] as unknown[]) ?? [])]
+        // `{ $each, $position }`: insere a lista na posição (sem `$position`, no fim).
+        if (value && typeof value === "object" && "$each" in value) {
+            const { $each, $position } = value as { $each: unknown[]; $position?: number }
+            list.splice($position ?? list.length, 0, ...$each.map(deepClone))
+        } else list.push(deepClone(value))
+        doc[key] = list
+    }
     for (const [key, value] of Object.entries(update.$inc ?? {})) setPath(doc, key, ((getPath(doc, key) as number | undefined) ?? 0) + (value as number))
     for (const [key, value] of Object.entries(update.$addToSet ?? {})) {
         const list = (doc[key] as unknown[]) ?? []

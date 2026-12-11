@@ -50,6 +50,11 @@ export const PANTRY_BARCODE_MAX_LENGTH = 40
 export const PANTRY_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] as const
 export const PANTRY_PHOTO_ACCEPT = [...PANTRY_PHOTO_MIME_TYPES, ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"].join(",")
 export const PANTRY_PHOTO_MAX_BYTES = 10 * 1024 * 1024
+/**
+ * Foto do item salvo (capa, FOM-11): só formatos que todo navegador mostra. HEIC fica de fora (no Chrome a capa viraria o
+ * ícone); sem `image/heic` no `accept`, o iOS converte a foto da galeria para JPEG.
+ */
+export const PANTRY_ITEM_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const
 
 /** Extensão do arquivo pelo tipo (a chave no Storage). */
 export const PANTRY_PHOTO_EXTENSIONS: Record<(typeof PANTRY_PHOTO_MIME_TYPES)[number], string> = {
@@ -87,6 +92,7 @@ export const PANTRY_MESSAGES = {
     emptySubmission: "Escreva os itens ou adicione uma foto antes de enviar.",
     photoTooLarge: "A foto passa de 10 MB.",
     photoInvalidType: "Formato não aceito. Use JPG, PNG, WEBP ou HEIC.",
+    itemPhotoInvalidType: "Formato não aceito para a foto do produto. Use JPG, PNG ou WEBP.",
     outdatedClient: "A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.",
     scannedItemRequired: "Marque qual item é o produto escaneado.",
     invalidBarcode: "Código inválido",
@@ -101,3 +107,7 @@ export const willMergeMessage = (nome: string, resumo: string) => `Será somado 
 /** Mesmo código de barras com embalagem diferente: vale a já cadastrada. */
 export const divergentPackagingMessage = (nome: string, embalagem: string) => `Mesmo código de barras de ${nome}: vale a embalagem já cadastrada (${embalagem}).`
 export const removeItemQuestion = (nome: string) => `Remover ${nome} da sua despensa?`
+/** Confirmação de remover a capa no painel do item. */
+export const removeItemPhotoQuestion = (nome: string) => `Remover esta foto de ${nome}?`
+/** Aviso da foto recusada na triagem (tipo ou tamanho), no envio e no painel do item. */
+export const photoRejectionMessage = (file: File, reason: "type" | "size", invalidType: string = PANTRY_MESSAGES.photoInvalidType) => `${file.name}: ${reason === "size" ? PANTRY_MESSAGES.photoTooLarge : invalidType}`

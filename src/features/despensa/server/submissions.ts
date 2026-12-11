@@ -10,7 +10,7 @@ import { PantrySubmission, type IPantrySubmission, type IPantrySubmissionPhoto }
 import { withTransaction } from "@/lib/db/transaction"
 import { loggerFor } from "@/lib/logger"
 import { publishUserEvent } from "@/lib/pusher/channels"
-import { PANTRY_MESSAGES, PANTRY_PHOTO_EXTENSIONS, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_SUBMISSION_EVENT, scanPendingMessage, type PantryPhotoKind } from "../constants"
+import { PANTRY_MESSAGES, PANTRY_SUBMISSION_EVENT, scanPendingMessage, type PantryPhotoKind } from "../constants"
 import { planMerge, type MergeableItem } from "../merge"
 import { normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
 import { implicitScannedKey } from "../scanner/review-link"
@@ -21,6 +21,7 @@ import { loadPantryAgentSettings, pantryAgentAvailability } from "./agent-settin
 import { PANTRY_AUDIT_ENTITY, loadAllPantryItems } from "./items"
 import { readPantrySubmission } from "./reader"
 import { reconcileStalePantrySubmissions } from "./reconcile"
+import { itemPhotoKey, submissionPhotoKey, validatePhoto } from "./photo-keys"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
 
 /**
@@ -108,16 +109,6 @@ const assertEditable = (doc: IPantrySubmission) => {
     if (doc.status === "processando") throw conflict("Aguarde a leitura do envio terminar.", "SUBMISSION_PROCESSING")
     if (doc.status === "conferencia") throw conflict("Salve ou cancele a conferência antes de mudar o envio.", "SUBMISSION_IN_REVIEW")
 }
-
-export function validatePhoto(file: { type: string; size: number }): void {
-    if (!(PANTRY_PHOTO_MIME_TYPES as readonly string[]).includes(file.type)) throw new DomainError(400, PANTRY_MESSAGES.photoInvalidType, "PHOTO_INVALID_TYPE")
-    if (file.size <= 0 || file.size > PANTRY_PHOTO_MAX_BYTES) throw new DomainError(400, PANTRY_MESSAGES.photoTooLarge, "PHOTO_TOO_LARGE")
-}
-
-const extensionOf = (mediaType: string) => PANTRY_PHOTO_EXTENSIONS[mediaType as keyof typeof PANTRY_PHOTO_EXTENSIONS] ?? "jpg"
-export const submissionPhotoKey = (userId: string, submissionId: string, photoId: string, mediaType: string) => `despensa/${userId}/envios/${submissionId}/${photoId}.${extensionOf(mediaType)}`
-/** Chave da foto no item; `token` é da tentativa de salvamento (dois salvamentos concorrentes nunca dividem a chave). */
-export const itemPhotoKey = (userId: string, itemId: string, photoId: string, mediaType: string, token: string) => `despensa/${userId}/itens/${itemId}/${photoId}-${token}.${extensionOf(mediaType)}`
 
 /**
  * Acrescenta uma foto. Com `envioId` (o rascunho que a tela começou), só vale para ESSE envio: descartado ou trocado,

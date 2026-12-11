@@ -17,6 +17,11 @@ export interface PantryItemDto {
     nutricional: Nutrition
     nutricionalExtra: NutritionExtra[]
     fotos: string[]
+    /**
+     * Versão do item (sobe a cada gravação; item antigo sem ela = 0): a tela só troca a cópia em cache por uma resposta
+     * de versão igual ou maior, então uma resposta atrasada nunca desfaz uma gravação mais nova.
+     */
+    versao: number
     updatedAt: string
 }
 

@@ -9,6 +9,13 @@ export interface IPantryStorageTrash {
     key: string
     userId: string
     tentativas: number
+    /**
+     * Reserva de uma foto do item ainda subindo (FOM-11): a rotina diária só apaga depois desta data. Some na mesma
+     * transação que grava a foto no item; se a gravação não acontece, a chave órfã é apagada depois do prazo.
+     */
+    liberarEm?: Date | null
+    /** Token do envio dono da reserva; a limpeza o zera ao reivindicar a linha antes de apagar o objeto. */
+    reserva?: string | null
     createdAt: Date
     updatedAt: Date
 }
@@ -18,6 +25,8 @@ const PantryStorageTrashSchema = new Schema<IPantryStorageTrash>(
         key: { type: String, required: true },
         userId: { type: String, required: true },
         tentativas: { type: Number, default: 0 },
+        liberarEm: { type: Date, default: null },
+        reserva: { type: String, default: null },
     },
     { collection: "pantry_storage_trash", timestamps: true },
 )

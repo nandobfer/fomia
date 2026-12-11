@@ -18,11 +18,23 @@ export interface FakeApiState {
     uploadGate: Promise<void>
     /** Resposta de `GET /despensa/camera` (reconhecimento da câmera da foto). */
     cameraVision: { model: string } | null
+    /** Erro das rotas de foto do item (`POST`/`DELETE /despensa/itens/{id}/fotos`); `null` = respondem bem. */
+    itemPhotoError: unknown
+    /** Segura a leitura da lista (`GET /despensa/itens`) até o teste liberar. */
+    listGate: Promise<void>
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null, itemPhotoError: null, listGate: Promise.resolve() }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
+
+/** Grava as fotos num objeto NOVO (como o servidor): a cópia que a tela guardou não muda por baixo dela. */
+function replaceItemPhotos(id: string, change: (fotos: string[]) => string[]): PantryItemDto {
+    const current = fakeApiState.items.find((row) => row.id === id)!
+    const next = { ...current, fotos: change(current.fotos), versao: current.versao + 1 }
+    fakeApiState.items = fakeApiState.items.map((row) => (row.id === id ? next : row))
+    return next
+}
 
 export const fakeApi = {
     get: vi.fn(async (url: string) => {
@@ -36,7 +48,10 @@ export const fakeApi = {
             const codigo = new URLSearchParams(url.split("?")[1]).get("codigo")
             return ok(fakeApiState.items.filter((item) => item.codigoBarras === codigo))
         }
-        if (url.startsWith("/despensa/itens")) return ok(fakeApiState.items)
+        if (url.startsWith("/despensa/itens")) {
+            await fakeApiState.listGate
+            return ok(fakeApiState.items)
+        }
         if (url.startsWith("/despensa/categorias")) return ok(fakeApiState.categories)
         if (url === "/despensa/camera") return ok({ vision: fakeApiState.cameraVision })
         throw new Error(`GET ${url} sem resposta no teste`)
@@ -58,6 +73,13 @@ export const fakeApi = {
             await fakeApiState.uploadGate
             return ok(fakeApiState.submission)
         }
+        // Foto do item: a nova (`nova-N`) vira a capa.
+        const itemPhoto = url.match(/^\/despensa\/itens\/([^/]+)\/fotos$/)
+        if (itemPhoto) {
+            await fakeApiState.uploadGate
+            if (fakeApiState.itemPhotoError) throw fakeApiState.itemPhotoError
+            return ok(replaceItemPhotos(itemPhoto[1]!, (fotos) => [`nova-${fakeApiState.calls.length}`, ...fotos]))
+        }
         return ok(null)
     }),
     patch: vi.fn(async (url: string, body?: unknown) => {
@@ -66,12 +88,17 @@ export const fakeApi = {
     }),
     delete: vi.fn(async (url: string) => {
         fakeApiState.calls.push({ method: "delete", url })
+        const itemPhoto = url.match(/^\/despensa\/itens\/([^/]+)\/fotos\/([^/]+)$/)
+        if (itemPhoto) {
+            if (fakeApiState.itemPhotoError) throw fakeApiState.itemPhotoError
+            return ok(replaceItemPhotos(itemPhoto[1]!, (fotos) => fotos.filter((foto) => foto !== itemPhoto[2])))
+        }
         return ok(null)
     }),
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null, itemPhotoError: null, listGate: Promise.resolve() })
 }
 
 export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
@@ -108,6 +135,7 @@ export const pantryItem = (overrides: Partial<PantryItemDto> = {}): PantryItemDt
     nutricional: { ...EMPTY_NUTRITION },
     nutricionalExtra: [],
     fotos: [],
+    versao: 0,
     updatedAt: new Date().toISOString(),
     ...overrides,
 })

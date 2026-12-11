@@ -10,8 +10,8 @@ vi.mock("framer-motion", () => framerMotionMock())
 const { PhotoPicker, usePhotoInputs, uploadPercent } = await import("@/components/ui/photo-picker")
 
 /** Atalho fora do `PhotoPicker` (ex.: menu Galeria/Câmera do envio fechado) usando o mesmo hook. */
-function Shortcut({ onAdd, onReject }: { onAdd: (files: File[]) => void; onReject: (file: File, reason: "type" | "size") => void }) {
-    const { openGallery, inputs } = usePhotoInputs({ label: "Nota fiscal", mimeTypes: MIME, maxBytes: 100, onAdd, onReject })
+function Shortcut({ onAdd, onReject, multiple }: { onAdd: (files: File[]) => void; onReject: (file: File, reason: "type" | "size") => void; multiple?: boolean }) {
+    const { openGallery, inputs } = usePhotoInputs({ label: "Nota fiscal", mimeTypes: MIME, maxBytes: 100, onAdd, onReject, multiple })
     return (
         <>
             <button type="button" onClick={openGallery}>
@@ -73,6 +73,14 @@ describe("PhotoPicker", () => {
         fireEvent.change(gallery, { target: { files: [file("a.jpg", "image/jpeg"), file("c.gif", "image/gif")] } })
         expect((onAdd.mock.calls[0]![0] as File[]).map((item) => item.name)).toEqual(["a.jpg"])
         expect(onReject.mock.calls.map((call) => call[1])).toEqual(["type"])
+    })
+
+    it("usePhotoInputs com multiple: false deixa a Galeria com um arquivo só; sem a opção, continua com vários", () => {
+        render(<Shortcut onAdd={vi.fn()} onReject={vi.fn()} multiple={false} />)
+        expect((screen.getByTestId("photo-picker-gallery") as HTMLInputElement).multiple).toBe(false)
+        cleanup()
+        render(<Shortcut onAdd={vi.fn()} onReject={vi.fn()} />)
+        expect((screen.getByTestId("photo-picker-gallery") as HTMLInputElement).multiple).toBe(true)
     })
 
     it("mostra o percentual da foto subindo (e o giro sem fração)", () => {

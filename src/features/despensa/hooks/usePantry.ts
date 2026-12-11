@@ -315,6 +315,76 @@ export function useDiscardScannedProduct() {
     })
 }
 
+/**
+ * Grava o item devolvido nas listas em cache ANTES de reler: um painel aberto entre a resposta e a releitura copia a
+ * linha já com a capa nova (o painel guarda uma cópia do item e não acompanha a lista).
+ */
+function setItemInLists(queryClient: QueryClient, item: PantryItemDto) {
+    queryClient.setQueriesData<PantryItemDto[]>({ queryKey: pantryKeys.itemsRoot }, (rows) => (Array.isArray(rows) ? rows.map((row) => (row.id === item.id ? newerPantryItem(row, item) : row)) : rows))
+}
+
+/**
+ * A cópia mais recente do item pela `versao` (sobe a cada gravação no servidor; o `updatedAt` pode empatar no mesmo
+ * milissegundo): uma resposta atrasada (ex.: a foto gravada antes de um ajuste de quantidade já relido) nunca
+ * substitui dados mais novos. Versão igual é o mesmo estado gravado: fica `incoming`.
+ */
+export function newerPantryItem(current: PantryItemDto, incoming: PantryItemDto): PantryItemDto {
+    return (incoming.versao ?? 0) >= (current.versao ?? 0) ? incoming : current
+}
+
+/**
+ * O item mais recente entre a linha tocada e todas as listas em cache (pelo id): a linha pode ser de um resultado
+ * provisório (`keepPreviousData` enquanto o filtro novo carrega), que não recebe as atualizações do cache.
+ */
+export function latestPantryItem(queryClient: QueryClient, item: PantryItemDto): PantryItemDto {
+    return queryClient
+        .getQueriesData<PantryItemDto[]>({ queryKey: pantryKeys.itemsRoot })
+        .flatMap(([, rows]) => (Array.isArray(rows) ? rows.filter((row) => row.id === item.id) : []))
+        .reduce(newerPantryItem, item)
+}
+
+/** Chave das mutations de foto do item: um painel reaberto acha o envio ainda em andamento do mesmo item. */
+export const pantryItemPhotoMutationKey = ["despensa", "item-foto"] as const
+
+/**
+ * Foto nova do item salvo (vira a capa). Os avisos de erro ficam com quem chama (o painel mostra "Tentar de novo" com o
+ * mesmo arquivo; o 404 fecha o painel). `onProgress`: fração já enviada (0 a 1).
+ *
+ * `onItemChange` fica nas opções da mutation (não no `mutate`): roda mesmo se o painel que começou o envio foi fechado,
+ * então o painel reaberto no meio do envio recebe a capa nova.
+ */
+export function useAddPantryItemPhoto(options: { onItemChange?: (item: PantryItemDto) => void } = {}) {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationKey: pantryItemPhotoMutationKey,
+        mutationFn: async ({ id, file, onProgress }: { id: string; file: File; onProgress?: (fraction: number) => void }) => {
+            const form = new FormData()
+            form.append("foto", file)
+            const config = onProgress ? { onUploadProgress: (event: AxiosProgressEvent) => onProgress(event.total ? event.loaded / event.total : (event.progress ?? 0)) } : undefined
+            return unwrapApi((await api.post<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/fotos`, form, config)).data)
+        },
+        onSuccess: (item) => {
+            toast.success("Foto atualizada")
+            setItemInLists(queryClient, item)
+            options.onItemChange?.(item)
+            void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
+        },
+    })
+}
+
+/** Remove a capa do item salvo (a próxima foto vira a capa). Os avisos de erro ficam com quem chama. */
+export function useRemovePantryItemPhoto() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async ({ id, fotoId }: { id: string; fotoId: string }) => unwrapApi((await api.delete<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/fotos/${fotoId}`)).data),
+        onSuccess: (item) => {
+            toast.success("Foto removida")
+            setItemInLists(queryClient, item)
+            void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
+        },
+    })
+}
+
 export function useRemovePantryItem() {
     const queryClient = useQueryClient()
     return useMutation({

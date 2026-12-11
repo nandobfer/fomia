@@ -1,15 +1,18 @@
+import { randomUUID } from "node:crypto"
 import { Types } from "mongoose"
+import { uploadFile } from "@nandobfer/integracoes/storage-s3/server"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
-import { PantryItem, type IPantryItem } from "@/lib/db/models/PantryItem"
+import { PantryItem, type IPantryItem, type IPantryPhoto } from "@/lib/db/models/PantryItem"
 import { withTransaction } from "@/lib/db/transaction"
-import { PANTRY_MESSAGES } from "../constants"
+import { PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES } from "../constants"
 import { EMPTY_NUTRITION, type AddPackagesInput, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
 import { addQuantity, isStorableQuantity } from "../units"
 import type { PantryItemDto } from "../types"
-import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
+import { itemPhotoKey, validatePhoto } from "./photo-keys"
+import { flushPhotoDeletionQuietly, queuePhotoDeletion, releasePhotoReservation, reservePhotoKey } from "./storage-trash"
 
 /**
  * Itens da Minha despensa (SOMENTE servidor). Toda consulta filtra pela dona (`userId`): item de outra pessoa (ou id
@@ -36,6 +39,7 @@ export function toPantryItemDto(item: IPantryItem): PantryItemDto {
         nutricional: { ...EMPTY_NUTRITION, ...(item.nutricional ?? {}) },
         nutricionalExtra: (item.nutricionalExtra ?? []).map(({ nome, valor, unidade }) => ({ nome, valor, unidade })),
         fotos: (item.fotos ?? []).map((foto) => foto.id),
+        versao: item.versao ?? 0,
         updatedAt: new Date(item.updatedAt ?? Date.now()).toISOString(),
     }
 }
@@ -144,6 +148,87 @@ export async function removePantryItem(userId: string, id: string): Promise<void
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: removed.quantidade, ...packagingOf(removed), fotos: removed.fotos?.length ?? 0 } })
 }
 
+/** Foto que não está (mais) no item: 404 com código próprio, para a tela não tratar como item removido. */
+const photoNotFound = () => new DomainError(404, "Foto não encontrada", "PHOTO_NOT_FOUND")
+
+/** Prazo da reserva da chave de uma foto do item enquanto ela sobe (depois disso, sem referência, a rotina apaga). */
+export const ITEM_PHOTO_RESERVATION_MS = 60 * 60 * 1000
+
+/**
+ * Foto nova do item salvo (painel do item): entra NA FRENTE (`fotos[0]`, a capa) e as anteriores ficam guardadas. Só
+ * formatos que o navegador mostra (`PANTRY_ITEM_PHOTO_MIME_TYPES`: uma capa HEIC viraria o ícone); sobe a `versao`,
+ * então um salvamento da conferência que somava sobre a versão lida refaz o plano e não perde a foto.
+ *
+ * A chave é reservada na lixeira ANTES do upload (com o token `reserva` deste envio) e a reserva sai na mesma transação
+ * que grava a foto no item, só se ainda for deste envio: se o banco falhar depois do upload, a chave continua registrada
+ * (a rotina a apaga depois do prazo); se a rotina já reivindicou a reserva (upload além do prazo), a capa não é
+ * gravada (409 `PHOTO_UPLOAD_EXPIRED`) — uma foto gravada nunca é apagada pela rotina. Item de outra pessoa ou
+ * removido no meio do envio: 404 e a foto enviada é apagada na hora.
+ */
+export async function addPantryItemPhoto(userId: string, id: string, file: File, now = new Date()): Promise<PantryItemDto> {
+    validatePhoto(file, PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES.itemPhotoInvalidType)
+    const _id = toObjectId(id)
+    if (!_id) throw notFound()
+    await dbConnect()
+    const owner = new Types.ObjectId(userId)
+    const before = await PantryItem.findOne({ _id, userId: owner }, { fotos: 1 }).lean<Pick<IPantryItem, "fotos">>()
+    if (!before) throw notFound()
+    const fotoId = randomUUID()
+    const foto: IPantryPhoto = { id: fotoId, key: itemPhotoKey(userId, id, fotoId, file.type, randomUUID().slice(0, 8)), mediaType: file.type }
+    const reserva = randomUUID()
+    await reservePhotoKey(userId, foto.key, reserva, new Date(now.getTime() + ITEM_PHOTO_RESERVATION_MS))
+    try {
+        await uploadFile(foto.key, new Uint8Array(await file.arrayBuffer()), file.type)
+    } catch (error) {
+        await flushPhotoDeletionQuietly([foto.key])
+        throw error
+    }
+    let after: IPantryItem
+    try {
+        after = await withTransaction(async (session) => {
+            // A reserva ainda é deste envio? Se a limpeza a reivindicou (upload passou do prazo), o objeto vai ser apagado:
+            // a capa não é gravada.
+            if (!(await releasePhotoReservation(foto.key, reserva, session))) throw new DomainError(409, "A foto demorou demais para subir. Tente de novo.", "PHOTO_UPLOAD_EXPIRED")
+            const row = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $push: { fotos: { $each: [foto], $position: 0 } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
+            if (!row) throw notFound()
+            return row
+        })
+    } catch (error) {
+        // Item sumiu: a gravação foi recusada, apaga agora. Outra falha (resultado incerto): a reserva fica para a rotina.
+        if (error instanceof DomainError && error.status === 404) await flushPhotoDeletionQuietly([foto.key])
+        // Reserva perdida para a rotina: ela pode ter apagado a chave ANTES de o upload criar o objeto (e já tirou a
+        // linha). Registra de novo para exclusão e tenta agora; o que falhar fica para a próxima rodada.
+        if (error instanceof DomainError && error.code === "PHOTO_UPLOAD_EXPIRED") {
+            await queuePhotoDeletion(userId, [foto.key])
+            await flushPhotoDeletionQuietly([foto.key])
+        }
+        throw error
+    }
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "ADICIONAR_FOTO_DESPENSA", antes: { fotos: before.fotos?.length ?? 0 }, depois: { fotos: after.fotos?.length ?? 0 } })
+    return toPantryItemDto(after)
+}
+
+/** Remove uma foto do item e registra a chave para exclusão na mesma transação; a próxima foto vira a capa. */
+export async function removePantryItemPhoto(userId: string, id: string, fotoId: string): Promise<PantryItemDto> {
+    const _id = toObjectId(id)
+    if (!_id) throw notFound()
+    await dbConnect()
+    const owner = new Types.ObjectId(userId)
+    const result = await withTransaction(async (session) => {
+        const before = await PantryItem.findOne({ _id, userId: owner }, null, { session }).lean<IPantryItem>()
+        if (!before) throw notFound()
+        const foto = before.fotos?.find((row) => row.id === fotoId)
+        if (!foto) throw photoNotFound()
+        const after = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $pull: { fotos: { id: fotoId } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
+        if (!after) throw notFound()
+        await queuePhotoDeletion(userId, [foto.key], session)
+        return { before, after, key: foto.key }
+    })
+    await flushPhotoDeletionQuietly([result.key])
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_FOTO_DESPENSA", antes: { fotos: result.before.fotos?.length ?? 0 }, depois: { fotos: result.after.fotos?.length ?? 0 } })
+    return toPantryItemDto(result.after)
+}
+
 /** Foto de um item da própria pessoa (404 para item ou foto de outra). */
 export async function pantryItemPhoto(userId: string, itemId: string, fotoId: string): Promise<{ key: string; mediaType: string }> {
     const _id = toObjectId(itemId)
@@ -151,6 +236,6 @@ export async function pantryItemPhoto(userId: string, itemId: string, fotoId: st
     await dbConnect()
     const item = await PantryItem.findOne({ _id, userId: new Types.ObjectId(userId) }, { fotos: 1 }).lean<Pick<IPantryItem, "fotos">>()
     const foto = item?.fotos?.find((row) => row.id === fotoId)
-    if (!foto) throw new DomainError(404, "Foto não encontrada", "NOT_FOUND")
+    if (!foto) throw photoNotFound()
     return { key: foto.key, mediaType: foto.mediaType }
 }
