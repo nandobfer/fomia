@@ -54,6 +54,16 @@
   e edição de um item no celular. `initialFocus` (ref opcional) escolhe quem recebe o foco ao abrir (ex.: o campo do
   "Digitar código"); sem ela, vale o padrão do Radix.
 - `ConfirmDialog` com `touch`: botões de 44 px e largura toda no celular (sem a prop, nada muda).
+- `useCloseOnBack(open, onClose)` (`src/hooks/useCloseOnBack.ts`): fecha um modal pelo voltar do aparelho (gesto ou
+  botão). Aberto, empilha uma entrada marcada com o mesmo endereço e o `history.state` do Next preservado; o voltar a
+  tira e fecha; fechado por outro caminho, consome a entrada com `history.back()` só se ela ainda for a do topo.
+  Usado pelo modal do envio da despensa (FOM-12).
+- **FAB (botão flutuante) numa tela da casca:** não use `fixed` dentro do conteúdo — o `motion.main` da casca anima
+  com `transform`, que prende um `fixed` ao `main`. Faça a tela uma coluna com a altura útil (`min-h-full`) e ponha o
+  FAB num dock no fim, `sticky bottom-4 mt-auto` com `pointer-events-none` (só o botão recebe toque), sem somar a
+  área segura (a casca já tem `SAFE_AREA_PADDING`). Exemplo: `SubmissionDock` da despensa. Estado que precisa
+  sobreviver ao fechar o modal (texto, uploads) mora no componente do FAB, fora do conteúdo do painel, porque o Radix
+  desmonta o conteúdo ao fechar (`forceMount` não serve num diálogo modal: esconderia o resto da tela).
 - Lacuna registrada: o comentário do `sheet.tsx` cita a seção "Qual padrão usar para cada tipo de conteúdo" deste
   guia, que ainda não existe.
 

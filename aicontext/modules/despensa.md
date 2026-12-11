@@ -3,7 +3,7 @@
 ## Estado
 
 **Implementado** (FOM-1; tela redesenhada mobile first no FOM-2; dois botões, várias fotos com capa e o depara da nota
-no FOM-10). Cada pessoa tem a própria lista de alimentos. Todo item novo entra por um **envio** lido pelo **Agente de
+no FOM-10; o envio num modal aberto por FAB no FOM-12). Cada pessoa tem a própria lista de alimentos. Todo item novo entra por um **envio** lido pelo **Agente de
 Despensa**: **"Adicionar produto"** (fotos de UM produto, com o código de barras lido no aparelho), **"Enviar nota"**
 (fotos da nota fiscal, seguidas do **depara** de cada item com um produto da despensa) ou o texto "O que você comprou?".
 O produto já cadastrado pelo código **grava direto** (+1 embalagem); produto novo passa pela **Conferência**. Não há
@@ -408,9 +408,10 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 
 - **Etapas** (`MinhaDespensaScreen`): lista ↔ conferência com `tabSwap` (`PresenceSwap` em `popLayout`: a etapa nova
   já age desde o primeiro quadro; a que sai fica `inert`, por cima, até sumir).
-  A etapa da conferência é uma coluna `min-h-full` e o contêiner cresce nela (`flex-1`), para a barra de ações
-  continuar na base. Dentro de cada etapa, carregando → erro → conteúdo com `fadeUp`; o envio mantém a mesma chave
-  enquanto aparece (nenhuma animação o desmonta).
+  As duas etapas são colunas `min-h-full` e o contêiner cresce nelas (`flex-1`), para a barra de ações da conferência
+  e o FAB da lista continuarem na base. Dentro de cada etapa, carregando → erro → conteúdo com `fadeUp`; o envio
+  (`SubmissionDock`) fica montado enquanto a lista aparece (nenhuma animação o desmonta). O FAB entra com `popIn` e
+  afunda ao toque (`PRESS_FEEDBACK_CLASS`); o modal do envio é o `ResponsivePanel` (ver abaixo).
 - **Painéis e menus:** `ResponsivePanel` desliza de baixo no celular (`sheet` inteiro; `fullscreen` 1 rem, entrada e
   saída simétricas) e faz zoom 95% → 100% na janela a partir de `md`; a saída dura 150 ms e o overlay deixa de
   interceptar toques ao fechar (overlay e painel com `pointer-events: none` por `style` durante a saída). O editor da
@@ -419,8 +420,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   do editor abrem animados; ao fechar, a lista real sai na hora (o próximo campo já responde ao toque) e uma cópia
   inerte anima a saída. O menu Galeria/Câmera e o `ConfirmDialog` animam pelas classes
   dos compartilhados (`tw-animate-css`).
-- **Envio:** "Lendo o envio…" ↔ formulário com `fadeUp`; erro de leitura, avisos, atalhos compactos, resumo do
-  rascunho e as dicas de fotos subindo/envio desatualizado entram e saem com `Collapse` (o resumo troca com `TextSwap`).
+- **Envio** (no modal): "Lendo o envio…" ↔ formulário com `fadeUp`; erro de leitura, avisos, o aviso de atualização
+  que falhou, atalhos compactos, resumo do rascunho e as dicas de fotos subindo/envio desatualizado entram e saem com
+  `Collapse` (o resumo troca com `TextSwap`); carregando ↔ erro do primeiro carregamento com `fadeUp`.
 - **Lista:** carregando/erro/vazio/lista com `fadeUp`; grupos entram e saem com `collapse`; itens com `listItem` (o item
   removido sai animado quando a lista é relida); contadores ("N itens", "Grãos · 4") e a linha "2 pacotes de 5 kg"
   trocam com `TextSwap`; o selo "Em falta" e os chips entram/saem com `popIn`; linha, chips e − / + afundam ao toque
@@ -451,12 +453,39 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Movimento reduzido:** nada desliza, escala nem atrasa; trocas e blocos aparecem na hora e as entradas/saídas CSS
   ficam desligadas pela regra global do `globals.css`.
 
-### Envio (`SubmissionComposer`)
+### Envio (`SubmissionDock` → `SubmissionComposer` → `SubmissionForm`, FOM-12)
 
-- No topo, logo abaixo do cabeçalho "Minha despensa" e do aviso "Não foi possível atualizar o envio…" (quando
-  houver). A lista vem logo depois, na primeira dobra.
-- **Fechado (FOM-10):** o campo "O que você comprou?" (uma linha) e **dois botões com a mesma proeminência**, lado a
-  lado com a largura dividida e 44 px: **"Adicionar produto"** (`Package`) e **"Enviar nota"** (`ReceiptText`). Cada um
+- **A tela começa pelo cabeçalho "Minha despensa" e pela lista** ("Itens", busca e chips). O envio não fica mais na
+  tela: ele abre num **modal** pelo **FAB** (`SubmissionFab`), um botão redondo de 56 px na cor primária com `+`
+  ("Adicionar à despensa", `aria-haspopup="dialog"`, `aria-expanded`).
+- **Onde fica o FAB (`SubmissionDock`, `SUBMISSION_DOCK_CLASS`):** no fim da etapa da lista, que é uma coluna com a
+  altura útil (`LIST_CONTAINER_CLASS`: `min-h-full flex-1`), empurrado para a base (`mt-auto`) e preso a ela ao rolar
+  (`sticky bottom-4`), alinhado à direita (no celular, o canto inferior direito; a partir de `lg`, a borda direita da
+  coluna centralizada). **Não é `fixed`**: o `motion.main` da casca anima com `transform`, que prende um `fixed` ao
+  `main`. A área segura (barra de gestos e laterais) já vem do padding da casca (`SAFE_AREA_PADDING`) e não é somada
+  de novo. O dock ocupa altura própria no fim: com a lista longa, rolando até o fim, o último item fica acima do FAB;
+  só o botão recebe toque (`pointer-events-none` no dock).
+- **Indicador do FAB** (`submissionFabState`, puro): lendo → selo girando (parado com movimento reduzido) e o rótulo
+  "Adicionar à despensa (lendo o envio)"; rascunho com texto ou fotos, fotos subindo, erro ou "nenhum item" → um
+  ponto e "Adicionar à despensa (envio em andamento)". Um rascunho carregado com conteúdo deixa o modal fechado e o
+  ponto no FAB.
+- **O estado do envio fica fora do modal:** o `SubmissionComposer` (texto, `expanded`, fila de fotos, ler e descartar)
+  continua montado com o modal fechado e desenha o FAB e o painel; só o `SubmissionForm` (a apresentação) fica dentro
+  do painel. Fechar o modal (X, toque fora, Esc ou o **voltar** do aparelho) não perde o texto nem as fotos, e os
+  uploads continuam. A busca e os chips da lista também ficam. O foco volta ao FAB; ao abrir, o foco vai ao X (não ao
+  campo, que expandiria e abriria o teclado).
+- **Voltar (`useCloseOnBack`, `src/hooks/`):** aberto, o modal empilha uma entrada no histórico (mesmo endereço, o
+  `history.state` do Next preservado, com uma marca); o voltar a tira e fecha o modal. Fechado por outro caminho, a
+  entrada é consumida com `history.back()`, só se ainda for a do topo (nunca desfaz uma navegação). Empilha na volta
+  seguinte do loop, para o Strict Mode (montar, limpar, montar) não empilhar e voltar.
+- **Carregando ou falha no primeiro carregamento:** o FAB aparece e o modal mostra o skeleton ou "Não foi possível
+  carregar o envio" com "Tentar novamente". O aviso "Não foi possível atualizar o envio. O que você digitou continua
+  aqui." (atualização em segundo plano que falhou) fica no topo do modal.
+- **Modal:** `ResponsivePanel` `sheet` (painel de baixo no celular, janela a partir de `md`), título "Adicionar à
+  despensa". Os avisos (erro de leitura, nenhum item, agente indisponível) são caixas arredondadas no corpo.
+- **Fechado (FOM-10; um por linha desde a FOM-12):** o campo "O que você comprou?" (uma linha) e **dois botões com a
+  mesma proeminência**, **um embaixo do outro na largura toda** (`COMPOSER_PHOTO_ACTIONS_CLASS`) e 44 px:
+  **"Adicionar produto"** (`Package`) e **"Enviar nota"** (`ReceiptText`). Cada um
   abre um menu com **Galeria** e **Câmera** (a do aparelho, `capture="environment"`: a permissão é do sistema e a
   Galeria funciona sem ela); a foto escolhida já sobe (produto ou nota) e o envio expande. Não há mais "Nota fiscal",
   "Embalagem" nem "Escaneador". **Um envio é de um produto ou de uma nota:** com fotos de um tipo, o outro botão fica
@@ -466,16 +495,22 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Expande no lugar** ao tocar no campo, digitar ou adicionar uma foto: texto (até 4.000 caracteres), as seções
   **"Produto"** ("Frente, verso, rótulo ou o código de barras de UM produto (até 8 fotos). Já cadastrado pelo código,
   soma 1 na despensa.") e **"Nota fiscal"** — sem fotos, as duas; com fotos, só a do tipo do envio, com o aviso acima —,
-  "Ler com IA" (largura toda no celular), "Descartar envio" (confirmação "Descartar o envio?") e "Fechar". Recolher não
-  desmonta nada: texto, fila de fotos e uploads continuam. O texto sozinho segue o caminho de antes até a conferência;
-  junto de fotos, vale como instrução extra para a IA.
-- **Ao carregar:** abre expandido só se o rascunho já tem texto ou fotos (`draftHasContent`); rascunho vazio (por
-  exemplo, de outra aba) fica fechado.
-- **Lendo:** o envio vira a faixa "Lendo o envio… isso pode levar alguns segundos."; a lista continua utilizável.
+  "Descartar envio" (confirmação "Descartar o envio?") e "Ler com IA" (largura toda no celular) no **rodapé fixo do
+  painel**, sempre visíveis enquanto o corpo rola. Não há mais "Fechar" interno (o X do modal fecha). Fechar o modal
+  **sem conteúdo** recolhe: a próxima abertura mostra o campo e os dois botões; com conteúdo, continua expandido. O
+  texto sozinho segue o caminho de antes até a conferência; junto de fotos, vale como instrução extra para a IA.
+- **Ao carregar:** o envio fica expandido só se o rascunho já tem texto ou fotos (`draftHasContent`); rascunho vazio
+  (por exemplo, de outra aba) fica fechado. O modal sempre começa fechado.
+- **Lendo:** "Ler com IA" mantém o modal aberto, que vira "Lendo o envio… isso pode levar alguns segundos."; a pessoa
+  pode fechar (a leitura continua e o FAB mostra que está lendo) e a lista continua utilizável.
+- **Fim da leitura com o modal aberto:** conferência ou depara → a tela troca de etapa e o modal fecha junto (o dock lê
+  `useIsPresent()` da etapa que sai: o modal não fica por cima da conferência); **gravado direto** (o envio some) → o
+  modal fecha (`closeAfterRead`, puro); erro ou nenhum item → o modal continua com o aviso.
 - **Gravado direto:** o envio some, os avisos "<nome>: +1 <embalagem> na despensa" (e o das fotos acima do teto) saem
   e a lista é relida (ver "Adicionar produto").
-- **Erro:** faixa "Não foi possível ler o envio." com "Tentar novamente"; texto e fotos ficam. **Nenhum item** e
-  **agente indisponível** aparecem como aviso no topo do envio (indisponível: campo e botões desabilitados).
+- **Erro:** caixa "Não foi possível ler o envio." com "Tentar novamente"; texto e fotos ficam. **Nenhum item** e
+  **agente indisponível** aparecem como aviso no topo do envio (indisponível: o FAB abre o modal, com campo e botões
+  desabilitados).
 - **Fotos subindo:** cada miniatura mostra o percentual real (`onUploadProgress` do axios, repassado por
   `useAddPantryPhoto({ onProgress })`). As fotos de produto passam antes pelo leitor de código de barras (até ~2 s por
   foto). Continuam os bloqueios e as mensagens de hoje.
@@ -593,7 +628,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   capa nova na hora (o mesmo `onItemChange` e o cache por `versao` da foto do item). 404 do item fecha o painel;
   `PHOTO_NOT_FOUND` só avisa. Adicionar outra foto é o botão da capa (FOM-11).
 - Estados: skeleton com o formato de grupos e linhas, "Não foi possível carregar a sua despensa" com tentar de novo,
-  "Sua despensa está vazia" e "Nenhum item encontrado" (com busca ou filtro).
+  "Sua despensa está vazia" ("Toque no botão + para fazer o primeiro envio: descreva os itens ou fotografe um produto
+  ou a nota fiscal.") e "Nenhum item encontrado" (com busca ou filtro).
 
 ### Pendências de conferência visual (FOM-2)
 
@@ -629,6 +665,12 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   IA); uma nota real com produto novo no depara (seletor com capa e busca por código, "Criar produto novo", foto, "Ler
   com IA", "Conferir produto", Concluir); a galeria da ficha com várias fotos e a troca de capa; tudo nos modos Claro e
   Escuro, em 360/430 px e ≥ 1024 px, e com movimento reduzido.
+- (FOM-12) o FAB no canto inferior direito em 360, 390 e 430 px, em ~768 px e ≥ 1024 px (borda da coluna), com a
+  lista curta (na base da tela) e longa (preso ao rolar; no fim, o último item acima dele), sem cobrir a barra de
+  gestos no app instalado nem disputar com os toasts da base; o modal como painel de baixo no celular com o teclado
+  aberto (campo de 4 linhas, rodapé com "Ler com IA" visível) e como janela no desktop; os dois botões um por linha;
+  o menu Galeria/Câmera dentro do modal no Safari do iOS e no Chrome do Android; o voltar do Android (navegador e PWA)
+  fechando só o modal; o indicador do FAB (lendo e ponto); modos Claro e Escuro e movimento reduzido.
 
 ## Regras de soma (`planMerge`)
 
@@ -797,7 +839,13 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
   - `despensa-item-gallery.test.tsx`: galeria (todas as fotos, selo da capa, "Usar como capa" com 44 px, a capa na
     lista e no painel, sem galeria com uma foto) e a validade e o nome na nota na ficha;
   - `responsive-panel.test.tsx` (`ResponsivePanel` e `ConfirmDialog` com `touch`);
-  - `despensa-composer.test.tsx`: envio fechado só com "Adicionar produto" e "Enviar nota" (44 px, largura dividida),
+  - `despensa-composer-modal.test.tsx` (FOM-12): a tela sem o envio (cabeçalho, lista e o FAB no dock), as classes do
+    dock, o modal com os dois botões um por linha, fechar por X/Esc sem perder o texto nem a busca e com o foco no
+    FAB, recolher ao fechar sem conteúdo, fotos subindo com o modal fechado, o voltar do aparelho, lendo/erro/gravado
+    direto/conferência com o modal aberto, a etapa saindo fechando o modal, o rascunho carregado com o ponto no FAB e
+    o envio que não carrega; `despensa-submission-fab.test.ts` (`submissionFabState`, `closeAfterRead`);
+    `hooks/useCloseOnBack.test.tsx`;
+  - `despensa-composer.test.tsx`: envio fechado só com "Adicionar produto" e "Enviar nota" (44 px, um por linha),
     Galeria e Câmera nativa (`capture="environment"`, sem `getUserMedia`) nos dois, o outro tipo bloqueado com o aviso,
     seções por tipo, expandido e retomado, percentual, os códigos lidos indo no upload da foto de produto e o lote
     acima do teto (sobem 8, aviso das que ficaram de fora, remover habilitado no teto);
