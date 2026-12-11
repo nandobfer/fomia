@@ -40,8 +40,9 @@ const itemRoute = await import("@/app/api/despensa/itens/[id]/route")
 const listRoute = await import("@/app/api/despensa/itens/route")
 const photoRoute = await import("@/app/api/despensa/itens/[id]/fotos/[fotoId]/route")
 const submissionPhotoRoute = await import("@/app/api/despensa/envio/fotos/[fotoId]/route")
-const addRoute = await import("@/app/api/despensa/itens/[id]/adicionar/route")
-const scannedRoute = await import("@/app/api/despensa/envio/escaneado/route")
+const coverRoute = await import("@/app/api/despensa/itens/[id]/capa/route")
+const deparaReadRoute = await import("@/app/api/despensa/envio/depara/ler/route")
+const deparaConcludeRoute = await import("@/app/api/despensa/envio/depara/concluir/route")
 
 const seed = (userId: string, nome: string, categorias: string[] = []) =>
     items.seed({ userId: new Types.ObjectId(userId), nome, nomeNormalizado: nome.toLowerCase(), quantidade: 1, embalagem: "pacote", conteudoValor: 1, conteudoUnidade: "kg", categorias, categoriasNormalizadas: categorias.map((value) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()), versao: 0, marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], fotos: [{ id: "f1", key: `despensa/${userId}/itens/x/f1.jpg`, mediaType: "image/jpeg" }] })
@@ -78,20 +79,52 @@ describe("privacidade da despensa", () => {
         expect(deleteFile).not.toHaveBeenCalled()
     })
 
-    it("escaneador: código de outra conta não aparece, somar e descartar o produto de outra pessoa não alcançam nada", async () => {
+    it("código de outra conta não aparece e a capa do item de outra pessoa não muda (404)", async () => {
         const other = seed(bia, "Feijão")
         other.codigoBarras = "7891000100103"
+        other.fotos = [
+            { id: "f1", key: "k1", mediaType: "image/jpeg", capa: true },
+            { id: "f2", key: "k2", mediaType: "image/jpeg", capa: false },
+        ]
         const list = await listRoute.GET(request("/api/despensa/itens?codigo=7891000100103"), params({}))
         expect((await list.json()).data).toEqual([])
         const id = String(other._id)
-        const add = await addRoute.POST(request(`/api/despensa/itens/${id}/adicionar`, { method: "POST", body: JSON.stringify({ embalagens: 1, codigo: "7891000100103" }) }), params({ id }))
-        expect(add.status).toBe(404)
-        expect(items.docs[0]).toMatchObject({ quantidade: 1 })
-        const envio = submissions.seed({ userId: new Types.ObjectId(bia), status: "rascunho", texto: "", fotos: [{ id: "p", key: "k", tipo: "embalagem", mediaType: "image/jpeg", nome: "", papel: "embalagem" }], propostas: [], revisao: 0, codigoEscaneado: "7891000100103" })
-        const discard = await scannedRoute.DELETE(request(`/api/despensa/envio/escaneado?id=${String(envio._id)}&revisao=0`, { method: "DELETE" }), params({}))
-        expect(discard.status).toBe(404)
-        expect(submissions.docs[0]).toMatchObject({ codigoEscaneado: "7891000100103" })
-        expect(deleteFile).not.toHaveBeenCalled()
+        const cover = await coverRoute.PUT(request(`/api/despensa/itens/${id}/capa`, { method: "PUT", body: JSON.stringify({ fotoId: "f2" }) }), params({ id }))
+        expect(cover.status).toBe(404)
+        expect((items.docs[0]!.fotos as { capa: boolean }[]).map((foto) => foto.capa)).toEqual([true, false])
+        expect(recordAudit).not.toHaveBeenCalled()
+    })
+
+    it("a dona troca a capa: só uma foto é capa, a versão sobe e a auditoria registra", async () => {
+        const own = seed(ana, "Arroz")
+        own.fotos = [
+            { id: "f1", key: "k1", mediaType: "image/jpeg" },
+            { id: "f2", key: "k2", mediaType: "image/jpeg" },
+        ]
+        const id = String(own._id)
+        const response = await coverRoute.PUT(request(`/api/despensa/itens/${id}/capa`, { method: "PUT", body: JSON.stringify({ fotoId: "f2" }) }), params({ id }))
+        expect(response.status).toBe(200)
+        expect((await response.json()).data.fotos).toEqual([
+            { id: "f1", capa: false },
+            { id: "f2", capa: true },
+        ])
+        expect(items.docs[0]).toMatchObject({ versao: 1 })
+        expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "DEFINIR_CAPA_DESPENSA", antes: { capa: "f1" }, depois: { capa: "f2" } }))
+        const missing = await coverRoute.PUT(request(`/api/despensa/itens/${id}/capa`, { method: "PUT", body: JSON.stringify({ fotoId: "nao-existe" }) }), params({ id }))
+        expect(missing.status).toBe(404)
+        expect(await missing.json()).toMatchObject({ code: "PHOTO_NOT_FOUND" })
+    })
+
+    it("depara de outra pessoa: ler e concluir respondem 404 sem mudar nada", async () => {
+        const mine = seed(ana, "Arroz")
+        const envio = submissions.seed({ userId: new Types.ObjectId(bia), status: "conferencia", modo: "nota", texto: "", fotos: [], propostas: [], linhasNota: [{ chave: "l1", descricao: "ARROZ", codigo: null, quantidadeNota: 1, unidadeNota: "UN", valor: null, item: {} }], deparaLeituras: [], revisao: 2 })
+        const body = { id: String(envio._id), revisao: 2 }
+        const readResponse = await deparaReadRoute.POST(request("/api/despensa/envio/depara/ler", { method: "POST", body: JSON.stringify({ ...body, chave: "l1" }) }), params({}))
+        expect(readResponse.status).toBe(404)
+        const conclude = await deparaConcludeRoute.POST(request("/api/despensa/envio/depara/concluir", { method: "POST", body: JSON.stringify({ ...body, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(mine._id), quantidade: 1 } }] }) }), params({}))
+        expect(conclude.status).toBe(404)
+        expect(submissions.docs[0]).toMatchObject({ revisao: 2, status: "conferencia" })
+        expect(items.docs[0]).toMatchObject({ quantidade: 1, versao: 0 })
     })
 
     it("o administrador também não alcança a despensa de outra pessoa", async () => {
