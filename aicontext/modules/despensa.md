@@ -317,7 +317,9 @@ código novo ou códigos divergentes) → **conferência** de 1 produto novo.
   em 1 dia pelo índice TTL): sem Pusher, quando a consulta deixa de devolver o envio de produto em leitura (nenhum
   envio, ou outro rascunho aberto por outra aba), lê `GET /api/despensa/envio/gravado?id=<envio>` e dá os mesmos
   avisos ("Envio concluído na despensa." quando o produto não está na lista). Sem confirmação (cancelado ou
-  descartado), nada é anunciado.
+  descartado), nada é anunciado. Se a consulta da confirmação falha (rede, 503), o envio continua pendente e a consulta
+  periódica (que segue a cada 3 s enquanto há confirmação pendente) tenta de novo; só a resposta do servidor (com ou
+  sem confirmação) encerra a espera, e o aviso sai uma vez.
 
 ## Depara da nota (FOM-10)
 
@@ -798,8 +800,8 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
   - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
   - `despensa-saved-product.test.tsx`: aviso "<nome>: +1 <embalagem> na despensa", o das fotos de fora e, sem Pusher,
     "Envio concluído na despensa." só para o envio de produto, a confirmação consultável com o produto e as fotos de
-    fora, o aviso genérico sem o produto na lista, a confirmação lida mesmo quando outra aba já abriu outro rascunho e
-    nada anunciado sem confirmação;
+    fora, o aviso genérico sem o produto na lista, a confirmação lida mesmo quando outra aba já abriu outro rascunho, a
+    consulta que falha (503) tentada de novo até avisar uma vez e nada anunciado sem confirmação;
   - `despensa-depara.test.tsx`: depara aberto já preenchido, seletor com capa e nome filtrando por nome e código,
     Concluir bloqueado até tudo decidido, Ignorar/Desfazer, escolhas que sobrevivem a recarregar, produto novo (foto,
     `itemNota` no upload, lendo → pronto, "Nome na nota" no editor, concluir com o item novo), o código já cadastrado

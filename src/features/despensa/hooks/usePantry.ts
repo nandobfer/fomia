@@ -55,13 +55,16 @@ export function usePantryAgentAvailability() {
     return useQuery({ queryKey: pantryKeys.availability, queryFn: async () => unwrapApi((await api.get<ApiResponse<PantryAgentAvailabilityDto>>("/despensa/agente/disponibilidade")).data) })
 }
 
-/** Confirmação do gravado direto (sem Pusher); falha de rede vira `null` (o aviso genérico ainda sai). */
-async function fetchSaveReceipt(id: string): Promise<PantrySubmissionEventDto | null> {
+/**
+ * Confirmação do gravado direto (sem Pusher). Distingue a resposta do servidor (`ok`, com ou sem confirmação) da falha
+ * da consulta (rede, 503): só a resposta encerra a espera; a falha deixa o envio pendente para tentar de novo.
+ */
+async function fetchSaveReceipt(id: string): Promise<{ ok: true; receipt: PantrySubmissionEventDto | null } | { ok: false }> {
     try {
         const response = (await api.get<ApiResponse<PantrySubmissionEventDto | null>>("/despensa/envio/gravado", { params: { id } })).data
-        return response.success ? (response.data ?? null) : null
+        return response.success ? { ok: true, receipt: response.data ?? null } : { ok: false }
     } catch {
-        return null
+        return { ok: false }
     }
 }
 
@@ -97,6 +100,36 @@ export async function announceSavedProduct(queryClient: QueryClient, event: Pant
 
 /** Envios cujo "gravado" já foi avisado (o Pusher e a consulta não avisam duas vezes). */
 const announced = new Set<string>()
+/** Envios de produto que saíram da tela e ainda esperam a resposta da confirmação (por QueryClient). */
+const pendingReceipts = new WeakMap<QueryClient, Set<string>>()
+const pendingOf = (queryClient: QueryClient) => {
+    let pending = pendingReceipts.get(queryClient)
+    if (!pending) {
+        pending = new Set()
+        pendingReceipts.set(queryClient, pending)
+    }
+    return pending
+}
+
+/**
+ * Consulta a confirmação de cada envio pendente. Com confirmação: avisa (e relê a lista). Resposta sem confirmação
+ * (cancelado, descartado): sai da espera em silêncio. Falha da consulta: continua pendente para a próxima.
+ */
+async function settlePendingReceipts(queryClient: QueryClient): Promise<void> {
+    const pending = pendingOf(queryClient)
+    for (const id of [...pending]) {
+        if (announced.has(id)) {
+            pending.delete(id)
+            continue
+        }
+        const result = await fetchSaveReceipt(id)
+        if (!result.ok) continue
+        pending.delete(id)
+        if (!result.receipt || announced.has(id)) continue
+        announced.add(id)
+        void announceSavedProduct(queryClient, result.receipt)
+    }
+}
 /** Leitura em andamento: o envio inteiro ou o produto novo de um item da nota. */
 const isReading = (data: PantrySubmissionDto | null | undefined) => data?.status === "processando" || Boolean(data?.deparaLeituras?.some((row) => row.status === "processando"))
 
@@ -132,15 +165,13 @@ export function usePantrySubmission(userId: string) {
             const data = await fetchOrderedSubmission(queryClient)
             // Leitura de produto que saiu da tela (o GET não devolve mais ESSE envio: nenhum, ou outro rascunho aberto
             // por outra aba): pode ter sido gravada direto. Só a confirmação consultável desse envio (produto, embalagens
-            // e fotos que não entraram) dispara o aviso; sem ela (cancelado, descartado), nada é anunciado.
-            if (before?.status === "processando" && before.modo === "produto" && data?.id !== before.id && !announced.has(before.id)) {
-                announced.add(before.id)
-                const receipt = await fetchSaveReceipt(before.id)
-                if (receipt) void announceSavedProduct(queryClient, receipt)
-            }
+            // e fotos que não entraram) dispara o aviso; sem ela (cancelado, descartado), nada é anunciado. Se a
+            // consulta falha, o envio fica pendente e a consulta periódica tenta de novo.
+            if (before?.status === "processando" && before.modo === "produto" && data?.id !== before.id && !announced.has(before.id)) pendingOf(queryClient).add(before.id)
+            await settlePendingReceipts(queryClient)
             return data
         },
-        refetchInterval: (query) => (isReading(query.state.data) ? (realtime ? SUBMISSION_POLL_MS * 5 : SUBMISSION_POLL_MS) : false),
+        refetchInterval: (query) => (isReading(query.state.data) || pendingOf(queryClient).size > 0 ? (realtime ? SUBMISSION_POLL_MS * 5 : SUBMISSION_POLL_MS) : false),
     })
 }
 

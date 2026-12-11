@@ -26,9 +26,11 @@ export interface FakeApiState {
     deparaReadResponse: PantrySubmissionDto | null
     /** Resposta do `GET /despensa/envio/gravado` (a confirmação do gravado direto, sem Pusher). */
     saveReceipt: PantrySubmissionEventDto | null
+    /** Quantas consultas seguidas da confirmação falham (503) antes de responder. */
+    saveReceiptFailures: number
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null, saveReceiptFailures: 0 }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
@@ -50,7 +52,13 @@ function replaceItemPhotos(id: string, change: (fotos: string[]) => string[]): P
 export const fakeApi = {
     get: vi.fn(async (url: string, config?: { params?: Record<string, unknown> }) => {
         fakeApiState.calls.push({ method: "get", url, ...(config?.params ? { body: config.params } : {}) })
-        if (url === "/despensa/envio/gravado") return ok(fakeApiState.saveReceipt)
+        if (url === "/despensa/envio/gravado") {
+            if (fakeApiState.saveReceiptFailures > 0) {
+                fakeApiState.saveReceiptFailures -= 1
+                throw Object.assign(new Error("503"), { isAxiosError: true, response: { status: 503, data: { success: false, error: "Indisponível" } } })
+            }
+            return ok(fakeApiState.saveReceipt)
+        }
         if (url.startsWith("/despensa/envio")) {
             if (fakeApiState.failSubmission) throw new Error("Rede fora")
             return ok(fakeApiState.submission)
@@ -120,7 +128,7 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null, saveReceiptFailures: 0 })
 }
 
 export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {

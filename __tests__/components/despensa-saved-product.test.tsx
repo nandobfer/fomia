@@ -75,6 +75,35 @@ describe("produto gravado direto", () => {
         expect(fakeApiState.calls).toContainEqual({ method: "get", url: "/despensa/envio/gravado", body: { id: "s5" } })
     })
 
+    it("a consulta da confirmação falha (503) com outro rascunho aberto: tenta de novo e avisa quando responde", async () => {
+        const arroz = pantryItem({ id: "arroz", nome: "Arroz Tio João", embalagem: "pacote" })
+        fakeApiState.items = [arroz]
+        fakeApiState.submission = submissionDto({ id: "s8", status: "processando", modo: "produto" })
+        fakeApiState.saveReceipt = { id: "s8", status: "gravado", itemId: "arroz", embalagens: 1, fotosDescartadas: 1 }
+        fakeApiState.saveReceiptFailures = 1
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        client.setQueryData(pantryKeys.items({ busca: "", categorias: [] }), [arroz])
+        const { result } = renderHook(() => usePantrySubmission("u1"), { wrapper: ({ children }) => withQuery(children, client) })
+        await waitFor(() => expect(result.current.data?.status).toBe("processando"))
+        fakeApiState.submission = submissionDto({ id: "s9", status: "rascunho", revisao: 0 })
+        await result.current.refetch()
+        expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(1)
+        expect(toast.warning).not.toHaveBeenCalled()
+        // Com a confirmação pendente, a consulta periódica continua (o rascunho novo, sozinho, não a manteria).
+        const query = client.getQueryCache().find({ queryKey: pantryKeys.submission })!
+        const interval = query.observers[0]!.options.refetchInterval as (q: typeof query) => number | false
+        expect(interval(query)).toBeGreaterThan(0)
+        // A rede voltou: a próxima consulta avisa.
+        await result.current.refetch()
+        await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas."))
+        expect(toast.success).toHaveBeenCalledWith("Arroz Tio João: +1 pacote na despensa")
+        expect(interval(query)).toBe(false)
+        // Avisado uma vez só: consultas seguintes não pedem de novo.
+        await result.current.refetch()
+        expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(2)
+        expect(toast.success).toHaveBeenCalledTimes(1)
+    })
+
     it("envio de produto que some sem confirmação (cancelado em outra aba): nada é anunciado", async () => {
         fakeApiState.submission = submissionDto({ id: "s7", status: "processando", modo: "produto" })
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
