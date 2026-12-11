@@ -20,9 +20,11 @@ export interface FakeApiState {
     cameraVision: { model: string } | null
     /** Erro das rotas de foto do item (`POST`/`DELETE /despensa/itens/{id}/fotos`); `null` = respondem bem. */
     itemPhotoError: unknown
+    /** Segura a leitura da lista (`GET /despensa/itens`) até o teste liberar. */
+    listGate: Promise<void>
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null, itemPhotoError: null }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null, itemPhotoError: null, listGate: Promise.resolve() }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
@@ -46,7 +48,10 @@ export const fakeApi = {
             const codigo = new URLSearchParams(url.split("?")[1]).get("codigo")
             return ok(fakeApiState.items.filter((item) => item.codigoBarras === codigo))
         }
-        if (url.startsWith("/despensa/itens")) return ok(fakeApiState.items)
+        if (url.startsWith("/despensa/itens")) {
+            await fakeApiState.listGate
+            return ok(fakeApiState.items)
+        }
         if (url.startsWith("/despensa/categorias")) return ok(fakeApiState.categories)
         if (url === "/despensa/camera") return ok({ vision: fakeApiState.cameraVision })
         throw new Error(`GET ${url} sem resposta no teste`)
@@ -93,7 +98,7 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null, itemPhotoError: null })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), cameraVision: null, itemPhotoError: null, listGate: Promise.resolve() })
 }
 
 export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {

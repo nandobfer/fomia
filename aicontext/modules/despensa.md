@@ -616,7 +616,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   - A foto escolhida vai para `POST /api/despensa/itens/{id}/fotos` e entra **na frente** (`fotos[0]`, a capa); as
     anteriores continuam guardadas. Remover apaga a capa (a próxima vira a capa; sem nenhuma, volta o ícone). O
     painel aberto mostra o item devolvido na hora (`onItemChange` no `PantryList`, sem trocar a sessão do painel: a
-    quantidade em edição fica) e a lista é relida. Avisos "Foto atualizada" e "Foto removida".
+    quantidade em edição fica) e a lista é relida. Antes de reler, o item devolvido já entra nas listas em cache
+    (`setQueriesData`): um painel aberto entre a resposta e a releitura copia a linha com a capa nova. Avisos "Foto
+    atualizada" e "Foto removida".
   - O `onItemChange` do envio fica nas opções da mutation (chave `pantryItemPhotoMutationKey`), não no `mutate`:
     fechar o painel no meio do envio e reabrir o item mostra o envio em andamento (`useMutationState` pelo id do
     item: indicador por cima da capa e botão desativado) e a capa nova chega ao painel reaberto.
@@ -629,9 +631,14 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     já tinha saído) só avisa.
   - No servidor, a foto nova e a remoção sobem a `versao` do item (um salvamento da conferência que somava sobre a
     versão lida refaz o plano e não perde a foto); a chave segue `itemPhotoKey` (`…/itens/<itemId>/<fotoId>-<token>.<ext>`).
-    A chave é **reservada** na lixeira antes do upload (`reservePhotoKey`, com `liberarEm` = agora + 1 h) e a reserva
-    sai na MESMA transação que grava a foto no item: se o banco falha depois do upload (resultado incerto), a chave
-    continua registrada e a rotina diária a apaga depois do prazo; uma foto gravada nunca fica na lixeira. Falha no
+    A chave é **reservada** na lixeira antes do upload (`reservePhotoKey`, com `liberarEm` = agora + 1 h e o token
+    `reserva` do envio) e a reserva sai na MESMA transação que grava a foto no item, só se ainda for daquele envio: se
+    o banco falha depois do upload (resultado incerto), a chave continua registrada e a rotina diária a apaga depois do
+    prazo; uma foto gravada nunca fica na lixeira. A limpeza **reivindica** cada reserva (zera o token numa escrita
+    condicionada ao token lido) antes de apagar o objeto: se o envio já gravou a capa, a reivindicação falha e nada
+    é apagado; se a rotina reivindicou primeiro (upload além do prazo), a capa não é gravada e o envio responde 409
+    `PHOTO_UPLOAD_EXPIRED` ("A foto demorou demais para subir. Tente de novo."). Falha do Storage na limpeza deixa a
+    linha (já reivindicada) para a próxima rodada. Falha no
     upload ou item removido no meio (gravação recusada, 404) apaga a foto na hora. A remoção registra a chave na
     lixeira na mesma transação e depois apaga do Storage. Auditoria `ADICIONAR_FOTO_DESPENSA` e
     `REMOVER_FOTO_DESPENSA` só com a contagem de fotos antes e depois.
@@ -969,7 +976,9 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-permission.test.ts`: migração única e seed;
   - `despensa-item-photos.test.ts`: foto do item (capa nova na frente, `versao`, chave, reserva tirada ao gravar,
     auditoria só com contagens, triagem 400 sem Storage, HEIC recusado, item removido no meio apagando a foto, banco
-    falhando depois do upload com a reserva apagada só depois do prazo, falha no upload, remover pela lixeira, única
+    falhando depois do upload com a reserva apagada só depois do prazo, a disputa entre a rotina e o envio nos dois
+    sentidos (rotina primeiro: 409 sem capa; envio primeiro: nada apagado) e o Storage falhando na limpeza, falha no
+    upload, remover pela lixeira, única
     foto, `PHOTO_NOT_FOUND`, item de outra pessoa 404 e as rotas sem `pantry.use` 403);
   - `despensa-camera-vision-settings.test.ts`: padrão, gravação pela central, desligado, modelo inválido e as
     permissões das duas rotas.
@@ -1010,7 +1019,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `photo-picker.test.tsx` (inclui `usePhotoInputs`, a Galeria de um arquivo só com `multiple: false` e o percentual);
   - `despensa-item-photo.test.tsx`: foto do item no painel (menu com e sem foto, capa nova na hora saindo do ícone,
     cancelar sem envio, HEIC recusado antes do envio, falha com "Tentar de novo" dentro do painel reenviando o mesmo
-    arquivo, painel fechado e reaberto no meio do envio recebendo a capa nova, indicador e bloqueio de segundo envio, remover
+    arquivo, painel fechado e reaberto no meio do envio recebendo a capa nova, painel reaberto depois da resposta com a
+    releitura da lista pendente já com a capa nova, indicador e bloqueio de segundo envio, remover
     com confirmação até voltar ao ícone, 404 do item fechando o painel e `PHOTO_NOT_FOUND` só avisando);
   - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no
     canto com a área segura), barras que não recebem toques fora dos botões (nem os botões durante a saída), mira,

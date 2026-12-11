@@ -105,6 +105,55 @@ describe("foto do item salvo", () => {
         expect(trash.docs).toHaveLength(0)
     })
 
+    it("rotina x envio: a rotina reivindica a reserva vencida no meio do upload, apaga o objeto e a capa não é gravada (409)", async () => {
+        const item = seed(ana, [photo("capa")])
+        const now = new Date("2026-12-11T12:00:00Z")
+        const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
+        // O upload passa do prazo: a rotina roda enquanto ele ainda não terminou.
+        uploadFile.mockImplementationOnce(async () => {
+            await flushPhotoDeletion(undefined, new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS))
+        })
+        await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toMatchObject({ status: 409, code: "PHOTO_UPLOAD_EXPIRED" })
+        const key = (uploadFile.mock.calls[0] as unknown as [string])[0]
+        expect(deleteFile).toHaveBeenCalledWith(key)
+        expect((items.docs[0] as unknown as { fotos: { id: string }[]; versao: number }).fotos.map((foto) => foto.id)).toEqual(["capa"])
+        expect((items.docs[0] as unknown as { versao: number }).versao).toBe(2)
+        expect(trash.docs).toHaveLength(0)
+        expect(recordAudit).not.toHaveBeenCalled()
+    })
+
+    it("rotina x envio: a rotina que leu a reserva antes da gravação não apaga a capa gravada depois", async () => {
+        const item = seed(ana)
+        const now = new Date("2026-12-11T12:00:00Z")
+        let stale: Record<string, unknown> | undefined
+        uploadFile.mockImplementationOnce(async () => {
+            stale = { ...trash.docs[0]! }
+        })
+        const result = await service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)
+        expect(result.fotos).toHaveLength(1)
+        // A rotina usa a cópia que leu antes da gravação (reserva vencida): a reivindicação falha e nada é apagado.
+        vi.spyOn(trash, "find").mockReturnValueOnce({ lean: async () => [stale], sort: () => ({ lean: async () => [stale] }) } as unknown as ReturnType<typeof trash.find>)
+        const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
+        const summary = await flushPhotoDeletion(undefined, new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS))
+        expect(summary).toEqual({ apagadas: 0, pendentes: 0 })
+        expect(deleteFile).not.toHaveBeenCalled()
+    })
+
+    it("rotina que reivindicou a reserva mas o Storage falhou: a linha fica para a próxima tentativa", async () => {
+        const item = seed(ana)
+        const now = new Date("2026-12-11T12:00:00Z")
+        const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
+        const later = new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS)
+        uploadFile.mockImplementationOnce(async () => {
+            deleteFile.mockRejectedValueOnce(new Error("MinIO fora"))
+            await flushPhotoDeletion(undefined, later)
+        })
+        await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toMatchObject({ status: 409 })
+        expect(trash.docs).toHaveLength(1)
+        expect(await flushPhotoDeletion(undefined, later)).toEqual({ apagadas: 1, pendentes: 0 })
+        expect(trash.docs).toHaveLength(0)
+    })
+
     it("falha no envio ao Storage: nada fica no item nem na lixeira", async () => {
         const item = seed(ana)
         uploadFile.mockImplementationOnce(async () => {

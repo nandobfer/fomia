@@ -158,9 +158,11 @@ export const ITEM_PHOTO_RESERVATION_MS = 60 * 60 * 1000
  * formatos que o navegador mostra (`PANTRY_ITEM_PHOTO_MIME_TYPES`: uma capa HEIC viraria o ícone); sobe a `versao`,
  * então um salvamento da conferência que somava sobre a versão lida refaz o plano e não perde a foto.
  *
- * A chave é reservada na lixeira ANTES do upload e a reserva sai na mesma transação que grava a foto no item: se o
- * banco falhar depois do upload, a chave continua registrada (a rotina a apaga depois do prazo), e uma foto gravada nunca
- * fica na lixeira. Item de outra pessoa ou removido no meio do envio: 404 e a foto enviada é apagada na hora.
+ * A chave é reservada na lixeira ANTES do upload (com o token `reserva` deste envio) e a reserva sai na mesma transação
+ * que grava a foto no item, só se ainda for deste envio: se o banco falhar depois do upload, a chave continua registrada
+ * (a rotina a apaga depois do prazo); se a rotina já reivindicou a reserva (upload além do prazo), a capa não é
+ * gravada (409 `PHOTO_UPLOAD_EXPIRED`) — uma foto gravada nunca é apagada pela rotina. Item de outra pessoa ou
+ * removido no meio do envio: 404 e a foto enviada é apagada na hora.
  */
 export async function addPantryItemPhoto(userId: string, id: string, file: File, now = new Date()): Promise<PantryItemDto> {
     validatePhoto(file, PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES.itemPhotoInvalidType)
@@ -172,7 +174,8 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
     if (!before) throw notFound()
     const fotoId = randomUUID()
     const foto: IPantryPhoto = { id: fotoId, key: itemPhotoKey(userId, id, fotoId, file.type, randomUUID().slice(0, 8)), mediaType: file.type }
-    await reservePhotoKey(userId, foto.key, new Date(now.getTime() + ITEM_PHOTO_RESERVATION_MS))
+    const reserva = randomUUID()
+    await reservePhotoKey(userId, foto.key, reserva, new Date(now.getTime() + ITEM_PHOTO_RESERVATION_MS))
     try {
         await uploadFile(foto.key, new Uint8Array(await file.arrayBuffer()), file.type)
     } catch (error) {
@@ -182,9 +185,11 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
     let after: IPantryItem
     try {
         after = await withTransaction(async (session) => {
+            // A reserva ainda é deste envio? Se a limpeza a reivindicou (upload passou do prazo), o objeto vai ser apagado:
+            // a capa não é gravada.
+            if (!(await releasePhotoReservation(foto.key, reserva, session))) throw new DomainError(409, "A foto demorou demais para subir. Tente de novo.", "PHOTO_UPLOAD_EXPIRED")
             const row = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $push: { fotos: { $each: [foto], $position: 0 } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
             if (!row) throw notFound()
-            await releasePhotoReservation(foto.key, session)
             return row
         })
     } catch (error) {

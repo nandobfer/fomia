@@ -162,6 +162,22 @@ describe("Foto do item no painel", () => {
         expect(photoPosts()).toHaveLength(1)
     })
 
+    it("reabrir o item depois da resposta do envio, com a releitura da lista ainda pendente, já mostra a capa nova", async () => {
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa"] })]
+        await openItem()
+        let releaseList = () => undefined as void
+        fakeApiState.listGate = new Promise<void>((resolve) => (releaseList = resolve))
+        pick([jpg()])
+        await waitFor(() => expect(coverSrc()).toMatch(/\/fotos\/nova-/))
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fechar" }))
+        await waitFor(() => expect(screen.queryByTestId("pantry-item-photo")).toBeNull())
+        fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
+        await screen.findByTestId("pantry-item-photo")
+        expect(coverSrc()).toMatch(/\/fotos\/nova-/)
+        await act(async () => releaseList())
+        expect(coverSrc()).toMatch(/\/fotos\/nova-/)
+    })
+
     it("Remover foto pede confirmação e a próxima foto vira a capa", async () => {
         fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa", "outra"] })]
         await openItem()

@@ -315,6 +315,14 @@ export function useDiscardScannedProduct() {
     })
 }
 
+/**
+ * Grava o item devolvido nas listas em cache ANTES de reler: um painel aberto entre a resposta e a releitura copia a
+ * linha já com a capa nova (o painel guarda uma cópia do item e não acompanha a lista).
+ */
+function setItemInLists(queryClient: QueryClient, item: PantryItemDto) {
+    queryClient.setQueriesData<PantryItemDto[]>({ queryKey: pantryKeys.itemsRoot }, (rows) => (Array.isArray(rows) ? rows.map((row) => (row.id === item.id ? item : row)) : rows))
+}
+
 /** Chave das mutations de foto do item: um painel reaberto acha o envio ainda em andamento do mesmo item. */
 export const pantryItemPhotoMutationKey = ["despensa", "item-foto"] as const
 
@@ -337,6 +345,7 @@ export function useAddPantryItemPhoto(options: { onItemChange?: (item: PantryIte
         },
         onSuccess: (item) => {
             toast.success("Foto atualizada")
+            setItemInLists(queryClient, item)
             options.onItemChange?.(item)
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
         },
@@ -348,8 +357,9 @@ export function useRemovePantryItemPhoto() {
     const queryClient = useQueryClient()
     return useMutation({
         mutationFn: async ({ id, fotoId }: { id: string; fotoId: string }) => unwrapApi((await api.delete<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/fotos/${fotoId}`)).data),
-        onSuccess: () => {
+        onSuccess: (item) => {
             toast.success("Foto removida")
+            setItemInLists(queryClient, item)
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
         },
     })

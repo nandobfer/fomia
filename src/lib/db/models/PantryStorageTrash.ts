@@ -14,6 +14,8 @@ export interface IPantryStorageTrash {
      * transação que grava a foto no item; se a gravação não acontece, a chave órfã é apagada depois do prazo.
      */
     liberarEm?: Date | null
+    /** Token do envio dono da reserva; a limpeza o zera ao reivindicar a linha antes de apagar o objeto. */
+    reserva?: string | null
     createdAt: Date
     updatedAt: Date
 }
@@ -24,6 +26,7 @@ const PantryStorageTrashSchema = new Schema<IPantryStorageTrash>(
         userId: { type: String, required: true },
         tentativas: { type: Number, default: 0 },
         liberarEm: { type: Date, default: null },
+        reserva: { type: String, default: null },
     },
     { collection: "pantry_storage_trash", timestamps: true },
 )
