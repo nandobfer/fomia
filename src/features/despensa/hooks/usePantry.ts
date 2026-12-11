@@ -60,11 +60,23 @@ export function usePantryAgentAvailability() {
  * da consulta (rede, 503): só a resposta encerra a espera; a falha deixa o envio pendente para tentar de novo.
  */
 async function fetchSaveReceipt(id: string): Promise<{ ok: true; receipt: PantrySubmissionEventDto | null } | { ok: false }> {
+    // Prazo próprio: uma conexão que não responde vira falha (e libera a próxima tentativa), em vez de prender o envio.
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const expired = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            controller.abort()
+            reject(new Error("Tempo esgotado"))
+        }, SAVE_RECEIPT_TIMEOUT_MS)
+    })
     try {
-        const response = (await api.get<ApiResponse<PantrySubmissionEventDto | null>>("/despensa/envio/gravado", { params: { id } })).data
+        const request = api.get<ApiResponse<PantrySubmissionEventDto | null>>("/despensa/envio/gravado", { params: { id }, signal: controller.signal, timeout: SAVE_RECEIPT_TIMEOUT_MS })
+        const response = (await Promise.race([request, expired])).data
         return response.success ? { ok: true, receipt: response.data ?? null } : { ok: false }
     } catch {
         return { ok: false }
+    } finally {
+        clearTimeout(timer)
     }
 }
 
@@ -110,6 +122,9 @@ const pendingOf = (queryClient: QueryClient) => {
     }
     return pending
 }
+
+/** Prazo da consulta da confirmação: passado, conta como falha e o envio continua pendente para a próxima. */
+export const SAVE_RECEIPT_TIMEOUT_MS = 10_000
 
 /** Confirmações sendo consultadas agora (uma consulta por envio de cada vez). */
 const inFlightReceipts = new Set<string>()

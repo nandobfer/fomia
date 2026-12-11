@@ -319,7 +319,9 @@ código novo ou códigos divergentes) → **conferência** de 1 produto novo.
   avisos ("Envio concluído na despensa." quando o produto não está na lista). Sem confirmação (cancelado ou
   descartado), nada é anunciado. Se a consulta da confirmação falha (rede, 503), o envio continua pendente e a consulta
   periódica (que segue a cada 3 s enquanto há confirmação pendente) tenta de novo; só a resposta do servidor (com ou
-  sem confirmação) encerra a espera, e o aviso sai uma vez. A confirmação é consultada por fora da consulta do envio,
+  sem confirmação) encerra a espera, e o aviso sai uma vez. A consulta da confirmação tem prazo de 10 s
+  (`SAVE_RECEIPT_TIMEOUT_MS`, cancelada por `AbortController`): uma conexão que não responde conta como falha e libera
+  a próxima tentativa. A confirmação é consultada por fora da consulta do envio,
   que publica o rascunho na hora: uma foto gravada enquanto a confirmação demora nunca é desfeita por uma leitura
   antiga.
 
@@ -804,7 +806,8 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
     "Envio concluído na despensa." só para o envio de produto, a confirmação consultável com o produto e as fotos de
     fora, o aviso genérico sem o produto na lista, a confirmação lida mesmo quando outra aba já abriu outro rascunho, a
     consulta que falha (503) tentada de novo até avisar uma vez, a confirmação demorando sem atrasar o envio (a foto
-    gravada nesse meio e a revisão nova continuam na tela) e nada anunciado sem confirmação;
+    gravada nesse meio e a revisão nova continuam na tela), a consulta que nunca responde expirando e liberando a
+    próxima (que avisa sem mexer no rascunho) e nada anunciado sem confirmação;
   - `despensa-depara.test.tsx`: depara aberto já preenchido, seletor com capa e nome filtrando por nome e código,
     Concluir bloqueado até tudo decidido, Ignorar/Desfazer, escolhas que sobrevivem a recarregar, produto novo (foto,
     `itemNota` no upload, lendo → pronto, "Nome na nota" no editor, concluir com o item novo), o código já cadastrado

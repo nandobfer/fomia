@@ -11,7 +11,7 @@ vi.mock("sonner", () => ({ toast, Toaster: () => null }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
 
-const { announceSavedProduct, pantryKeys, useAddPantryPhoto, usePantrySubmission } = await import("@/features/despensa/hooks/usePantry")
+const { SAVE_RECEIPT_TIMEOUT_MS, announceSavedProduct, pantryKeys, useAddPantryPhoto, usePantrySubmission } = await import("@/features/despensa/hooks/usePantry")
 
 /** "Adicionar produto" gravado direto: o aviso com o nome e a embalagem, e o aviso das fotos que passaram do teto. */
 describe("produto gravado direto", () => {
@@ -134,6 +134,39 @@ describe("produto gravado direto", () => {
         await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas."))
         expect(result.current.envio.data).toMatchObject({ id: "s11", revisao: 1, fotos: [expect.objectContaining({ id: "f1" })] })
         expect(client.getQueryData(pantryKeys.submission)).toMatchObject({ revisao: 1 })
+    })
+
+    it("consulta da confirmação que nunca responde expira e libera a próxima, que avisa sem mexer no rascunho", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        try {
+            const arroz = pantryItem({ id: "arroz", nome: "Arroz Tio João", embalagem: "pacote" })
+            fakeApiState.items = [arroz]
+            fakeApiState.submission = submissionDto({ id: "s12", status: "processando", modo: "produto" })
+            fakeApiState.saveReceipt = { id: "s12", status: "gravado", itemId: "arroz", embalagens: 1, fotosDescartadas: 1 }
+            // A primeira consulta da confirmação fica com a conexão aberta, sem resposta.
+            fakeApiState.saveReceiptGate = new Promise(() => undefined)
+            const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+            client.setQueryData(pantryKeys.items({ busca: "", categorias: [] }), [arroz])
+            const { result } = renderHook(() => usePantrySubmission("u1"), { wrapper: ({ children }) => withQuery(children, client) })
+            await waitFor(() => expect(result.current.data?.status).toBe("processando"))
+            const rascunho = submissionDto({ id: "s13", status: "rascunho", revisao: 2, texto: "arroz" })
+            fakeApiState.submission = rascunho
+            await act(async () => void (await result.current.refetch()))
+            await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(1))
+            // Antes do prazo, a próxima consulta do envio não abre outra (a primeira ainda está em curso).
+            await act(async () => void (await result.current.refetch()))
+            expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(1)
+            // Passado o prazo, a trava sai; a API voltou: a próxima consulta busca de novo e avisa.
+            fakeApiState.saveReceiptGate = Promise.resolve()
+            await act(async () => void vi.advanceTimersByTime(SAVE_RECEIPT_TIMEOUT_MS + 1))
+            await act(async () => void (await result.current.refetch()))
+            await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas."))
+            expect(toast.success).toHaveBeenCalledWith("Arroz Tio João: +1 pacote na despensa")
+            expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(2)
+            expect(client.getQueryData(pantryKeys.submission)).toEqual(rascunho)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it("envio de produto que some sem confirmação (cancelado em outra aba): nada é anunciado", async () => {
