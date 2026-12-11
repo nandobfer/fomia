@@ -1,16 +1,15 @@
 /**
  * @vitest-environment happy-dom
  */
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import { CLOSE_ON_BACK_BASE_KEY, CLOSE_ON_BACK_KEY, useCloseOnBack } from "@/hooks/useCloseOnBack"
+import * as history from "../helpers/history"
 
-/** O navegador volta UMA entrada: para a de baixo, que o hook marcou ao abrir. */
-const backToBase = () => {
-    const token = (window.history.state as Record<string, unknown>)[CLOSE_ON_BACK_KEY]
-    window.history.replaceState({ __NA: true, [CLOSE_ON_BACK_BASE_KEY]: token }, "", window.location.href)
-    window.dispatchEvent(new PopStateEvent("popstate"))
-}
+/** Gravação dos `replaceState` do teste atual (a marca da entrada de baixo vem do hook, não do teste). */
+let replaced: ReturnType<typeof history.recordReplaceState>
+/** O navegador volta UMA entrada: para a de baixo, como o hook a gravou. */
+const backToBase = () => history.backToBase(replaced)
 
 const marked = () => {
     const state: unknown = window.history.state
@@ -18,6 +17,9 @@ const marked = () => {
 }
 
 describe("useCloseOnBack", () => {
+    beforeEach(() => {
+        replaced = history.recordReplaceState()
+    })
     afterEach(() => {
         cleanup()
         vi.restoreAllMocks()
@@ -33,6 +35,10 @@ describe("useCloseOnBack", () => {
         expect(state).toMatchObject({ __NA: true })
         expect(state).not.toHaveProperty(CLOSE_ON_BACK_BASE_KEY)
         expect(marked()).toBe(true)
+        // A entrada de baixo (a atual antes de empilhar) recebeu a marca com o MESMO token da entrada do modal.
+        const base = replaced.mock.calls.at(-1)![0] as Record<string, unknown>
+        expect(base).toMatchObject({ __NA: true, [CLOSE_ON_BACK_BASE_KEY]: (state as Record<string, unknown>)[CLOSE_ON_BACK_KEY] })
+        expect(base).not.toHaveProperty(CLOSE_ON_BACK_KEY)
         expect(url).toBe(window.location.href)
     })
 
@@ -58,6 +64,7 @@ describe("useCloseOnBack", () => {
     })
 
     it("onClose que devolve false (camada interna tratou o voltar) mantém o modal e empilha a entrada de novo", async () => {
+        window.history.replaceState({ __NA: true }, "", window.location.href)
         const onClose = vi.fn(() => false)
         const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
         const { rerender } = renderHook(({ open }) => useCloseOnBack(open, onClose), { initialProps: { open: true } })
@@ -79,7 +86,7 @@ describe("useCloseOnBack", () => {
         renderHook(() => useCloseOnBack(true, onClose))
         await waitFor(() => expect(marked()).toBe(true))
         const push = vi.spyOn(window.history, "pushState")
-        const replace = vi.spyOn(window.history, "replaceState")
+        const replacesBefore = replaced.mock.calls.length
         act(() => {
             window.history.replaceState({ __NA: true, rota: "/" }, "", window.location.href)
             window.dispatchEvent(new PopStateEvent("popstate"))
@@ -87,7 +94,7 @@ describe("useCloseOnBack", () => {
         expect(onClose).toHaveBeenCalledTimes(1)
         expect(push).not.toHaveBeenCalled()
         // Só a troca do próprio teste (que simula o destino).
-        expect(replace).toHaveBeenCalledTimes(1)
+        expect(replaced.mock.calls.length).toBe(replacesBefore + 1)
         expect(window.history.state).toEqual({ __NA: true, rota: "/" })
         expect(back).not.toHaveBeenCalled()
     })

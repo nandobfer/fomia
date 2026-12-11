@@ -16,14 +16,13 @@ vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, ac
 const { MinhaDespensaScreen } = await import("@/features/despensa/components/MinhaDespensaScreen")
 const { SUBMISSION_DOCK_CLASS } = await import("@/features/despensa/components/SubmissionDock")
 const { pantryKeys } = await import("@/features/despensa/hooks/usePantry")
-const { CLOSE_ON_BACK_BASE_KEY, CLOSE_ON_BACK_KEY } = await import("@/hooks/useCloseOnBack")
+const { CLOSE_ON_BACK_KEY } = await import("@/hooks/useCloseOnBack")
+const history = await import("../helpers/history")
 
-/** O navegador volta UMA entrada: da do modal para a de baixo, que o modal marcou ao abrir. */
-const backToBase = () => {
-    const token = (window.history.state as Record<string, unknown>)[CLOSE_ON_BACK_KEY]
-    window.history.replaceState({ [CLOSE_ON_BACK_BASE_KEY]: token }, "", window.location.href)
-    window.dispatchEvent(new PopStateEvent("popstate"))
-}
+/** Gravação dos `replaceState` do teste atual (a marca da entrada de baixo vem do hook, não do teste). */
+let replaced: ReturnType<typeof history.recordReplaceState>
+/** O navegador volta UMA entrada: da do modal para a de baixo, como o hook a gravou. */
+const backToBase = () => history.backToBase(replaced)
 /** Salto pelo menu do histórico para outra entrada (outra rota), pulando a de baixo. */
 const jumpElsewhere = () => {
     window.history.replaceState({ __NA: true, outra: "inicio" }, "", window.location.href)
@@ -53,6 +52,7 @@ const pushedByModal = (spy: ReturnType<typeof vi.spyOn>) => spy.mock.calls.filte
 describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
     beforeEach(() => {
         resetFakeApi()
+        replaced = history.recordReplaceState()
         fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 2, embalagem: "pacote", conteudoValor: 5, conteudoUnidade: "kg", categorias: ["Grãos"] })]
     })
     afterEach(() => {
