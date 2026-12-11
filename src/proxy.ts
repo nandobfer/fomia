@@ -28,8 +28,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
     "/api/openapi.json",
     "/api/docs",
     "/brand/(.*)",
-    // Arquivos de bibliotecas abertas (WASM e modelos do MediaPipe, zxing): versionados e sem dado de ninguém. Sem sessão,
-    // o 307 para o login herdaria o `Cache-Control: immutable` de `/vendor/mediapipe/*` e ficaria guardado por um ano.
+    // Arquivos de bibliotecas abertas (o WASM do zxing, que lê o código de barras nas fotos): sem dado de ninguém.
     "/vendor/(.*)",
     // App instalável (FOM-9): o celular baixa manifest, service worker, página offline e a lista de arquivos da casca
     // sem sessão. Os ícones ficam em

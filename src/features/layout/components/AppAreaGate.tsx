@@ -7,9 +7,9 @@ import { isTermsAcceptancePending } from "@/features/legal/server/current"
 import { AppRealtime } from "./AppRealtime"
 
 /**
- * Guardas da área logada, comuns à casca (`(app)`) e às telas cheias sem casca (`(tela-cheia)`, ex.: o escaneador):
- * sessão válida (senão, entrada), aceite dos termos vigentes (senão, só a tela de aceite), as permissões do Perfix
- * (`usePermissions`/`Can`) e as assinaturas de tempo real. Toda guarda nova da área logada entra AQUI, para as duas.
+ * Guardas da área logada (layout `(app)`): sessão válida (senão, entrada), aceite dos termos vigentes (senão, só a
+ * tela de aceite), as permissões do Perfix (`usePermissions`/`Can`) e as assinaturas de tempo real. Toda guarda nova da
+ * área logada entra AQUI.
  * `children` recebe as permissões (a casca filtra o menu por elas).
  */
 export async function AppAreaGate({ children }: { children: (context: { permissions: string[]; userName: string }) => ReactNode | Promise<ReactNode> }) {

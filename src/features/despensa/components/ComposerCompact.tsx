@@ -1,14 +1,11 @@
 "use client"
 
-import Link from "next/link"
-import { Package, ReceiptText, ScanBarcode } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { useId } from "react"
+import { Package, ReceiptText, type LucideIcon } from "lucide-react"
 import { Collapse } from "@/components/motion/Collapse"
 import { TextSwap } from "@/components/motion/PresenceSwap"
 import type { PhotoRejection } from "@/components/ui/photo-picker"
-import type { CameraVisionConfig } from "@/lib/camera-vision/models"
-import type { PantryPhotoKind } from "../constants"
-import { PANTRY_SCANNER_HREF } from "../scanner/routes"
+import { PANTRY_MESSAGES, type PantryPhotoKind } from "../constants"
 import { PhotoSourceMenu } from "./PhotoSourceMenu"
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
@@ -19,33 +16,41 @@ export function draftSummary({ photos, hasText, uploading }: { photos: number; h
     return parts.length ? `Rascunho: ${parts.join(" · ")}` : null
 }
 
+/** Os dois botões de foto do envio: rótulo, seção do envio expandido e o tipo da foto. */
+export const PHOTO_ACTIONS = [
+    { tipo: "embalagem", label: "Adicionar produto", section: "Produto", icon: Package },
+    { tipo: "nota", label: "Enviar nota", section: "Nota fiscal", icon: ReceiptText },
+] as const satisfies readonly { tipo: PantryPhotoKind; label: string; section: string; icon: LucideIcon }[]
+
 interface ComposerCompactProps {
     summary: string | null
     disabled: boolean
-    /** Reconhecimento da câmera (Integrações › Agentes › Câmera da foto); `null` desligado. */
-    cameraVision?: CameraVisionConfig | null
+    /** Tipo de foto que o envio aberto já tem: o outro botão fica desabilitado, com o aviso. */
+    kind: PantryPhotoKind | null
     onAdd: (files: File[], tipo: PantryPhotoKind) => void
     onReject: (file: File, reason: PhotoRejection) => void
 }
 
 /**
- * Parte de baixo do envio fechado: atalhos de foto (Galeria/Câmera), o "Escaneador" e o resumo do rascunho. No celular
- * o Escaneador fica numa linha própria (três botões em 360 px cortariam "Nota fiscal"); a partir de `sm`, na mesma
- * linha. Ele nunca fica desabilitado: produtos já cadastrados se adicionam mesmo sem o agente.
+ * Parte de baixo do envio fechado: "Adicionar produto" e "Enviar nota", lado a lado com a mesma largura e 44 px, cada um
+ * com Galeria e Câmera, e o resumo do rascunho. Um envio é de um produto ou de uma nota: com fotos de um tipo, o outro
+ * botão fica desabilitado e o aviso explica como trocar.
  */
-export function ComposerCompact({ summary, disabled, cameraVision = null, onAdd, onReject }: ComposerCompactProps) {
+export function ComposerCompact({ summary, disabled, kind, onAdd, onReject }: ComposerCompactProps) {
+    const hintId = useId()
     return (
         <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-                <PhotoSourceMenu label="Nota fiscal" section="Nota fiscal" icon={<ReceiptText className="h-4 w-4" aria-hidden />} disabled={disabled} cameraSubject="nota" cameraVision={cameraVision} onAdd={(files) => onAdd(files, "nota")} onReject={onReject} />
-                <PhotoSourceMenu label="Embalagem" section="Embalagens" icon={<Package className="h-4 w-4" aria-hidden />} disabled={disabled} cameraSubject="produto" cameraVision={cameraVision} onAdd={(files) => onAdd(files, "embalagem")} onReject={onReject} />
-                <Button asChild variant="outline" className="h-11 basis-full sm:basis-auto sm:flex-1 md:h-9">
-                    <Link href={PANTRY_SCANNER_HREF}>
-                        <ScanBarcode className="h-4 w-4" aria-hidden />
-                        <span className="truncate">Escaneador</span>
-                    </Link>
-                </Button>
+            <div className="flex gap-2">
+                {PHOTO_ACTIONS.map(({ tipo, label, section, icon: Icon }) => {
+                    const blocked = kind !== null && kind !== tipo
+                    return <PhotoSourceMenu key={tipo} label={label} section={section} icon={<Icon className="h-4 w-4" aria-hidden />} disabled={disabled || blocked} describedBy={blocked ? hintId : undefined} onAdd={(files) => onAdd(files, tipo)} onReject={onReject} />
+                })}
             </div>
+            <Collapse show={kind !== null} className="-mt-2 pt-2">
+                <p id={hintId} className="text-xs text-muted-foreground">
+                    {PANTRY_MESSAGES.kindMismatch}
+                </p>
+            </Collapse>
             <Collapse show={summary !== null} className="-mt-2 pt-2">
                 <p className="text-xs text-muted-foreground">
                     <TextSwap value={summary ?? ""} />

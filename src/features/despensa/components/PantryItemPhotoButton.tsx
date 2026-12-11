@@ -12,8 +12,8 @@ import { uploadPercent, usePhotoInputs, type PhotoRejection } from "@/components
 import { apiErrorCode, apiErrorMessage } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, photoRejectionMessage, removeItemPhotoQuestion } from "../constants"
-import { useCameraVisionSettings } from "../hooks/useCameraVisionSettings"
 import { pantryItemPhotoMutationKey, useAddPantryItemPhoto, useRemovePantryItemPhoto } from "../hooks/usePantry"
+import { coverOf } from "../photos"
 import type { PantryItemDto } from "../types"
 import { PantryItemThumbnail } from "./PantryItemThumbnail"
 
@@ -43,7 +43,6 @@ export function PantryItemPhotoButton({ item, onItemChange, onItemGone }: Pantry
     const trigger = useRef<HTMLButtonElement>(null)
     const add = useAddPantryItemPhoto({ onItemChange })
     const remove = useRemovePantryItemPhoto()
-    const cameraVision = useCameraVisionSettings()
     const [progress, setProgress] = useState<number | null>(null)
     const [confirmRemove, setConfirmRemove] = useState(false)
     /** Último envio que falhou: o aviso e o "Tentar de novo" ficam dentro do painel, alcançáveis pelo teclado. */
@@ -52,7 +51,7 @@ export function PantryItemPhotoButton({ item, onItemChange, onItemGone }: Pantry
     const sending = useRef(false)
     /** Envio deste item ainda em andamento, inclusive o começado por um painel já fechado. */
     const pendingElsewhere = useMutationState({ filters: { mutationKey: pantryItemPhotoMutationKey, status: "pending", predicate: (mutation) => (mutation.state.variables as { id?: string } | undefined)?.id === item.id } }).length > 0
-    const cover = item.fotos[0] ?? null
+    const cover = coverOf(item.fotos)?.id ?? null
     const uploading = progress !== null || pendingElsewhere
     const busy = uploading || remove.isPending
 
@@ -83,8 +82,6 @@ export function PantryItemPhotoButton({ item, onItemChange, onItemGone }: Pantry
         mimeTypes: PANTRY_ITEM_PHOTO_MIME_TYPES,
         maxBytes: PANTRY_PHOTO_MAX_BYTES,
         multiple: false,
-        cameraSubject: "produto",
-        cameraVision,
         onAdd: (files) => files[0] && upload(files[0]),
         onReject: (file: File, reason: PhotoRejection) => toast.error(photoRejectionMessage(file, reason, PANTRY_MESSAGES.itemPhotoInvalidType)),
     })
@@ -150,7 +147,7 @@ export function PantryItemPhotoButton({ item, onItemChange, onItemGone }: Pantry
                         <ImagePlus className="h-4 w-4" aria-hidden />
                         Galeria
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="min-h-11" onSelect={() => openCamera(() => trigger.current)}>
+                    <DropdownMenuItem className="min-h-11" onSelect={openCamera}>
                         <Camera className="h-4 w-4" aria-hidden />
                         Câmera
                     </DropdownMenuItem>

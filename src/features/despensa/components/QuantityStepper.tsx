@@ -15,7 +15,7 @@ interface QuantityStepperProps {
     label: string
     disabled?: boolean
     invalid?: boolean
-    /** Menor valor do − (padrão 0; o escaneador usa 1). */
+    /** Menor valor do − (padrão 0). */
     min?: number
     onChange: (value: number | null) => void
 }

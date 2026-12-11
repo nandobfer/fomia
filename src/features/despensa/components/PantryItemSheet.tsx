@@ -16,6 +16,7 @@ import { PANTRY_MESSAGES, PANTRY_PACKAGE_LABELS, removeItemQuestion } from "../c
 import { pantryKeys, useAdjustPantryQuantity, useRemovePantryItem } from "../hooks/usePantry"
 import type { PantryItemDto } from "../types"
 import { PantryItemDetails } from "./PantryItemDetails"
+import { PantryItemGallery } from "./PantryItemGallery"
 import { PantryItemPhotoButton } from "./PantryItemPhotoButton"
 import { QuantityStepper } from "./QuantityStepper"
 
@@ -29,7 +30,7 @@ interface PantryItemSheetProps {
     returnFocus?: () => HTMLElement | null
     /** O item saiu da despensa (removido aqui ou em outra aba, 404): chamado antes de fechar. */
     onRemoved?: () => void
-    /** Item devolvido depois de trocar ou remover a foto: quem abriu atualiza o painel na hora. */
+    /** Item devolvido depois de trocar, remover ou escolher a capa: quem abriu atualiza o painel na hora. */
     onItemChange?: (item: PantryItemDto) => void
 }
 
@@ -104,6 +105,7 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved, o
                     )}
                 </AnimatePresence>
             </div>
+            <PantryItemGallery item={item} onItemChange={(next) => onItemChange?.(next)} onItemGone={leaveGone} />
             <PantryItemDetails item={item} />
             <div className="flex flex-col gap-1.5">
                 <Label htmlFor={`${id}-qtd`}>Quantidade ({PANTRY_PACKAGE_LABELS[item.embalagem].plural})</Label>

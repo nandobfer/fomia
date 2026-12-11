@@ -18,6 +18,8 @@ export interface IPantryPhoto {
     id: string
     key: string
     mediaType: string
+    /** A capa do produto: com fotos, exatamente uma (`withCover`); item antigo sem a marcação vale a primeira. */
+    capa?: boolean
 }
 
 export interface IPantryNutrition {
@@ -51,6 +53,11 @@ export interface IPantryItem {
     categoriasNormalizadas: string[]
     marca: string | null
     codigoBarras: string | null
+    /** Validade lida no rótulo mais recente (`AAAA-MM-DD`). */
+    validade?: string | null
+    /** Nomes com que o produto apareceu nas notas (depara), o mais recente por último, e as formas normalizadas. */
+    nomesNota?: string[]
+    nomesNotaNormalizados?: string[]
     nutricional: IPantryNutrition
     nutricionalExtra: { nome: string; valor: number; unidade: string }[]
     fotos: IPantryPhoto[]
@@ -60,7 +67,7 @@ export interface IPantryItem {
     updatedAt: Date
 }
 
-export const PantryPhotoSchema = new Schema<IPantryPhoto>({ id: { type: String, required: true }, key: { type: String, required: true }, mediaType: { type: String, required: true } }, { _id: false })
+export const PantryPhotoSchema = new Schema<IPantryPhoto>({ id: { type: String, required: true }, key: { type: String, required: true }, mediaType: { type: String, required: true }, capa: { type: Boolean, default: false } }, { _id: false })
 
 const num = { type: Number, default: null }
 const NutritionSchema = new Schema<IPantryNutrition>(
@@ -94,6 +101,9 @@ const PantryItemSchema = new Schema<IPantryItem>(
         categoriasNormalizadas: { type: [String], default: [] },
         marca: { type: String, default: null },
         codigoBarras: { type: String, default: null },
+        validade: { type: String, default: null },
+        nomesNota: { type: [String], default: [] },
+        nomesNotaNormalizados: { type: [String], default: [] },
         nutricional: { type: NutritionSchema, default: () => ({}) },
         nutricionalExtra: { type: [new Schema({ nome: String, valor: Number, unidade: String }, { _id: false })], default: [] },
         fotos: { type: [PantryPhotoSchema], default: [] },

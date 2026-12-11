@@ -37,11 +37,21 @@ export type LegacyPantryUnit = (typeof LEGACY_PANTRY_UNITS)[number]
 export const PANTRY_PHOTO_KINDS = ["nota", "embalagem"] as const
 export type PantryPhotoKind = (typeof PANTRY_PHOTO_KINDS)[number]
 
-/** Papel de uma foto do produto escaneado (as duas são do tipo `embalagem`). */
-export const PANTRY_SCAN_PHOTO_ROLES = ["embalagem", "rotulo"] as const
-export type PantryScanPhotoRole = (typeof PANTRY_SCAN_PHOTO_ROLES)[number]
+/**
+ * Tipo do envio, decidido ao pedir a leitura: `nota` (tem foto de nota → depara), `produto` (só fotos de um produto →
+ * grava direto ou conferência de 1 item) ou `texto` (sem fotos → conferência). Envio antigo, sem tipo, vale como `texto`.
+ */
+export const PANTRY_SUBMISSION_MODES = ["texto", "produto", "nota"] as const
+export type PantrySubmissionMode = (typeof PANTRY_SUBMISSION_MODES)[number]
 
-/** Formatos lidos pelo escaneador (QR fica de fora: não identifica produto). */
+/** Fotos guardadas por produto; acima disso as novas não entram (as atuais nunca saem). */
+export const PANTRY_ITEM_PHOTOS_MAX = 12
+/** Fotos de um envio de produto (ou do produto novo de um item da nota). Fotos de nota não têm limite. */
+export const PANTRY_PRODUCT_PHOTOS_MAX = 8
+/** Códigos de barras lidos no aparelho mandados com cada foto. */
+export const PANTRY_PHOTO_CODES_MAX = 5
+
+/** Formatos lidos nas fotos (QR fica de fora: não identifica produto). */
 export const PANTRY_BARCODE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"] as const
 /** Tamanho máximo do código de barras gravado (o mesmo do item). */
 export const PANTRY_BARCODE_MAX_LENGTH = 40
@@ -79,7 +89,10 @@ export const PANTRY_AGENT_ID = "agente-de-despensa"
 export const PANTRY_AGENT_LABEL = "Agente de Despensa"
 export const PANTRY_AGENT_SETTINGS_KEY = "despensa"
 
-/** Evento em `private-user-{id}` quando o envio muda (payload `{ id, status }`). */
+/**
+ * Evento em `private-user-{id}` quando o envio muda (payload `{ id, status }`). Gravado direto (produto já cadastrado):
+ * `{ id, status: "gravado", itemId, embalagens, fotosDescartadas }`.
+ */
 export const PANTRY_SUBMISSION_EVENT = "despensa-envio-atualizado"
 
 export const PANTRY_MESSAGES = {
@@ -94,13 +107,19 @@ export const PANTRY_MESSAGES = {
     photoInvalidType: "Formato não aceito. Use JPG, PNG, WEBP ou HEIC.",
     itemPhotoInvalidType: "Formato não aceito para a foto do produto. Use JPG, PNG ou WEBP.",
     outdatedClient: "A tela está desatualizada. Recarregue a página e ajuste a quantidade de novo.",
-    scannedItemRequired: "Marque qual item é o produto escaneado.",
+    kindMismatch: "Um envio é de um produto ou de uma nota. Leia ou descarte este envio para trocar.",
+    productPhotoLimit: `Um produto aceita até ${PANTRY_PRODUCT_PHOTOS_MAX} fotos por envio.`,
+    itemPhotoLimit: `O produto já tem ${PANTRY_ITEM_PHOTOS_MAX} fotos. Remova uma antes de adicionar outra.`,
+    submissionSaved: "Envio concluído na despensa.",
+    deparaIncomplete: "Escolha o produto, crie um novo ou ignore cada item da nota antes de concluir.",
+    deparaPhotoRequired: "Tire ou escolha a foto do produto novo antes de concluir.",
+    deparaProductGone: "Um produto escolhido não está mais na despensa. Escolha de novo.",
     invalidBarcode: "Código inválido",
     itemGone: "Este item não está mais na despensa.",
 } as const
 
-/** Outro produto escaneado ainda espera no envio (409 `SCAN_PENDING`). */
-export const scanPendingMessage = (codigo: string) => `Termine o produto ${codigo} antes de escanear outro desconhecido.`
+/** Fotos além do teto do produto não foram guardadas. */
+export const photosDroppedMessage = (nome: string) => `${nome} já tem ${PANTRY_ITEM_PHOTOS_MAX} fotos; as novas não foram guardadas.`
 
 /** Aviso da conferência para um item que vai somar com outro. */
 export const willMergeMessage = (nome: string, resumo: string) => `Será somado a ${nome} (${resumo})`

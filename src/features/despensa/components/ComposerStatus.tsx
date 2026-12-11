@@ -33,7 +33,7 @@ export function ComposerReadError({ disabled, onRetry }: { disabled: boolean; on
     )
 }
 
-/** Aviso fixo no topo do envio (nenhum item identificado, agente indisponível ou produto escaneado aguardando). */
+/** Aviso fixo no topo do envio (nenhum item identificado ou agente indisponível). */
 export function ComposerNotice({ children }: { children: ReactNode }) {
     return (
         <p role="status" className="border-b border-warning/40 bg-warning/10 px-4 py-3 text-sm">

@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Model, type Types } from "mongoose"
+import { PANTRY_SUBMISSION_MODES, type PantrySubmissionMode } from "@/features/despensa/constants"
 
 /**
  * Envio à IA da Minha despensa (`pantry_submissions`): no máximo UM aberto por pessoa. Guarda o texto, as fotos (só
@@ -13,14 +14,39 @@ export interface IPantrySubmissionPhoto {
     tipo: "nota" | "embalagem"
     mediaType: string
     nome: string
-    /** Só nas fotos do produto escaneado (escaneador): frente da embalagem ou rótulo. O `tipo` continua `embalagem`. */
-    papel?: "embalagem" | "rotulo" | null
+    /** Códigos de barras lidos no aparelho antes do upload (validados no servidor). */
+    codigos?: string[]
+    /** Foto do produto novo de um item da nota (chave do item no depara); `tipo` = `embalagem`. */
+    itemNota?: string | null
+}
+
+/** Item extraído da nota fiscal (o `item` é validado por Zod na leitura e de novo ao montar o DTO). */
+export interface IPantryNotaLine {
+    chave: string
+    descricao: string
+    codigo: string | null
+    quantidadeNota: number | null
+    unidadeNota: string | null
+    valor: number | null
+    item: Record<string, unknown>
+}
+
+/** Leitura do produto novo de um item da nota (depara): só a `tentativa` em curso grava o resultado. */
+export interface IPantryDeparaReading {
+    chave: string
+    status: "processando" | "pronto" | "vazio" | "erro"
+    tentativa: string | null
+    processandoDesde: Date | null
+    item: Record<string, unknown> | null
+    existenteId: string | null
 }
 
 export interface IPantrySubmission {
     _id: Types.ObjectId
     userId: Types.ObjectId
     status: PantrySubmissionStatus
+    /** Tipo decidido ao pedir a leitura (`texto`, `produto` ou `nota`); envio antigo sem ele vale `texto`. */
+    modo?: PantrySubmissionMode | null
     texto: string
     fotos: IPantrySubmissionPhoto[]
     /** Itens propostos (formato `ReviewItem`, validado por Zod antes de gravar). */
@@ -34,8 +60,9 @@ export interface IPantrySubmission {
     revisao: number
     /** Id da leitura em andamento: só ela grava o resultado (uma leitura expirada não sobrescreve a nova). */
     tentativa: string | null
-    /** Código de barras do produto escaneado que entrou neste envio (escaneador); imposto ao item marcado ao salvar. */
-    codigoEscaneado?: string | null
+    /** Itens da nota (tipo `nota`, em conferência: o depara). */
+    linhasNota?: IPantryNotaLine[]
+    deparaLeituras?: IPantryDeparaReading[]
     createdAt: Date
     updatedAt: Date
 }
@@ -47,7 +74,8 @@ const PhotoSchema = new Schema<IPantrySubmissionPhoto>(
         tipo: { type: String, required: true, enum: ["nota", "embalagem"] },
         mediaType: { type: String, required: true },
         nome: { type: String, default: "" },
-        papel: { type: String, enum: ["embalagem", "rotulo", null], default: undefined },
+        codigos: { type: [String], default: [] },
+        itemNota: { type: String, default: null },
     },
     { _id: false },
 )
@@ -56,6 +84,7 @@ const PantrySubmissionSchema = new Schema<IPantrySubmission>(
     {
         userId: { type: Schema.Types.ObjectId, required: true },
         status: { type: String, required: true, enum: PANTRY_SUBMISSION_STATUSES, default: "rascunho" },
+        modo: { type: String, enum: [...PANTRY_SUBMISSION_MODES, null], default: null },
         texto: { type: String, default: "" },
         fotos: { type: [PhotoSchema], default: [] },
         propostas: { type: Schema.Types.Mixed, default: () => [] },
@@ -64,7 +93,8 @@ const PantrySubmissionSchema = new Schema<IPantrySubmission>(
         processandoDesde: { type: Date, default: null },
         revisao: { type: Number, default: 0 },
         tentativa: { type: String, default: null },
-        codigoEscaneado: { type: String, default: null },
+        linhasNota: { type: Schema.Types.Mixed, default: () => [] },
+        deparaLeituras: { type: Schema.Types.Mixed, default: () => [] },
     },
     { collection: "pantry_submissions", timestamps: true },
 )

@@ -4,13 +4,11 @@ import { useId, useRef, useState, type ChangeEvent, type ReactNode } from "react
 import { AnimatePresence, motion } from "framer-motion"
 import { Camera, ImageIcon, ImagePlus, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { CameraCapture } from "@/components/ui/camera-capture"
-import { cameraSupportError } from "@/lib/camera"
-import type { CameraSubject, CameraVisionConfig } from "@/lib/camera-vision/models"
 import { cn } from "@/lib/utils"
 
 /**
- * Escolha de fotos pela **Galeria** (vários arquivos) ou pela **Câmera** (foto na hora, sempre começando na traseira).
+ * Escolha de fotos pela **Galeria** (vários arquivos) ou pela **Câmera** nativa do aparelho, pedida na traseira
+ * (`capture="environment"`).
  * Componente genérico: confere tipo e tamanho e entrega os arquivos aceitos; quem usa envia e mostra as miniaturas.
  * Arquivo sem tipo informado pelo navegador (comum no HEIC) recebe o tipo pela extensão.
  */
@@ -42,10 +40,8 @@ interface PhotoPickerProps {
     cameraLabel?: string
     removeLabel?: (name: string) => string
     className?: string
-    /** O que a câmera fotografa (a nota tenta endireitar). */
-    cameraSubject?: CameraSubject
-    /** Reconhecimento na câmera; sem ele, foto manual da área visível. */
-    cameraVision?: CameraVisionConfig | null
+    /** A Galeria aceita vários arquivos (padrão); `false` = um só. */
+    multiple?: boolean
 }
 
 const EXTENSION_TYPES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif" }
@@ -82,8 +78,6 @@ interface PhotoInputsOptions {
     onReject?: (file: File, reason: PhotoRejection) => void
     galleryLabel?: string
     cameraLabel?: string
-    cameraSubject?: CameraSubject
-    cameraVision?: CameraVisionConfig | null
     /** A Galeria aceita vários arquivos (padrão); `false` = um só (ex.: a foto de um item). */
     multiple?: boolean
 }
@@ -92,18 +86,12 @@ interface PhotoInputsOptions {
  * Inputs de arquivo da Galeria (vários) e da Câmera, com a mesma triagem de tipo e tamanho. Ponto único: o
  * `PhotoPicker` e qualquer atalho que abra a Galeria ou a Câmera de fora dele usam este hook.
  *
- * A Câmera abre a câmera própria (`CameraCapture`), que sempre começa na traseira: o `capture="environment"` do input
- * não escolhe a lente no Android (o app de câmera reabre na última usada). Sem `getUserMedia` ou fora de HTTPS, e no
- * botão "Usar câmera do aparelho" da câmera própria, o input nativo continua sendo a reserva.
+ * A Câmera é a do aparelho, pelo `<input type="file" capture="environment">`: o sistema pede a permissão só quando a
+ * pessoa escolhe a câmera, e a Galeria continua funcionando se ela for negada. O app não abre câmera própria.
  */
-export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera", cameraSubject = "produto", cameraVision = null, multiple = true }: PhotoInputsOptions): { openGallery: () => void; openCamera: (returnFocus?: () => HTMLElement | null) => void; inputs: ReactNode } {
+export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera", multiple = true }: PhotoInputsOptions): { openGallery: () => void; openCamera: () => void; inputs: ReactNode } {
     const gallery = useRef<HTMLInputElement>(null)
     const camera = useRef<HTMLInputElement>(null)
-    const [cameraOpen, setCameraOpen] = useState(false)
-    // Cada abertura monta uma câmera nova: nenhuma lente escolhida antes sobrevive ao fechar.
-    const [cameraSession, setCameraSession] = useState(0)
-    /** Quem abriu a câmera recebe o foco de volta ao fechar (o botão Câmera ou o botão do menu do atalho). */
-    const [cameraReturnFocus, setCameraReturnFocus] = useState<(() => HTMLElement | null) | undefined>(undefined)
     const accept = mimeTypes.join(",")
 
     const deliver = (files: File[]) => {
@@ -119,41 +107,13 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
         deliver(files)
     }
 
-    const openNativeCamera = () => camera.current?.click()
-
     return {
         openGallery: () => gallery.current?.click(),
-        openCamera: (returnFocus) => {
-            if (cameraSupportError()) {
-                openNativeCamera()
-                return
-            }
-            setCameraReturnFocus(() => returnFocus)
-            setCameraSession((current) => current + 1)
-            setCameraOpen(true)
-        },
+        openCamera: () => camera.current?.click(),
         inputs: (
             <>
                 <input ref={gallery} type="file" accept={accept} multiple={multiple} hidden aria-label={`${label}: ${galleryLabel}`} data-testid="photo-picker-gallery" onChange={handle} />
                 <input ref={camera} type="file" accept={accept} capture="environment" hidden aria-label={`${label}: ${cameraLabel}`} data-testid="photo-picker-camera" onChange={handle} />
-                <CameraCapture
-                    key={cameraSession}
-                    open={cameraOpen}
-                    label={label}
-                    maxBytes={maxBytes}
-                    subject={cameraSubject}
-                    vision={cameraVision}
-                    onCapture={(file) => {
-                        setCameraOpen(false)
-                        deliver([file])
-                    }}
-                    onClose={() => setCameraOpen(false)}
-                    returnFocus={cameraReturnFocus}
-                    onFallback={() => {
-                        setCameraOpen(false)
-                        openNativeCamera()
-                    }}
-                />
             </>
         ),
     }
@@ -162,10 +122,10 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
 /** Altura de toque dos botões: 44 px no celular, compacta a partir de `md`. */
 export const PHOTO_PICKER_BUTTON_CLASS = "h-11 md:h-8"
 
-export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className, cameraSubject, cameraVision }: PhotoPickerProps) {
+export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className, multiple = true }: PhotoPickerProps) {
     const id = useId()
     const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
-    const { openGallery, openCamera, inputs } = usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel, cameraLabel, cameraSubject, cameraVision })
+    const { openGallery, openCamera, inputs } = usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel, cameraLabel, multiple })
 
     return (
         <div className={cn("flex flex-col gap-3", className)}>
@@ -181,10 +141,7 @@ export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, o
                         <ImagePlus className="mr-2 h-4 w-4" aria-hidden />
                         {galleryLabel}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={(event) => {
-                        const button = event.currentTarget
-                        openCamera(() => button)
-                    }}>
+                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={openCamera}>
                         <Camera className="mr-2 h-4 w-4" aria-hidden />
                         {cameraLabel}
                     </Button>

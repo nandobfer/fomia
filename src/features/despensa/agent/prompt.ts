@@ -1,4 +1,4 @@
-import { PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, PANTRY_PROMPT_ITEMS_LIMIT } from "../constants"
+import { PANTRY_CONTENT_UNITS, PANTRY_PACKAGE_TYPES, PANTRY_PROMPT_ITEMS_LIMIT, type PantrySubmissionMode } from "../constants"
 import { uniqueCategories } from "../normalize"
 import { formatPackagingUnit, type Packaging } from "../units"
 
@@ -10,8 +10,6 @@ import { formatPackagingUnit, type Packaging } from "../units"
 export interface PromptPhoto {
     id: string
     tipo: "nota" | "embalagem"
-    /** Só nas fotos do produto escaneado (frente da embalagem ou rótulo). */
-    papel?: "embalagem" | "rotulo" | null
 }
 
 export interface PromptPantryItem {
@@ -42,7 +40,8 @@ const RESPONSE_SHAPE = `{
       } | null,
       "nutricionalExtra": [{ "nome": "Vitamina C", "valor": 15, "unidade": "mg" }],
       "fotos": ["F2", "F3"],
-      "foraDaNota": false
+      "foraDaNota": false,
+      "validade": "2027-03-31" | null
     }
   ]
 }`
@@ -60,6 +59,8 @@ Regras dos itens:
 - Nome curto e genérico do produto em português (ex.: "Arroz branco", "Leite integral"), sem marca nem peso no nome. Categorias curtas (ex.: "Grãos", "Laticínios"); prefira as categorias que a pessoa já usa.
 - Informação nutricional: use a tabela da embalagem (porção, valor energético em kcal, carboidratos, açúcares totais e adicionados, proteínas, gorduras totais, saturadas e trans e fibra alimentar em g, sódio em mg). Vitaminas, minerais e outras linhas vão em "nutricionalExtra".
 - "fotos": ids das fotos de EMBALAGEM daquele produto, a frente primeiro. Fotos de nota fiscal nunca entram em "fotos".
+- "validade": a data de validade impressa na embalagem, como "AAAA-MM-DD" (só mês e ano: o último dia do mês); null se não estiver legível.
+- "codigoBarras": só os dígitos impressos sob as barras, quando estiverem legíveis por inteiro; senão null.
 
 Nota fiscal com embalagens:
 - A nota fiscal é a fonte de verdade para o NOME e a QUANTIDADE (número de embalagens) de cada item (ex.: 2 × "ARROZ 5KG" = quantidade 2, "pacote", 5 kg).
@@ -73,10 +74,26 @@ Se nada no envio for um alimento ou produto de despensa, responda {"itens": []}.
 Responda SOMENTE com um objeto JSON neste formato, sem texto em volta:
 ${RESPONSE_SHAPE}`
 
-/** Instruções completas: as do agente seguidas das extras do administrador (Integrações › Agentes). */
-export function buildPantryInstructions(extra: string): string {
+const PRODUCT_INSTRUCTIONS = `Envio de UM produto ("Adicionar produto"):
+- Todas as fotos são do MESMO produto (frente, verso, rótulo, tabela nutricional, código de barras). Devolva no máximo UM item, com todas as fotos em "fotos" (a frente primeiro).
+- Leia do rótulo tudo o que estiver visível: nome, marca, tipo e conteúdo da embalagem, validade, categorias, informação nutricional e o código de barras.
+- "quantidade" = 1, salvo se o texto da pessoa disser outra.
+- Se as fotos só mostram o código de barras (nenhum rótulo legível), responda {"itens": []}.`
+
+const NOTA_INSTRUCTIONS = `Envio de NOTA FISCAL ("Enviar nota"):
+- Devolva um item por linha de produto da nota, na ordem da nota. Sem fotos de embalagem: "fotos" é sempre [] e "foraDaNota" é false.
+- Em cada item, além dos campos acima, copie a linha como impressa: "descricaoNota" (o texto do produto, ex.: "LEITE INT PIRACANJUBA 1L"), "codigoNota" (o código impresso na linha, se houver), "quantidadeNota" (a quantidade impressa), "unidadeNota" ("UN", "KG", "L"...) e "valorTotal" (o valor total da linha, em reais).
+- "nome" é o nome curto e genérico do produto (ex.: "Leite integral"); "quantidade", "embalagem" e o conteúdo seguem as regras acima a partir da linha (ex.: 2 UN de "ARROZ 5KG" = 2, "pacote", 5 kg; "BANANA KG 1,234" = 1, "granel", 1.234 kg).
+- Ignore descontos, totais, impostos e formas de pagamento.`
+
+/** Instruções completas: as do agente, as do tipo do envio e as extras do administrador (Integrações › Agentes). */
+export function buildPantryInstructions(extra: string, modo: PantrySubmissionMode = "texto"): string {
+    const parts = [BASE_INSTRUCTIONS]
+    if (modo === "produto") parts.push(PRODUCT_INSTRUCTIONS)
+    if (modo === "nota") parts.push(NOTA_INSTRUCTIONS)
     const trimmed = extra.trim()
-    return trimmed ? `${BASE_INSTRUCTIONS}\n\nInstruções extras do administrador:\n${trimmed}` : BASE_INSTRUCTIONS
+    if (trimmed) parts.push(`Instruções extras do administrador:\n${trimmed}`)
+    return parts.join("\n\n")
 }
 
 /** Até `limit` itens, do mais recente (corte depois de ordenar), devolvidos em ordem cronológica. */
@@ -88,7 +105,7 @@ export function recentPantryItems<T extends { updatedAt: Date }>(items: readonly
 }
 
 /** Pedido do envio: o texto, a lista rotulada das fotos (na ordem dos arquivos) e as categorias já usadas. */
-export function buildPantryPrompt(input: { texto: string; fotos: readonly PromptPhoto[]; despensa: readonly PromptPantryItem[]; codigoEscaneado?: string | null }): string {
+export function buildPantryPrompt(input: { texto: string; fotos: readonly PromptPhoto[]; despensa: readonly PromptPantryItem[]; descricaoNota?: string | null }): string {
     const parts: string[] = []
     const texto = input.texto.trim()
     parts.push(texto ? `Texto da pessoa:\n"""\n${texto}\n"""` : "A pessoa não escreveu texto.")
@@ -96,13 +113,11 @@ export function buildPantryPrompt(input: { texto: string; fotos: readonly Prompt
         const labels = input.fotos.map((foto, index) => `${index + 1}º arquivo = ${foto.id} (${foto.tipo === "nota" ? "nota fiscal" : "embalagem"})`)
         parts.push(`Fotos anexadas, na ordem dos arquivos:\n${labels.join("\n")}`)
         if (!input.fotos.some((foto) => foto.tipo === "nota")) parts.push("Não há nota fiscal neste envio.")
-        const escaneadas = input.fotos.filter((foto) => foto.papel)
-        // Ajuda a IA a juntar as fotos do produto escaneado num item só; o código salvo é imposto pelo servidor.
-        if (input.codigoEscaneado && escaneadas.length)
-            parts.push(`Os arquivos ${escaneadas.map((foto) => foto.id).join(", ")} são de UM mesmo produto (embalagem e rótulo), código de barras ${input.codigoEscaneado}; devolva-o como um único item com essas fotos.`)
     } else {
         parts.push("Não há fotos neste envio.")
     }
+    // Produto novo de um item da nota (depara): a linha ajuda a reconhecer o produto, mas o nome vem do rótulo.
+    if (input.descricaoNota?.trim()) parts.push(`Este produto aparece na nota fiscal como "${input.descricaoNota.trim()}". Use o nome lido no rótulo.`)
     const recentes = recentPantryItems(input.despensa)
     // Categorias do item mais recente primeiro (as em uso agora ganham a grafia).
     const categorias = uniqueCategories([...recentes].reverse().flatMap((item) => item.categorias))

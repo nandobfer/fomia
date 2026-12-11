@@ -2,7 +2,7 @@ import { dbConnect } from "@/lib/db"
 import { PantrySubmission, type IPantrySubmission } from "@/lib/db/models/PantrySubmission"
 import { withTransaction } from "@/lib/db/transaction"
 import { PANTRY_SUBMISSION_TTL_MS } from "../constants"
-import { reconcileStalePantrySubmissions } from "./reconcile"
+import { reconcileStaleDeparaReadings, reconcileStalePantrySubmissions } from "./reconcile"
 import { flushPhotoDeletion, queuePhotoDeletion } from "./storage-trash"
 
 /**
@@ -12,7 +12,7 @@ import { flushPhotoDeletion, queuePhotoDeletion } from "./storage-trash"
  */
 export async function cleanupPantrySubmissions(now = new Date()): Promise<{ descartados: number; parados: number; fotosApagadas: number; fotosPendentes: number }> {
     await dbConnect()
-    const parados = await reconcileStalePantrySubmissions(now)
+    const parados = (await reconcileStalePantrySubmissions(now)) + (await reconcileStaleDeparaReadings(now))
     const old = await PantrySubmission.find({ status: { $in: ["rascunho", "conferencia", "erro"] }, updatedAt: { $lt: new Date(now.getTime() - PANTRY_SUBMISSION_TTL_MS) } }).lean<IPantrySubmission[]>()
     let descartados = 0
     for (const doc of old) {

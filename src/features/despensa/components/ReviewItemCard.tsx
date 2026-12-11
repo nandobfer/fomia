@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { AlertTriangle, ChevronRight, Info, Package, ScanBarcode } from "lucide-react"
+import { AlertTriangle, ChevronRight, Info, Package } from "lucide-react"
 import { Collapse } from "@/components/motion/Collapse"
 import { Badge } from "@/components/ui/badge"
 import { withBasePath } from "@/lib/base-path"
@@ -30,15 +30,13 @@ interface ReviewItemCardProps {
     item: ReviewDraft
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
-    /** É o produto escaneado (selo "Produto escaneado"). */
-    scanned?: boolean
     disabled?: boolean
     /** Recebe o próprio cartão: o foco volta a ele ao fechar a edição. */
     onOpen: (trigger: HTMLElement) => void
 }
 
 /** Cartão resumido de um item da conferência; tocar abre a edição completa. */
-export function ReviewItemCard({ item, photos, mergeTarget, scanned = false, disabled, onOpen }: ReviewItemCardProps) {
+export function ReviewItemCard({ item, photos, mergeTarget, disabled, onOpen }: ReviewItemCardProps) {
     const issues = reviewDraftIssues(item)
     const title = item.nome.trim() || "Item sem nome"
     const cover = item.fotos.map((fotoId) => photos.find((photo) => photo.id === fotoId)).find(Boolean)
@@ -60,12 +58,6 @@ export function ReviewItemCard({ item, photos, mergeTarget, scanned = false, dis
                 <span className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate font-medium">{title}</span>
                     {item.foraDaNota && <Badge variant="warning">{PANTRY_MESSAGES.notOnReceipt}</Badge>}
-                    {scanned && (
-                        <Badge variant="secondary" className="gap-1">
-                            <ScanBarcode className="h-3 w-3" aria-hidden />
-                            Produto escaneado
-                        </Badge>
-                    )}
                 </span>
                 <span className="text-sm text-muted-foreground">
                     {amount}

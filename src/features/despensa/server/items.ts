@@ -6,10 +6,10 @@ import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
 import { PantryItem, type IPantryItem, type IPantryPhoto } from "@/lib/db/models/PantryItem"
 import { withTransaction } from "@/lib/db/transaction"
-import { PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES } from "../constants"
-import { EMPTY_NUTRITION, type AddPackagesInput, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
+import { PANTRY_ITEM_PHOTOS_MAX, PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES } from "../constants"
+import { EMPTY_NUTRITION, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
-import { addQuantity, isStorableQuantity } from "../units"
+import { prependAsCover, removePhoto, setCover, withCover } from "../photos"
 import type { PantryItemDto } from "../types"
 import { itemPhotoKey, validatePhoto } from "./photo-keys"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion, releasePhotoReservation, reservePhotoKey } from "./storage-trash"
@@ -36,9 +36,11 @@ export function toPantryItemDto(item: IPantryItem): PantryItemDto {
         categorias: item.categorias ?? [],
         marca: item.marca ?? null,
         codigoBarras: item.codigoBarras ?? null,
+        validade: item.validade ?? null,
+        nomesNota: item.nomesNota ?? [],
         nutricional: { ...EMPTY_NUTRITION, ...(item.nutricional ?? {}) },
         nutricionalExtra: (item.nutricionalExtra ?? []).map(({ nome, valor, unidade }) => ({ nome, valor, unidade })),
-        fotos: (item.fotos ?? []).map((foto) => foto.id),
+        fotos: withCover(item.fotos ?? []).map((foto) => ({ id: foto.id, capa: Boolean(foto.capa) })),
         versao: item.versao ?? 0,
         updatedAt: new Date(item.updatedAt ?? Date.now()).toISOString(),
     }
@@ -53,7 +55,7 @@ export function pantryListFilter(userId: string, filters: PantryListFilters): Re
     const codigo = normalizeBarcode(filters.codigo)
     return {
         userId: new Types.ObjectId(userId),
-        // Código de barras exato (escaneador): o índice único `{ userId, codigoBarras }` devolve no máximo um item.
+        // Código de barras exato: o índice único `{ userId, codigoBarras }` devolve no máximo um item.
         ...(codigo ? { codigoBarras: codigo } : {}),
         ...(busca ? { nomeNormalizado: { $regex: escapeRegex(busca) } } : {}),
         // Mesma chave das opções do filtro: "Grãos" acha também os itens gravados com "graos".
@@ -99,40 +101,6 @@ export async function adjustPantryQuantity(userId: string, id: string, input: Ad
     return toPantryItemDto(after)
 }
 
-const ADD_ATTEMPTS = 3
-
-/**
- * Soma embalagens a um item salvo (escaneador). Lê o item da pessoa e grava `addQuantity(quantidade, embalagens)` só
- * sobre a `versao` lida (sobe a versão): um ajuste confirmado no meio faz a soma ser refeita sobre ele (até 3 vezes;
- * depois, 409 `PANTRY_CHANGED`), então nada é perdido. Item de outra pessoa, id inválido ou código que não é o do item:
- * 404. Soma não finita: 400 `QUANTITY_OVERFLOW`, sem gravar.
- */
-export async function addPantryPackages(userId: string, id: string, input: AddPackagesInput): Promise<PantryItemDto> {
-    const _id = toObjectId(id)
-    if (!_id) throw notFound()
-    await dbConnect()
-    const owner = new Types.ObjectId(userId)
-    for (let attempt = 1; attempt <= ADD_ATTEMPTS; attempt += 1) {
-        const before = await PantryItem.findOne({ _id, userId: owner }).lean<IPantryItem>()
-        if (!before || (before.codigoBarras ?? null) !== input.codigo) throw notFound()
-        const quantidade = addQuantity(before.quantidade, input.embalagens)
-        if (!isStorableQuantity(quantidade)) throw new DomainError(400, "A soma passa do maior valor aceito para a quantidade.", "QUANTITY_OVERFLOW")
-        const versao = before.versao ? before.versao : { $in: [0, null] }
-        const after = await PantryItem.findOneAndUpdate({ _id, userId: owner, versao }, { $set: { quantidade }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
-        if (!after) continue
-        await recordAudit({
-            userId,
-            entidade: PANTRY_AUDIT_ENTITY,
-            entidadeId: id,
-            acao: "ADICIONAR_EMBALAGENS_DESPENSA",
-            antes: { quantidade: before.quantidade, ...packagingOf(before) },
-            depois: { quantidade, ...packagingOf(after), embalagensAdicionadas: input.embalagens, codigoEscaneado: input.codigo },
-        })
-        return toPantryItemDto(after)
-    }
-    throw new DomainError(409, "A despensa mudou enquanto salvava. Tente de novo.", "PANTRY_CHANGED")
-}
-
 /** Remove o item e registra as fotos para exclusão na mesma transação; depois tenta apagá-las do Storage. */
 export async function removePantryItem(userId: string, id: string): Promise<void> {
     const _id = toObjectId(id)
@@ -150,6 +118,10 @@ export async function removePantryItem(userId: string, id: string): Promise<void
 
 /** Foto que não está (mais) no item: 404 com código próprio, para a tela não tratar como item removido. */
 const photoNotFound = () => new DomainError(404, "Foto não encontrada", "PHOTO_NOT_FOUND")
+const itemChanged = () => new DomainError(409, "A despensa mudou enquanto salvava. Tente de novo.", "PANTRY_CHANGED")
+const versionOf = (item: Pick<IPantryItem, "versao">) => (item.versao ? item.versao : { $in: [0, null] })
+/** Fotos do item com exatamente uma capa (item antigo sem a marcação: a primeira). */
+const photosOf = (item: Pick<IPantryItem, "fotos">): IPantryPhoto[] => withCover(item.fotos ?? []).map((foto) => ({ ...foto, capa: Boolean(foto.capa) }))
 
 /** Prazo da reserva da chave de uma foto do item enquanto ela sobe (depois disso, sem referência, a rotina apaga). */
 export const ITEM_PHOTO_RESERVATION_MS = 60 * 60 * 1000
@@ -173,6 +145,7 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
     const owner = new Types.ObjectId(userId)
     const before = await PantryItem.findOne({ _id, userId: owner }, { fotos: 1 }).lean<Pick<IPantryItem, "fotos">>()
     if (!before) throw notFound()
+    if ((before.fotos?.length ?? 0) >= PANTRY_ITEM_PHOTOS_MAX) throw new DomainError(400, PANTRY_MESSAGES.itemPhotoLimit, "PHOTO_LIMIT")
     const fotoId = randomUUID()
     const foto: IPantryPhoto = { id: fotoId, key: itemPhotoKey(userId, id, fotoId, file.type, randomUUID().slice(0, 8)), mediaType: file.type }
     const reserva = randomUUID()
@@ -189,8 +162,11 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
             // A reserva ainda é deste envio? Se a limpeza a reivindicou (upload passou do prazo), o objeto vai ser apagado:
             // a capa não é gravada.
             if (!(await releasePhotoReservation(foto.key, reserva, session))) throw new DomainError(409, "A foto demorou demais para subir. Tente de novo.", "PHOTO_UPLOAD_EXPIRED")
-            const row = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $push: { fotos: { $each: [foto], $position: 0 } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
-            if (!row) throw notFound()
+            // A foto nova entra na frente como a capa; as outras deixam de ser capa (só sobre a versão lida).
+            const current = await PantryItem.findOne({ _id, userId: owner }, null, { session }).lean<IPantryItem>()
+            if (!current) throw notFound()
+            const row = await PantryItem.findOneAndUpdate({ _id, userId: owner, versao: versionOf(current) }, { $set: { fotos: prependAsCover(photosOf(current), { ...foto, capa: true }) }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
+            if (!row) throw itemChanged()
             return row
         })
     } catch (error) {
@@ -208,7 +184,7 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
     return toPantryItemDto(after)
 }
 
-/** Remove uma foto do item e registra a chave para exclusão na mesma transação; a próxima foto vira a capa. */
+/** Remove uma foto do item e registra a chave para exclusão na mesma transação; se era a capa, a próxima vira a capa. */
 export async function removePantryItemPhoto(userId: string, id: string, fotoId: string): Promise<PantryItemDto> {
     const _id = toObjectId(id)
     if (!_id) throw notFound()
@@ -219,14 +195,33 @@ export async function removePantryItemPhoto(userId: string, id: string, fotoId: 
         if (!before) throw notFound()
         const foto = before.fotos?.find((row) => row.id === fotoId)
         if (!foto) throw photoNotFound()
-        const after = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $pull: { fotos: { id: fotoId } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
-        if (!after) throw notFound()
+        const after = await PantryItem.findOneAndUpdate({ _id, userId: owner, versao: versionOf(before) }, { $set: { fotos: removePhoto(photosOf(before), fotoId) }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
+        if (!after) throw itemChanged()
         await queuePhotoDeletion(userId, [foto.key], session)
         return { before, after, key: foto.key }
     })
     await flushPhotoDeletionQuietly([result.key])
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_FOTO_DESPENSA", antes: { fotos: result.before.fotos?.length ?? 0 }, depois: { fotos: result.after.fotos?.length ?? 0 } })
     return toPantryItemDto(result.after)
+}
+
+/**
+ * Marca a capa do item (galeria do painel). Só sobre a versão lida (sobe a versão); foto que não está no item: 404
+ * `PHOTO_NOT_FOUND`; item de outra pessoa: 404.
+ */
+export async function setPantryCover(userId: string, id: string, fotoId: string): Promise<PantryItemDto> {
+    const _id = toObjectId(id)
+    if (!_id) throw notFound()
+    await dbConnect()
+    const owner = new Types.ObjectId(userId)
+    const before = await PantryItem.findOne({ _id, userId: owner }).lean<IPantryItem>()
+    if (!before) throw notFound()
+    const fotos = setCover(photosOf(before), fotoId)
+    if (!fotos) throw photoNotFound()
+    const after = await PantryItem.findOneAndUpdate({ _id, userId: owner, versao: versionOf(before) }, { $set: { fotos }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
+    if (!after) throw itemChanged()
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "DEFINIR_CAPA_DESPENSA", antes: { capa: photosOf(before).find((foto) => foto.capa)?.id ?? null }, depois: { capa: fotoId } })
+    return toPantryItemDto(after)
 }
 
 /** Foto de um item da própria pessoa (404 para item ou foto de outra). */

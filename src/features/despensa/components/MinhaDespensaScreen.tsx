@@ -8,6 +8,7 @@ import { tabSwap } from "@/components/motion/presets"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePantryAgentAvailability, usePantryCategories, usePantryItems, usePantrySubmission } from "../hooks/usePantry"
+import { DeparaPanel } from "./depara/DeparaPanel"
 import { PantryList } from "./PantryList"
 import { ReviewPanel } from "./ReviewPanel"
 import { SubmissionComposer } from "./SubmissionComposer"
@@ -23,8 +24,9 @@ export const DESPENSA_CONTAINER_CLASS = "mx-auto flex w-full min-w-0 max-w-3xl f
 export const REVIEW_CONTAINER_CLASS = `${DESPENSA_CONTAINER_CLASS} min-h-full`
 
 /**
- * Minha despensa (mobile first): Envio → Conferência → Lista. O envio compacto fica no topo, com a lista logo abaixo;
- * com o envio em `conferencia`, a conferência ocupa a tela (sem cabeçalho, envio nem lista) até salvar ou descartar.
+ * Minha despensa (mobile first): Envio → Conferência (ou depara da nota) → Lista. O envio compacto fica no topo, com a
+ * lista logo abaixo; com o envio em `conferencia`, a conferência (tipo produto ou texto) ou o depara (tipo nota) ocupa a
+ * tela (sem cabeçalho, envio nem lista) até salvar ou descartar.
  * A troca de etapa anima (`tabSwap`, a etapa que sai fica `inert`); dentro de cada etapa, os estados (carregando, erro,
  * conteúdo) trocam com `fadeUp`. A etapa da conferência é uma coluna com a altura útil (`min-h-full`) e o contêiner
  * cresce nela (`flex-1`), para a barra de ações continuar na base. O envio mantém a mesma chave enquanto aparece: nenhuma animação o desmonta (o texto e
@@ -48,6 +50,8 @@ export function MinhaDespensaScreen({ userId }: { userId: string }) {
                             <Skeleton className="h-72 w-full" aria-label="Carregando a conferência" />
                         ) : existing.isError ? (
                             <ErrorState title="Não foi possível carregar a conferência" onRetry={() => void existing.refetch()} />
+                        ) : submission.data.modo === "nota" ? (
+                            <DeparaPanel key={submission.data.id} submission={submission.data} existing={existing.data} categories={categories.data ?? []} />
                         ) : (
                             <ReviewPanel key={submission.data.id} submission={submission.data} existing={existing.data} categories={categories.data ?? []} />
                         )}

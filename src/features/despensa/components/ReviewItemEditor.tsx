@@ -43,6 +43,7 @@ const SCHEMA_FIELD_MESSAGES: Record<string, string> = {
     nutricional: "Revise as informações nutricionais",
     nutricionalExtra: "Revise os outros dados da embalagem",
     fotos: "Revise as fotos do item",
+    validade: "Revise a validade",
 }
 const BASIC_FIELDS = new Set(["quantidade", "embalagem", "conteudoValor", "conteudoUnidade"])
 /** Valor do Select de unidade do conteúdo para "Sem conteúdo" (o Radix não aceita valor vazio). */
@@ -77,8 +78,8 @@ interface ReviewItemEditorProps {
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
     categorySuggestions: readonly string[]
-    /** Código do produto escaneado quando este é o item marcado: o campo mostra esse código e não é editável. */
-    scannedCode?: string | null
+    /** Produto novo de um item da nota (depara): o nome como impresso na nota, mostrado e guardado no produto. */
+    nomeNota?: string | null
     disabled?: boolean
     onChange: (next: ReviewDraft) => void
 }
@@ -98,7 +99,7 @@ const photoUrl = (id: string) => withBasePath(`/api/despensa/envio/fotos/${id}`)
 const browserShows = (mediaType: string) => !mediaType.includes("heic") && !mediaType.includes("heif")
 
 /** Todos os campos de um item proposto pela IA, com os avisos de soma e de "Não está na nota" (cada mudança vale na hora). */
-export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestions, scannedCode = null, disabled, onChange }: ReviewItemEditorProps) {
+export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestions, nomeNota = null, disabled, onChange }: ReviewItemEditorProps) {
     const id = useId()
     const issues = reviewDraftIssues(item)
     const set = <K extends keyof ReviewDraft>(key: K, value: ReviewDraft[K]) => onChange({ ...item, [key]: value })
@@ -145,6 +146,15 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                     <Label htmlFor={`${id}-nome`}>Nome</Label>
                     <Input className={TOUCH_FIELD} id={`${id}-nome`} value={item.nome} maxLength={120} disabled={disabled} aria-invalid={!item.nome.trim()} onChange={(event) => set("nome", event.target.value)} />
                 </div>
+                {nomeNota && (
+                    <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+                        <Label htmlFor={`${id}-nota`}>Nome na nota</Label>
+                        <Input className={TOUCH_FIELD} id={`${id}-nota`} value={nomeNota} readOnly aria-describedby={`${id}-nota-hint`} />
+                        <p id={`${id}-nota-hint`} className="text-xs text-muted-foreground">
+                            Guardado no produto para reconhecer as próximas notas.
+                        </p>
+                    </div>
+                )}
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-qtd`}>Embalagens</Label>
                     <DecimalInput className={TOUCH_FIELD} id={`${id}-qtd`} value={item.quantidade} disabled={disabled} aria-invalid={item.quantidade === null || !(item.quantidade > 0)} onValueChange={(value) => set("quantidade", value)} />
@@ -199,16 +209,11 @@ export function ReviewItemEditor({ item, photos, mergeTarget, categorySuggestion
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-ean`}>Código de barras</Label>
-                    {scannedCode ? (
-                        <>
-                            <Input className={TOUCH_FIELD} id={`${id}-ean`} value={scannedCode} readOnly aria-describedby={`${id}-ean-hint`} />
-                            <p id={`${id}-ean-hint`} className="text-xs text-muted-foreground">
-                                Código escaneado (não editável)
-                            </p>
-                        </>
-                    ) : (
-                        <Input className={TOUCH_FIELD} id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
-                    )}
+                    <Input className={TOUCH_FIELD} id={`${id}-ean`} value={item.codigoBarras ?? ""} maxLength={40} inputMode="numeric" disabled={disabled} onChange={(event) => set("codigoBarras", event.target.value || null)} />
+                </div>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label htmlFor={`${id}-validade`}>Validade</Label>
+                    <Input className={TOUCH_FIELD} id={`${id}-validade`} type="date" value={item.validade ?? ""} disabled={disabled} onChange={(event) => set("validade", event.target.value || null)} />
                 </div>
                 <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
                     <Label htmlFor={`${id}-cat`}>Categorias</Label>

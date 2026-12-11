@@ -4,10 +4,11 @@ import type { AiProviderId } from "@nandobfer/integracoes/ia"
 import { streamAi, type AiStreamFile } from "@nandobfer/integracoes/ia/server"
 import { getFileObject } from "@nandobfer/integracoes/storage-s3/server"
 import { loggerFor } from "@/lib/logger"
-import { InvalidAgentAnswerError, readAgentAnswer } from "../agent/answer"
+import { InvalidAgentAnswerError, readAgentAnswer, readNotaAnswer } from "../agent/answer"
 import { buildPantryInstructions, buildPantryPrompt, type PromptPantryItem } from "../agent/prompt"
-import { PANTRY_AGENT_ID } from "../constants"
+import { PANTRY_AGENT_ID, type PantrySubmissionMode } from "../constants"
 import type { ReviewItem } from "../schemas"
+import type { DeparaLineDto } from "../types"
 
 /**
  * Leitura de um envio pelo Agente de Despensa (SOMENTE servidor): fotos do Storage como arquivos da mensagem, corrente
@@ -19,7 +20,6 @@ export interface ReaderPhoto {
     key: string
     tipo: "nota" | "embalagem"
     mediaType: string
-    papel?: "embalagem" | "rotulo" | null
 }
 
 export interface ReaderInput {
@@ -29,11 +29,14 @@ export interface ReaderInput {
     fotos: readonly ReaderPhoto[]
     despensa: readonly PromptPantryItem[]
     settings: AiAgentSettings
-    /** Código do produto escaneado que entrou no envio (as fotos dele têm `papel`). */
-    codigoEscaneado?: string | null
+    /** Tipo do envio (as instruções de produto ou de nota); padrão `texto`. */
+    modo?: PantrySubmissionMode
+    /** Produto novo de um item da nota (depara): a linha como impressa. */
+    descricaoNota?: string | null
 }
 
-export type ReaderResult = { kind: "itens"; itens: ReviewItem[] } | { kind: "vazio" } | { kind: "erro"; motivo: string }
+/** `linhas`: só na leitura da nota (os itens da nota, com a linha impressa). */
+export type ReaderResult = { kind: "itens"; itens: ReviewItem[]; linhas?: DeparaLineDto[] } | { kind: "vazio" } | { kind: "erro"; motivo: string }
 
 /** Identificador do usuário final mandado ao provedor (opaco e estável): ponto único para toda chamada da despensa. */
 export const pantryEndUser = (userId: string) => userId.trim().toLowerCase()
@@ -61,8 +64,9 @@ export async function readPantrySubmission(input: ReaderInput): Promise<ReaderRe
         log.error({ err: error instanceof Error ? error.message : String(error), submissionId: input.submissionId }, "[despensa] Falha ao ler as fotos do envio no Storage")
         return { kind: "erro", motivo: "Fotos indisponíveis no Storage" }
     }
-    const instructions = buildPantryInstructions(settings.instrucoes)
-    const prompt = buildPantryPrompt({ texto: input.texto, fotos: input.fotos, despensa: input.despensa, codigoEscaneado: input.codigoEscaneado ?? null })
+    const modo = input.modo ?? "texto"
+    const instructions = buildPantryInstructions(settings.instrucoes, modo)
+    const prompt = buildPantryPrompt({ texto: input.texto, fotos: input.fotos, despensa: input.despensa, descricaoNota: input.descricaoNota ?? null })
     const chain = modelChainOf({ model: settings.model, variant: settings.variant }, settings.fallbacks)
     try {
         const run = await runModelChain<(typeof chain)[number], Attempt>(
@@ -98,6 +102,10 @@ export async function readPantrySubmission(input: ReaderInput): Promise<ReaderRe
         if (run.result.error) {
             log.warn({ submissionId: input.submissionId, model: run.choice.model }, "[despensa] Nenhum modelo leu o envio")
             return { kind: "erro", motivo: "A IA não respondeu" }
+        }
+        if (modo === "nota") {
+            const linhas = readNotaAnswer(run.result.text, () => randomUUID())
+            return linhas.length ? { kind: "itens", itens: linhas.map((linha) => linha.item), linhas } : { kind: "vazio" }
         }
         const itens = readAgentAnswer(run.result.text, input.fotos.filter((foto) => foto.tipo === "embalagem").map((foto) => foto.id), () => randomUUID())
         return itens.length ? { kind: "itens", itens } : { kind: "vazio" }

@@ -12,9 +12,9 @@ interface ReviewActionBarProps {
     saving: boolean
     /** Há itens e algum está incompleto. */
     pendingIssues: boolean
-    /** Outra pendência que bloqueia o salvar (ex.: marcar o produto escaneado). */
+    /** Outra pendência que bloqueia o salvar (ex.: itens da nota sem produto). */
     pendingMessage?: string
-    /** Texto do botão de salvar (padrão "Salvar na despensa"; escaneador: "Adicionar"). */
+    /** Texto do botão de salvar (padrão "Salvar na despensa"; depara: "Concluir"). */
     saveLabel?: string
     /** Classe da barra (padrão: presa à base da área que rola da página). */
     className?: string
@@ -33,7 +33,7 @@ interface ReviewActionBarProps {
 export const REVIEW_ACTION_BAR_CLASS = cn("sticky bottom-0 z-10 -mb-6 mt-auto border-t bg-background/95 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80", CONTENT_BLEED_X)
 
 /**
- * Dentro de um painel (`ResponsivePanel`, escaneador): encosta na base do corpo do painel, que rola (anula o `px-4 py-4
+ * Dentro de um painel (`ResponsivePanel`): encosta na base do corpo do painel, que rola (anula o `px-4 py-4
  * md:px-6` do corpo). A área segura já vem do próprio painel.
  */
 export const REVIEW_ACTION_BAR_PANEL_CLASS = "sticky bottom-0 z-10 -mx-4 -mb-4 mt-auto border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:-mx-6 md:px-6"

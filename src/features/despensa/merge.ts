@@ -26,6 +26,24 @@ export interface MergeableItem<F> extends Packaging {
     nutricional: Nutrition
     nutricionalExtra: NutritionExtra[]
     fotos: F[]
+    /** Validade lida no rótulo (`AAAA-MM-DD`). */
+    validade?: string | null
+    /** Nomes com que o produto apareceu nas notas (o mais recente por último). */
+    nomesNota?: string[]
+}
+
+/** Acrescenta os nomes da nota que ainda não estão (comparados sem acento nem caixa); o mais recente fica por último. */
+export function addNotaNames(current: readonly string[] | undefined, novos: readonly (string | null | undefined)[]): string[] {
+    const out = [...(current ?? [])]
+    for (const raw of novos) {
+        const nome = raw?.trim()
+        if (!nome) continue
+        const key = normalizeName(nome)
+        const index = out.findIndex((row) => normalizeName(row) === key)
+        if (index >= 0) out.splice(index, 1)
+        out.push(nome)
+    }
+    return out
 }
 
 /** Estado do destino ANTES desta soma (para o aviso da conferência). */
@@ -114,6 +132,8 @@ export function mergeInto<F>(target: MergeableItem<F>, source: MergeableItem<F>)
         nutricional,
         nutricionalExtra: [...target.nutricionalExtra, ...source.nutricionalExtra.filter((row) => !extraNames.has(normalizeName(row.nome)))],
         fotos: [...target.fotos, ...source.fotos],
+        validade: target.validade ?? source.validade ?? null,
+        nomesNota: addNotaNames(target.nomesNota, source.nomesNota ?? []),
     }
 }
 
