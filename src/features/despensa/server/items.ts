@@ -6,13 +6,13 @@ import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
 import { PantryItem, type IPantryItem, type IPantryPhoto } from "@/lib/db/models/PantryItem"
 import { withTransaction } from "@/lib/db/transaction"
-import { PANTRY_MESSAGES } from "../constants"
+import { PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES } from "../constants"
 import { EMPTY_NUTRITION, type AddPackagesInput, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
 import { addQuantity, isStorableQuantity } from "../units"
 import type { PantryItemDto } from "../types"
 import { itemPhotoKey, validatePhoto } from "./photo-keys"
-import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
+import { flushPhotoDeletionQuietly, queuePhotoDeletion, releasePhotoReservation, reservePhotoKey } from "./storage-trash"
 
 /**
  * Itens da Minha despensa (SOMENTE servidor). Toda consulta filtra pela dona (`userId`): item de outra pessoa (ou id
@@ -150,14 +150,20 @@ export async function removePantryItem(userId: string, id: string): Promise<void
 /** Foto que não está (mais) no item: 404 com código próprio, para a tela não tratar como item removido. */
 const photoNotFound = () => new DomainError(404, "Foto não encontrada", "PHOTO_NOT_FOUND")
 
+/** Prazo da reserva da chave de uma foto do item enquanto ela sobe (depois disso, sem referência, a rotina apaga). */
+export const ITEM_PHOTO_RESERVATION_MS = 60 * 60 * 1000
+
 /**
- * Foto nova do item salvo (painel do item): entra NA FRENTE (`fotos[0]`, a capa) e as anteriores ficam guardadas. Mesma
- * triagem e mesmo Storage do envio; sobe a `versao`, então um salvamento da conferência que somava sobre a versão lida
- * refaz o plano e não perde a foto. Item de outra pessoa ou removido no meio do envio: 404 (a foto enviada vai para a
- * lixeira).
+ * Foto nova do item salvo (painel do item): entra NA FRENTE (`fotos[0]`, a capa) e as anteriores ficam guardadas. Só
+ * formatos que o navegador mostra (`PANTRY_ITEM_PHOTO_MIME_TYPES`: uma capa HEIC viraria o ícone); sobe a `versao`,
+ * então um salvamento da conferência que somava sobre a versão lida refaz o plano e não perde a foto.
+ *
+ * A chave é reservada na lixeira ANTES do upload e a reserva sai na mesma transação que grava a foto no item: se o
+ * banco falhar depois do upload, a chave continua registrada (a rotina a apaga depois do prazo), e uma foto gravada nunca
+ * fica na lixeira. Item de outra pessoa ou removido no meio do envio: 404 e a foto enviada é apagada na hora.
  */
-export async function addPantryItemPhoto(userId: string, id: string, file: File): Promise<PantryItemDto> {
-    validatePhoto(file)
+export async function addPantryItemPhoto(userId: string, id: string, file: File, now = new Date()): Promise<PantryItemDto> {
+    validatePhoto(file, PANTRY_ITEM_PHOTO_MIME_TYPES, PANTRY_MESSAGES.itemPhotoInvalidType)
     const _id = toObjectId(id)
     if (!_id) throw notFound()
     await dbConnect()
@@ -166,12 +172,25 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File)
     if (!before) throw notFound()
     const fotoId = randomUUID()
     const foto: IPantryPhoto = { id: fotoId, key: itemPhotoKey(userId, id, fotoId, file.type, randomUUID().slice(0, 8)), mediaType: file.type }
-    await uploadFile(foto.key, new Uint8Array(await file.arrayBuffer()), file.type)
-    const after = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $push: { fotos: { $each: [foto], $position: 0 } }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
-    if (!after) {
-        await queuePhotoDeletion(userId, [foto.key])
+    await reservePhotoKey(userId, foto.key, new Date(now.getTime() + ITEM_PHOTO_RESERVATION_MS))
+    try {
+        await uploadFile(foto.key, new Uint8Array(await file.arrayBuffer()), file.type)
+    } catch (error) {
         await flushPhotoDeletionQuietly([foto.key])
-        throw notFound()
+        throw error
+    }
+    let after: IPantryItem
+    try {
+        after = await withTransaction(async (session) => {
+            const row = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $push: { fotos: { $each: [foto], $position: 0 } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
+            if (!row) throw notFound()
+            await releasePhotoReservation(foto.key, session)
+            return row
+        })
+    } catch (error) {
+        // Item sumiu: a gravação foi recusada, apaga agora. Outra falha (resultado incerto): a reserva fica para a rotina.
+        if (error instanceof DomainError && error.status === 404) await flushPhotoDeletionQuietly([foto.key])
+        throw error
     }
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "ADICIONAR_FOTO_DESPENSA", antes: { fotos: before.fotos?.length ?? 0 }, depois: { fotos: after.fotos?.length ?? 0 } })
     return toPantryItemDto(after)

@@ -251,7 +251,8 @@ dentro do `dbConnect()`.
     `REMOVER_FOTO_DESPENSA`), ver "Foto do item no painel" na seção "Lista".
 - **Tela (FOM-2, mobile first: celular de 360 a 430 px primeiro, depois tablet e desktop):** ver a seção "Tela".
 - **Rotina diária `despensa-limpar-envios` (03:30):** descarta envios em `rascunho`, `conferencia` ou `erro` sem
-  mudança há mais de 7 dias e apaga as fotos registradas para exclusão (inclusive as que o Storage recusou antes).
+  mudança há mais de 7 dias e apaga as fotos registradas para exclusão (inclusive as que o Storage recusou antes);
+  uma reserva de foto do item ainda no prazo (`liberarEm` no futuro, FOM-11) fica para a próxima rodada.
 
 ## Tela
 
@@ -606,21 +607,33 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   botão de 80 px com um selo de câmera no canto, rótulo "Trocar foto do produto" (com foto) ou "Adicionar foto do
   produto" (sem foto). Tocar abre o menu Galeria / Câmera — o mesmo `usePhotoInputs` do envio (câmera própria na
   traseira com o reconhecimento configurado; o `<input capture="environment">` como reserva), com a Galeria limitada
-  a **uma** foto (`multiple: false`) e a mesma triagem de tipo e tamanho. Com foto, o menu tem também "Remover foto",
-  que pede "Remover esta foto de <nome>?".
+  a **uma** foto (`multiple: false`). Com foto, o menu tem também "Remover foto", que pede "Remover esta foto de
+  <nome>?".
+  - Só JPG, PNG e WEBP (`PANTRY_ITEM_PHOTO_MIME_TYPES`, na tela e no servidor): HEIC não é mostrado pelo Chrome e a
+    capa viraria o ícone de embalagem. HEIC escolhido é recusado antes do envio com "<arquivo>: Formato não aceito
+    para a foto do produto. Use JPG, PNG ou WEBP." e a capa atual fica; sem `image/heic` no `accept`, o iOS converte a
+    foto da galeria para JPEG. O tamanho segue o limite do envio (10 MB).
   - A foto escolhida vai para `POST /api/despensa/itens/{id}/fotos` e entra **na frente** (`fotos[0]`, a capa); as
     anteriores continuam guardadas. Remover apaga a capa (a próxima vira a capa; sem nenhuma, volta o ícone). O
     painel aberto mostra o item devolvido na hora (`onItemChange` no `PantryList`, sem trocar a sessão do painel: a
     quantidade em edição fica) e a lista é relida. Avisos "Foto atualizada" e "Foto removida".
+  - O `onItemChange` do envio fica nas opções da mutation (chave `pantryItemPhotoMutationKey`), não no `mutate`:
+    fechar o painel no meio do envio e reabrir o item mostra o envio em andamento (`useMutationState` pelo id do
+    item: indicador por cima da capa e botão desativado) e a capa nova chega ao painel reaberto.
   - Enquanto envia, a capa atual continua, com o percentual (ou o giro, parado com movimento reduzido) por cima, e o
-    botão fica desativado (`aria-busy`); um segundo arquivo entregue no mesmo toque é ignorado. Falha mantém a capa e
-    avisa com a ação "Tentar de novo" (reenvia o mesmo arquivo). Cancelar a Galeria ou a Câmera não envia nem avisa.
+    botão fica desativado (`aria-busy`); um segundo arquivo entregue no mesmo toque (ou no painel reaberto) é
+    ignorado. Falha mantém a capa, avisa (toast) e mostra **dentro do painel**, ao lado da capa, a mensagem
+    (`role="alert"`) com o botão "Tentar de novo", que reenvia o mesmo arquivo e é alcançável pelo teclado (o foco do
+    painel modal não chega ao toast). Cancelar a Galeria ou a Câmera não envia nem avisa.
   - 404 do item (removido em outra aba) fecha o painel e relê a lista, como no ajuste; 404 `PHOTO_NOT_FOUND` (a foto
     já tinha saído) só avisa.
   - No servidor, a foto nova e a remoção sobem a `versao` do item (um salvamento da conferência que somava sobre a
-    versão lida refaz o plano e não perde a foto); a chave segue `itemPhotoKey` (`…/itens/<itemId>/<fotoId>-<token>.<ext>`);
-    a remoção registra a chave na lixeira na mesma transação e depois apaga do Storage; item removido entre o envio
-    ao Storage e a gravação manda a foto para a lixeira e responde 404. Auditoria `ADICIONAR_FOTO_DESPENSA` e
+    versão lida refaz o plano e não perde a foto); a chave segue `itemPhotoKey` (`…/itens/<itemId>/<fotoId>-<token>.<ext>`).
+    A chave é **reservada** na lixeira antes do upload (`reservePhotoKey`, com `liberarEm` = agora + 1 h) e a reserva
+    sai na MESMA transação que grava a foto no item: se o banco falha depois do upload (resultado incerto), a chave
+    continua registrada e a rotina diária a apaga depois do prazo; uma foto gravada nunca fica na lixeira. Falha no
+    upload ou item removido no meio (gravação recusada, 404) apaga a foto na hora. A remoção registra a chave na
+    lixeira na mesma transação e depois apaga do Storage. Auditoria `ADICIONAR_FOTO_DESPENSA` e
     `REMOVER_FOTO_DESPENSA` só com a contagem de fotos antes e depois.
   - A capa do `ScannedItemSheet` (escaneador) continua só leitura.
 - Estados: skeleton com o formato de grupos e linhas, "Não foi possível carregar a sua despensa" com tentar de novo,
@@ -680,8 +693,8 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   percentual sobre a capa de 80 px, em 360, 390 e ≥ 1024 px, nos modos Claro e Escuro; o menu Galeria / Câmera /
   Remover foto ancorado na capa; o anel de foco do botão ao abrir o painel pelo teclado (o botão passou a ser o
   primeiro controlável do painel); a troca da capa e a volta ao ícone com e sem movimento reduzido; a Galeria do
-  iOS/Safari e a câmera abertas pelo menu; uma foto HEIC da galeria (gravada, mas o navegador não a mostra e a capa
-  cai no ícone).
+  iOS/Safari e a câmera abertas pelo menu; uma foto HEIC da galeria do iPhone chegando como JPEG (sem `image/heic` no
+  `accept`); o aviso de falha com "Tentar de novo" ao lado da capa sem cortar o texto em 360 px.
 
 ## Escaneador (FOM-5)
 
@@ -954,9 +967,10 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-scanner.test.ts`: códigos lidos e digitados, bloqueio de repetição, situação e etapa do envio e o
     hash do `.wasm`;
   - `despensa-permission.test.ts`: migração única e seed;
-  - `despensa-item-photos.test.ts`: foto do item (capa nova na frente, `versao`, chave, auditoria só com contagens,
-    triagem 400 sem Storage, item removido no meio indo para a lixeira, remover pela lixeira, única foto,
-    `PHOTO_NOT_FOUND`, item de outra pessoa 404 e as rotas sem `pantry.use` 403);
+  - `despensa-item-photos.test.ts`: foto do item (capa nova na frente, `versao`, chave, reserva tirada ao gravar,
+    auditoria só com contagens, triagem 400 sem Storage, HEIC recusado, item removido no meio apagando a foto, banco
+    falhando depois do upload com a reserva apagada só depois do prazo, falha no upload, remover pela lixeira, única
+    foto, `PHOTO_NOT_FOUND`, item de outra pessoa 404 e as rotas sem `pantry.use` 403);
   - `despensa-camera-vision-settings.test.ts`: padrão, gravação pela central, desligado, modelo inválido e as
     permissões das duas rotas.
 - `__tests__/lib/`:
@@ -995,7 +1009,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs`, a Galeria de um arquivo só com `multiple: false` e o percentual);
   - `despensa-item-photo.test.tsx`: foto do item no painel (menu com e sem foto, capa nova na hora saindo do ícone,
-    cancelar sem envio, falha com "Tentar de novo" do mesmo arquivo, indicador e bloqueio de segundo envio, remover
+    cancelar sem envio, HEIC recusado antes do envio, falha com "Tentar de novo" dentro do painel reenviando o mesmo
+    arquivo, painel fechado e reaberto no meio do envio recebendo a capa nova, indicador e bloqueio de segundo envio, remover
     com confirmação até voltar ao ícone, 404 do item fechando o painel e `PHOTO_NOT_FOUND` só avisando);
   - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no
     canto com a área segura), barras que não recebem toques fora dos botões (nem os botões durante a saída), mira,

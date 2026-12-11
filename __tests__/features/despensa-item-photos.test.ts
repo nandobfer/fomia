@@ -72,6 +72,47 @@ describe("foto do item salvo", () => {
         expect(saved.versao).toBe(3)
         expect(uploadFile).toHaveBeenCalledWith(saved.fotos[0]!.key, expect.any(Uint8Array), "image/jpeg")
         expect(recordAudit).toHaveBeenCalledWith({ userId: ana, entidade: "ItemDespensa", entidadeId: id, acao: "ADICIONAR_FOTO_DESPENSA", antes: { fotos: 1 }, depois: { fotos: 2 } })
+        // A reserva da chave sai junto com a gravação: a rotina nunca apaga uma foto referenciada.
+        expect(trash.docs).toHaveLength(0)
+    })
+
+    it("HEIC (que o navegador não mostra na capa) responde 400 sem enviar ao Storage", async () => {
+        const id = String(seed(ana, [photo("capa")])._id)
+        const response = await postPhoto(id, jpeg(10, "image/heic"))
+        expect(response.status).toBe(400)
+        expect(((await response.json()) as { error: string }).error).toBe("Formato não aceito para a foto do produto. Use JPG, PNG ou WEBP.")
+        expect(uploadFile).not.toHaveBeenCalled()
+        expect((items.docs[0] as unknown as { fotos: unknown[] }).fotos).toHaveLength(1)
+    })
+
+    it("banco falha depois do upload: a chave continua reservada na lixeira e a rotina só a apaga depois do prazo", async () => {
+        const item = seed(ana, [photo("capa")])
+        const now = new Date("2026-12-11T12:00:00Z")
+        const write = vi.spyOn(items, "findOneAndUpdate").mockImplementationOnce(() => {
+            throw new Error("Mongo fora")
+        })
+        await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toThrow("Mongo fora")
+        write.mockRestore()
+        const key = (uploadFile.mock.calls[0] as unknown as [string])[0]
+        expect(trash.docs.map((row) => row.key)).toEqual([key])
+        expect(deleteFile).not.toHaveBeenCalled()
+        expect((items.docs[0] as unknown as { fotos: unknown[] }).fotos).toHaveLength(1)
+        const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
+        await flushPhotoDeletion(undefined, new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS - 1))
+        expect(deleteFile).not.toHaveBeenCalled()
+        await flushPhotoDeletion(undefined, new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS))
+        expect(deleteFile).toHaveBeenCalledWith(key)
+        expect(trash.docs).toHaveLength(0)
+    })
+
+    it("falha no envio ao Storage: nada fica no item nem na lixeira", async () => {
+        const item = seed(ana)
+        uploadFile.mockImplementationOnce(async () => {
+            throw new Error("MinIO fora")
+        })
+        await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg())).rejects.toThrow("MinIO fora")
+        expect((items.docs[0] as unknown as { fotos: unknown[] }).fotos).toEqual([])
+        expect(trash.docs).toHaveLength(0)
     })
 
     it("item sem foto recebe a primeira", async () => {
@@ -96,6 +137,7 @@ describe("foto do item salvo", () => {
         })
         await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg())).rejects.toMatchObject({ status: 404 })
         expect(deleteFile).toHaveBeenCalledTimes(1)
+        expect(trash.docs).toHaveLength(0)
         expect(recordAudit).not.toHaveBeenCalled()
     })
 

@@ -26,6 +26,14 @@ export const fakeApiState: FakeApiState = { submission: null, available: true, i
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
+/** Grava as fotos num objeto NOVO (como o servidor): a cópia que a tela guardou não muda por baixo dela. */
+function replaceItemPhotos(id: string, change: (fotos: string[]) => string[]): PantryItemDto {
+    const current = fakeApiState.items.find((row) => row.id === id)!
+    const next = { ...current, fotos: change(current.fotos) }
+    fakeApiState.items = fakeApiState.items.map((row) => (row.id === id ? next : row))
+    return next
+}
+
 export const fakeApi = {
     get: vi.fn(async (url: string) => {
         fakeApiState.calls.push({ method: "get", url })
@@ -65,9 +73,7 @@ export const fakeApi = {
         if (itemPhoto) {
             await fakeApiState.uploadGate
             if (fakeApiState.itemPhotoError) throw fakeApiState.itemPhotoError
-            const item = fakeApiState.items.find((row) => row.id === itemPhoto[1])!
-            item.fotos = [`nova-${fakeApiState.calls.length}`, ...item.fotos]
-            return ok({ ...item })
+            return ok(replaceItemPhotos(itemPhoto[1]!, (fotos) => [`nova-${fakeApiState.calls.length}`, ...fotos]))
         }
         return ok(null)
     }),
@@ -80,9 +86,7 @@ export const fakeApi = {
         const itemPhoto = url.match(/^\/despensa\/itens\/([^/]+)\/fotos\/([^/]+)$/)
         if (itemPhoto) {
             if (fakeApiState.itemPhotoError) throw fakeApiState.itemPhotoError
-            const item = fakeApiState.items.find((row) => row.id === itemPhoto[1])!
-            item.fotos = item.fotos.filter((foto) => foto !== itemPhoto[2])
-            return ok({ ...item })
+            return ok(replaceItemPhotos(itemPhoto[1]!, (fotos) => fotos.filter((foto) => foto !== itemPhoto[2])))
         }
         return ok(null)
     }),

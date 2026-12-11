@@ -6,8 +6,9 @@ import { PANTRY_MESSAGES, PANTRY_PHOTO_EXTENSIONS, PANTRY_PHOTO_MAX_BYTES, PANTR
  * pelo envio à IA e pela foto do item salvo.
  */
 
-export function validatePhoto(file: { type: string; size: number }): void {
-    if (!(PANTRY_PHOTO_MIME_TYPES as readonly string[]).includes(file.type)) throw new DomainError(400, PANTRY_MESSAGES.photoInvalidType, "PHOTO_INVALID_TYPE")
+/** `mimeTypes`/`invalidType`: a foto do item aceita menos formatos (só os que o navegador mostra). */
+export function validatePhoto(file: { type: string; size: number }, mimeTypes: readonly string[] = PANTRY_PHOTO_MIME_TYPES, invalidType: string = PANTRY_MESSAGES.photoInvalidType): void {
+    if (!mimeTypes.includes(file.type)) throw new DomainError(400, invalidType, "PHOTO_INVALID_TYPE")
     if (file.size <= 0 || file.size > PANTRY_PHOTO_MAX_BYTES) throw new DomainError(400, PANTRY_MESSAGES.photoTooLarge, "PHOTO_TOO_LARGE")
 }
 

@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { framerMotionMock } from "../helpers/framer-motion"
 import { fakeApi, fakeApiState, pantryItem, resetFakeApi, withQuery } from "../helpers/despensa-api"
 
@@ -87,21 +87,26 @@ describe("Foto do item no painel", () => {
         expect(coverSrc()).toContain("/fotos/capa")
     })
 
-    it("falha no envio mantém a capa, avisa e Tentar de novo reenvia o mesmo arquivo", async () => {
+    it("falha no envio mantém a capa e o painel mostra o aviso com Tentar de novo, alcançável pelo teclado, que reenvia o mesmo arquivo", async () => {
         fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa"] })]
         fakeApiState.itemPhotoError = axiosError(500, "Falha no servidor")
         await openItem()
         const file = jpg()
         pick([file])
-        await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
-        const [message, options] = toast.error.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }]
-        expect(message).toBe("Falha no servidor")
-        expect(options.action.label).toBe("Tentar de novo")
+        const alert = await screen.findByRole("alert")
+        expect(alert.textContent).toContain("Falha no servidor")
+        expect(toast.error).toHaveBeenCalledWith("Falha no servidor")
         expect(coverSrc()).toContain("/fotos/capa")
         expect(photoButton().disabled).toBe(false)
+        // O botão fica dentro do painel modal (o foco preso no diálogo o alcança), não no toast global.
+        const retry = screen.getByRole("button", { name: "Tentar de novo" })
+        expect(screen.getByRole("dialog").contains(retry)).toBe(true)
+        retry.focus()
+        expect(document.activeElement).toBe(retry)
         fakeApiState.itemPhotoError = null
-        act(() => options.action.onClick())
+        fireEvent.click(retry)
         await waitFor(() => expect(coverSrc()).toMatch(/\/fotos\/nova-/))
+        expect(screen.queryByRole("alert")).toBeNull()
         const sent = photoPosts() as unknown as [string, FormData][]
         expect(sent).toHaveLength(2)
         expect(sent[1]![1].get("foto")).toBe(file)
@@ -122,6 +127,39 @@ describe("Foto do item no painel", () => {
         await act(async () => release())
         await waitFor(() => expect(photoButton().disabled).toBe(false))
         expect(screen.queryByRole("status", { name: "Enviando" })).toBeNull()
+    })
+
+    it("HEIC da galeria é recusado antes do envio (a capa viraria o ícone) e a capa atual fica", async () => {
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa"] })]
+        await openItem()
+        expect(gallery().accept).toBe("image/jpeg,image/png,image/webp")
+        pick([new File([new Uint8Array(8)], "IMG_1.HEIC", { type: "image/heic" })])
+        await act(async () => undefined)
+        expect(photoPosts()).toHaveLength(0)
+        expect(toast.error).toHaveBeenCalledWith("IMG_1.HEIC: Formato não aceito para a foto do produto. Use JPG, PNG ou WEBP.")
+        expect(coverSrc()).toContain("/fotos/capa")
+    })
+
+    it("fechar e reabrir o item no meio do envio: o painel reaberto mostra o envio e recebe a capa nova", async () => {
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa"] })]
+        let release = () => undefined as void
+        fakeApiState.uploadGate = new Promise<void>((resolve) => (release = resolve))
+        await openItem()
+        pick([jpg()])
+        await waitFor(() => expect(photoButton().disabled).toBe(true))
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fechar" }))
+        await waitFor(() => expect(screen.queryByTestId("pantry-item-photo")).toBeNull())
+        fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
+        await screen.findByTestId("pantry-item-photo")
+        expect(photoButton().disabled).toBe(true)
+        expect(screen.getByRole("status", { name: "Enviando" })).toBeTruthy()
+        expect(coverSrc()).toContain("/fotos/capa")
+        // Um arquivo escolhido no painel reaberto não dispara um segundo envio.
+        pick([jpg("2.jpg")])
+        await act(async () => release())
+        await waitFor(() => expect(coverSrc()).toMatch(/\/fotos\/nova-/))
+        expect(photoButton().disabled).toBe(false)
+        expect(photoPosts()).toHaveLength(1)
     })
 
     it("Remover foto pede confirmação e a próxima foto vira a capa", async () => {

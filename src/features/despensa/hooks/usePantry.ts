@@ -315,21 +315,29 @@ export function useDiscardScannedProduct() {
     })
 }
 
+/** Chave das mutations de foto do item: um painel reaberto acha o envio ainda em andamento do mesmo item. */
+export const pantryItemPhotoMutationKey = ["despensa", "item-foto"] as const
+
 /**
- * Foto nova do item salvo (vira a capa). Os avisos de erro ficam com quem chama (oferece "Tentar de novo" com o mesmo
- * arquivo; o 404 fecha o painel). `onProgress`: fração já enviada (0 a 1).
+ * Foto nova do item salvo (vira a capa). Os avisos de erro ficam com quem chama (o painel mostra "Tentar de novo" com o
+ * mesmo arquivo; o 404 fecha o painel). `onProgress`: fração já enviada (0 a 1).
+ *
+ * `onItemChange` fica nas opções da mutation (não no `mutate`): roda mesmo se o painel que começou o envio foi fechado,
+ * então o painel reaberto no meio do envio recebe a capa nova.
  */
-export function useAddPantryItemPhoto() {
+export function useAddPantryItemPhoto(options: { onItemChange?: (item: PantryItemDto) => void } = {}) {
     const queryClient = useQueryClient()
     return useMutation({
+        mutationKey: pantryItemPhotoMutationKey,
         mutationFn: async ({ id, file, onProgress }: { id: string; file: File; onProgress?: (fraction: number) => void }) => {
             const form = new FormData()
             form.append("foto", file)
             const config = onProgress ? { onUploadProgress: (event: AxiosProgressEvent) => onProgress(event.total ? event.loaded / event.total : (event.progress ?? 0)) } : undefined
             return unwrapApi((await api.post<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/fotos`, form, config)).data)
         },
-        onSuccess: () => {
+        onSuccess: (item) => {
             toast.success("Foto atualizada")
+            options.onItemChange?.(item)
             void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
         },
     })

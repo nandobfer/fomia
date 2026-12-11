@@ -17,9 +17,26 @@ export async function queuePhotoDeletion(userId: string, keys: readonly string[]
     )
 }
 
-/** Apaga do Storage as chaves registradas (`keys` restringe; sem ele, todas). Devolve quantas ficaram pendentes. */
-export async function flushPhotoDeletion(keys?: readonly string[]): Promise<{ apagadas: number; pendentes: number }> {
-    const rows = await PantryStorageTrash.find(keys ? { key: { $in: [...keys] } } : {}).lean<IPantryStorageTrash[]>()
+/**
+ * Reserva a chave de uma foto ANTES de enviá-la ao Storage: se a gravação da referência nunca acontecer (o banco
+ * falhou depois do upload), a chave continua registrada e a rotina a apaga depois de `liberarEm`. Quem grava a referência
+ * tira a reserva na MESMA transação (`releasePhotoReservation`), então uma foto referenciada nunca é apagada.
+ */
+export async function reservePhotoKey(userId: string, key: string, liberarEm: Date): Promise<void> {
+    await PantryStorageTrash.insertMany([{ key, userId, tentativas: 0, liberarEm }])
+}
+
+export async function releasePhotoReservation(key: string, session?: ClientSession): Promise<void> {
+    await PantryStorageTrash.deleteMany({ key }, session ? { session } : {})
+}
+
+/**
+ * Apaga do Storage as chaves registradas (`keys` restringe; sem ele, todas as liberadas: uma reserva ainda no prazo
+ * fica). Devolve quantas ficaram pendentes.
+ */
+export async function flushPhotoDeletion(keys?: readonly string[], now = new Date()): Promise<{ apagadas: number; pendentes: number }> {
+    const found = await PantryStorageTrash.find(keys ? { key: { $in: [...keys] } } : {}).lean<IPantryStorageTrash[]>()
+    const rows = keys ? found : found.filter((row) => !row.liberarEm || new Date(row.liberarEm).getTime() <= now.getTime())
     let apagadas = 0
     let pendentes = 0
     for (const row of rows) {
