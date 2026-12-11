@@ -7,7 +7,7 @@ import { PresenceSwap } from "@/components/motion/PresenceSwap"
 import { Button } from "@/components/ui/button"
 import { PhotoPicker, type PhotoPickerItem } from "@/components/ui/photo-picker"
 import { withBasePath } from "@/lib/base-path"
-import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_PRODUCT_PHOTOS_MAX, photoRejectionMessage } from "../../constants"
+import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_PRODUCT_PHOTOS_MAX, photoRejectionMessage, photosOverLimitMessage } from "../../constants"
 import { draftItem, type DeparaDraft } from "../../depara-choices"
 import { browserShows, type PendingUpload } from "../../hooks/usePhotoUploadQueue"
 import type { DeparaReadingDto, PantrySubmissionPhotoDto } from "../../types"
@@ -51,8 +51,13 @@ export function DeparaNewProduct({ descricao, photos, pending, progress, reading
                 mimeTypes={PANTRY_PHOTO_MIME_TYPES}
                 maxBytes={PANTRY_PHOTO_MAX_BYTES}
                 photos={items}
-                disabled={disabled || lendo || full}
-                onAdd={(files) => onAddPhotos(files.slice(0, Math.max(0, PANTRY_PRODUCT_PHOTOS_MAX - items.length)))}
+                disabled={disabled || lendo}
+                addDisabled={full}
+                onAdd={(files) => {
+                    const room = Math.max(0, PANTRY_PRODUCT_PHOTOS_MAX - items.length)
+                    if (files.length > room) toast.warning(photosOverLimitMessage(files.length - room, PANTRY_PRODUCT_PHOTOS_MAX))
+                    if (room > 0) onAddPhotos(files.slice(0, room))
+                }}
                 onRemove={onRemovePhoto}
                 onReject={(file, reason) => toast.error(photoRejectionMessage(file, reason))}
             />

@@ -51,6 +51,47 @@ describe("migração da capa das fotos", () => {
         expect(submissionWrites).not.toHaveBeenCalled()
     })
 
+    it("mudança gravada por outra instância entre a leitura e a escrita não é desfeita: relê e recalcula", async () => {
+        const item = items.seed({ userId: new Types.ObjectId(), nome: "Arroz", fotos: [foto("a"), foto("b")], versao: 2 })
+        const envio = submissions.seed({ userId: new Types.ObjectId(), status: "rascunho", revisao: 4, codigoEscaneado: "7891000100103", fotos: [{ id: "p", key: "k", tipo: "embalagem", mediaType: "image/jpeg", nome: "", papel: "rotulo" }] })
+        const findItems = items.find
+        const findSubmissions = submissions.find
+        // A outra instância já atende: logo depois da leitura da migração, a pessoa escolhe a capa "b" e acrescenta "c";
+        // no envio, uma foto nova entra.
+        items.find = (...args: Parameters<typeof findItems>) => {
+            const query = findItems(...args)
+            return { ...query, lean: async () => {
+                const rows = await query.lean()
+                const doc = items.docs.find((row) => String(row._id) === String(item._id))!
+                doc.fotos = [foto("a", false), foto("b", true), foto("c", false)]
+                doc.versao = 3
+                return rows
+            } }
+        }
+        submissions.find = (...args: Parameters<typeof findSubmissions>) => {
+            const query = findSubmissions(...args)
+            return { ...query, lean: async () => {
+                const rows = await query.lean()
+                const doc = submissions.docs.find((row) => String(row._id) === String(envio._id))!
+                doc.fotos = [...(doc.fotos as unknown[]), { id: "nova", key: "k2", tipo: "embalagem", mediaType: "image/jpeg", nome: "" }]
+                doc.revisao = 5
+                return rows
+            } }
+        }
+        try {
+            await migratePantryPhotoCover()
+        } finally {
+            items.find = findItems
+            submissions.find = findSubmissions
+        }
+        const saved = items.docs[0]!
+        expect((saved.fotos as { id: string; capa: boolean }[]).map((row) => `${row.id}${row.capa ? "*" : ""}`)).toEqual(["a", "b*", "c"])
+        const migrado = submissions.docs[0]!
+        expect((migrado.fotos as { id: string }[]).map((row) => row.id)).toEqual(["p", "nova"])
+        expect("codigoEscaneado" in migrado).toBe(false)
+        expect((migrado.fotos as Record<string, unknown>[]).some((row) => "papel" in row)).toBe(false)
+    })
+
     it("falha na migração sobe até o boot (o inicializador rejeita)", async () => {
         const find = items.find
         items.find = () => {

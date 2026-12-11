@@ -54,11 +54,12 @@ export function DeparaPanel({ submission, existing, categories }: DeparaPanelPro
     const [actionsRef, shakeActions] = useShake()
     const busy = conclude.isPending || cancel.isPending
     const existentes = useMemo(() => new Set(existing.map((item) => item.id)), [existing])
-    const fotosPorItem = useMemo(() => {
-        const counts = new Map<string, number>()
-        for (const foto of submission.fotos) if (foto.itemNota) counts.set(foto.itemNota, (counts.get(foto.itemNota) ?? 0) + 1)
-        return counts
+    const fotoIdsPorItem = useMemo(() => {
+        const ids = new Map<string, string[]>()
+        for (const foto of submission.fotos) if (foto.itemNota) ids.set(foto.itemNota, [...(ids.get(foto.itemNota) ?? []), foto.id])
+        return ids
     }, [submission.fotos])
+    const fotosPorItem = useMemo(() => new Map([...fotoIdsPorItem].map(([chave, ids]) => [chave, ids.length])), [fotoIdsPorItem])
     const pendentes = pendingCount(linhas, choices, existentes, fotosPorItem)
     const payload = deparaPayload(linhas, choices, existentes, fotosPorItem)
 
@@ -70,11 +71,12 @@ export function DeparaPanel({ submission, existing, categories }: DeparaPanelPro
         }
     }, [choices, submission.id])
 
-    // Leitura pedida que terminou: aplicada no próprio render (o React refaz o render na hora, sem efeito em cascata).
-    const resolved = resolveDeparaReadings(linhas, choices, submission.deparaLeituras, existing)
+    // Leitura pedida que terminou (ou que deixou de valer porque as fotos mudaram): aplicada no próprio render (o React
+    // refaz o render na hora, sem efeito em cascata).
+    const resolved = resolveDeparaReadings(linhas, choices, submission.deparaLeituras, existing, fotoIdsPorItem)
     if (resolved) {
         setChoices(resolved.choices)
-        setNotices((current) => ({ ...current, ...resolved.notices }))
+        setNotices((current) => ({ ...current, ...resolved.notices, ...Object.fromEntries(resolved.cleared.map((chave) => [chave, PANTRY_MESSAGES.deparaReadingStale])) }))
     }
 
     const change = (chave: string, choice: DeparaChoice) => {

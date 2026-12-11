@@ -1,3 +1,4 @@
+import { validGtin } from "./barcode/gtin"
 import { normalizeBarcode, normalizeName } from "./normalize"
 
 /**
@@ -111,10 +112,22 @@ interface Score {
     score: number
 }
 
+/**
+ * GTIN confiável da linha e do produto (dígito verificador certo) diferentes: são embalagens diferentes (ex.: o mesmo
+ * leite de 500 ml e de 1 L), então o produto não é sugerido nem pelo nome. Código interno do varejista (sem formato de
+ * GTIN) não conta como evidência.
+ */
+function gtinConflict(productCode: string | null, lineCodes: readonly string[]): boolean {
+    if (!productCode || !validGtin(productCode)) return false
+    const gtins = lineCodes.filter((code) => validGtin(code))
+    return gtins.length > 0 && !gtins.includes(productCode)
+}
+
 function scoreProduct(product: DeparaProduct, line: DeparaLineInput, descricaoNorm: string, lineSources: readonly (readonly string[])[], descricaoTokens: readonly string[]): Score | null {
-    const codes = [normalizeBarcode(line.codigo), normalizeBarcode(line.codigoBarras)].filter(Boolean)
+    const codes = [normalizeBarcode(line.codigo), normalizeBarcode(line.codigoBarras)].filter((code): code is string => Boolean(code))
     const productCode = normalizeBarcode(product.codigoBarras)
     if (productCode && codes.includes(productCode)) return { tier: 3, score: 0 }
+    if (gtinConflict(productCode, codes)) return null
     if (descricaoNorm && product.nomesNota.some((nome) => normalizeName(nome).trim() === descricaoNorm)) return { tier: 2, score: 0 }
     const productTokens = deparaTokens(product.nome)
     let best: number | null = null
@@ -144,15 +157,18 @@ export function suggestDeparaTarget(line: DeparaLineInput, products: readonly De
 }
 
 /**
- * Filtro do seletor de produtos: trecho do nome, da marca ou de um nome da nota (sem acento nem caixa) ou os dígitos
- * do código de barras. Sem termo, todos.
+ * Filtro do seletor de produtos: trecho do nome, da marca ou de um nome da nota (sem acento nem caixa), trecho do código
+ * de barras como exibido (inclusive Code-128 com letras, sem caixa) ou os dígitos dele. Sem termo, todos.
  */
 export function filterDeparaProducts<T extends DeparaProduct>(products: readonly T[], term: string): T[] {
     const query = normalizeName(term).trim()
     if (!query) return [...products]
     const digits = term.replace(/\D/g, "")
+    const code = normalizeBarcode(term)?.toLowerCase() ?? null
     return products.filter((product) => {
-        if (digits.length >= 3 && normalizeBarcode(product.codigoBarras)?.includes(digits)) return true
+        const productCode = normalizeBarcode(product.codigoBarras)?.toLowerCase()
+        if (productCode && code && productCode.includes(code)) return true
+        if (digits.length >= 3 && productCode?.includes(digits)) return true
         return [product.nome, product.marca ?? "", ...product.nomesNota].some((text) => normalizeName(text).includes(query))
     })
 }

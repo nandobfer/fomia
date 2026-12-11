@@ -8,7 +8,7 @@ import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
 import { userChannel } from "@/lib/pusher/channel-names"
 import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
 import type { ApiResponse } from "@/lib/types/api"
-import { PANTRY_MESSAGES, PANTRY_PACKAGE_LABELS, PANTRY_SUBMISSION_EVENT, photosDroppedMessage, type PantryPhotoKind } from "../constants"
+import { PANTRY_MESSAGES, PANTRY_PACKAGE_LABELS, PANTRY_SUBMISSION_EVENT, photosDroppedGenericMessage, photosDroppedMessage, type PantryPhotoKind } from "../constants"
 import type { ConcludeDeparaInput, DeparaReadInput, PantryListFilters, ReviewItem, SubmissionRef } from "../schemas"
 import { formatQuantity } from "../units"
 import type { PantryAgentAvailabilityDto, PantryDeparaResultDto, PantryItemDto, PantrySaveResultDto, PantrySubmissionDto, PantrySubmissionEventDto } from "../types"
@@ -55,6 +55,16 @@ export function usePantryAgentAvailability() {
     return useQuery({ queryKey: pantryKeys.availability, queryFn: async () => unwrapApi((await api.get<ApiResponse<PantryAgentAvailabilityDto>>("/despensa/agente/disponibilidade")).data) })
 }
 
+/** Confirmação do gravado direto (sem Pusher); falha de rede vira `null` (o aviso genérico ainda sai). */
+async function fetchSaveReceipt(id: string): Promise<PantrySubmissionEventDto | null> {
+    try {
+        const response = (await api.get<ApiResponse<PantrySubmissionEventDto | null>>("/despensa/envio/gravado", { params: { id } })).data
+        return response.success ? (response.data ?? null) : null
+    } catch {
+        return null
+    }
+}
+
 async function fetchSubmission(): Promise<PantrySubmissionDto | null> {
     const response = (await api.get<ApiResponse<PantrySubmissionDto | null>>("/despensa/envio")).data
     if (!response.success) throw new Error(response.error ?? "Resposta inválida")
@@ -76,6 +86,7 @@ export async function announceSavedProduct(queryClient: QueryClient, event: Pant
         : undefined
     if (!item) {
         toast.success(PANTRY_MESSAGES.submissionSaved)
+        if (event.fotosDescartadas) toast.warning(photosDroppedGenericMessage(event.fotosDescartadas))
         return
     }
     const embalagens = event.embalagens ?? 1
@@ -119,11 +130,12 @@ export function usePantrySubmission(userId: string) {
         queryFn: async () => {
             const before = queryClient.getQueryData<PantrySubmissionDto | null>(pantryKeys.submission)
             const data = await fetchOrderedSubmission(queryClient)
-            // Leitura de produto que sumiu sem salvar nem cancelar: foi gravada direto na despensa.
+            // Leitura de produto que sumiu sem salvar nem cancelar: foi gravada direto na despensa. A confirmação
+            // consultável traz o produto e as fotos que não entraram; sem ela, o aviso genérico.
             if (before?.status === "processando" && before.modo === "produto" && !data && !announced.has(before.id)) {
                 announced.add(before.id)
-                toast.success(PANTRY_MESSAGES.submissionSaved)
-                void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
+                const receipt = await fetchSaveReceipt(before.id)
+                void announceSavedProduct(queryClient, receipt ?? { id: before.id, status: "gravado" })
             }
             return data
         },

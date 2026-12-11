@@ -165,13 +165,16 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
             // A foto nova entra na frente como a capa; as outras deixam de ser capa (só sobre a versão lida).
             const current = await PantryItem.findOne({ _id, userId: owner }, null, { session }).lean<IPantryItem>()
             if (!current) throw notFound()
+            // O teto vale sobre o estado que vai ser gravado: outra foto gravada durante o upload pode tê-lo completado.
+            if ((current.fotos?.length ?? 0) >= PANTRY_ITEM_PHOTOS_MAX) throw new DomainError(400, PANTRY_MESSAGES.itemPhotoLimit, "PHOTO_LIMIT")
             const row = await PantryItem.findOneAndUpdate({ _id, userId: owner, versao: versionOf(current) }, { $set: { fotos: prependAsCover(photosOf(current), { ...foto, capa: true }) }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
             if (!row) throw itemChanged()
             return row
         })
     } catch (error) {
-        // Item sumiu: a gravação foi recusada, apaga agora. Outra falha (resultado incerto): a reserva fica para a rotina.
-        if (error instanceof DomainError && error.status === 404) await flushPhotoDeletionQuietly([foto.key])
+        // Item sumiu ou o teto foi completado no meio: a gravação foi recusada, apaga agora. Outra falha (resultado
+        // incerto): a reserva fica para a rotina.
+        if (error instanceof DomainError && (error.status === 404 || error.code === "PHOTO_LIMIT")) await flushPhotoDeletionQuietly([foto.key])
         // Reserva perdida para a rotina: ela pode ter apagado a chave ANTES de o upload criar o objeto (e já tirou a
         // linha). Registra de novo para exclusão e tenta agora; o que falhar fica para a próxima rodada.
         if (error instanceof DomainError && error.code === "PHOTO_UPLOAD_EXPIRED") {

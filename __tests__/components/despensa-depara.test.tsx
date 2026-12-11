@@ -128,12 +128,12 @@ describe("Depara da nota", () => {
         const upload = fakeApiState.calls.find((call) => call.url === "/despensa/envio/fotos")!.body as FormData
         expect([upload.get("tipo"), upload.get("envioId"), upload.get("itemNota")]).toEqual(["embalagem", "s1", "l2"])
 
-        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null }] }
+        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null, fotos: [] }] }
         fireEvent.click(within(novo).getByRole("button", { name: /Ler com IA/ }))
         expect(await within(novo).findByText("Lendo o produto…")).toBeTruthy()
         expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/ler")!.body).toEqual({ id: "s1", revisao: 4, chave: "l2" })
 
-        fakeApiState.submission = { ...comFoto, revisao: 6, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, item: reviewItem({ chave: "l2", nome: "Sabonete Líquido Ypê 500 ml", embalagem: "frasco", conteudoValor: 500, conteudoUnidade: "ml", fotos: ["p1"] }) }] }
+        fakeApiState.submission = { ...comFoto, revisao: 6, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], item: reviewItem({ chave: "l2", nome: "Sabonete Líquido Ypê 500 ml", embalagem: "frasco", conteudoValor: 500, conteudoUnidade: "ml", fotos: ["p1"] }) }] }
         await refreshSubmission()
         const edit = await within(novo).findByRole("button", { name: /Conferir produto/ })
         expect(within(novo).getByText("Sabonete Líquido Ypê 500 ml")).toBeTruthy()
@@ -158,13 +158,63 @@ describe("Depara da nota", () => {
         renderScreen()
         await screen.findByTestId("depara-panel")
         fireEvent.click(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: "Criar produto novo" }))
-        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 4, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null }] }
+        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 4, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null, fotos: [] }] }
         fireEvent.click(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: /Ler com IA/ }))
         await within(card("SAB LIQ YPE 500ML")).findByText("Lendo o produto…")
-        fakeApiState.submission = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: "cafe", item: reviewItem({ chave: "l2", nome: "Café" }) }] }
+        fakeApiState.submission = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: "cafe", fotos: ["p1"], item: reviewItem({ chave: "l2", nome: "Café" }) }] }
         await refreshSubmission()
         expect(await within(card("SAB LIQ YPE 500ML")).findByText("Já está na despensa: vinculado a Café Pilão")).toBeTruthy()
         expect(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: "Produto de SAB LIQ YPE 500ML: Café Pilão" })).toBeTruthy()
         expect(concluir().disabled).toBe(false)
+        // O vínculo veio da leitura: o servidor aplica o rótulo e guarda as fotos lidas.
+        fireEvent.click(within(card("LEITE INT PIRACANJUBA 1L")).getByRole("button", { name: "Ignorar item" }))
+        fireEvent.click(concluir())
+        await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/concluir")).toBeTruthy())
+        const body = fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/concluir")!.body as { linhas: { chave: string; destino: unknown }[] }
+        expect(body.linhas[1]).toEqual({ chave: "l2", destino: { tipo: "existente", id: "cafe", quantidade: 1, leitura: true } })
+    })
+
+    it("fotos trocadas depois da leitura: o resultado deixa de valer, volta o Ler com IA e Concluir bloqueia", async () => {
+        const foto = { id: "p1", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg", codigos: [], itemNota: "l2" }
+        const lido = deparaSubmission({ fotos: [...deparaSubmission().fotos, foto], deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], item: reviewItem({ chave: "l2", nome: "Café Pilão", fotos: ["p1"] }) }] })
+        window.localStorage.setItem("fomia:despensa:depara:s1", JSON.stringify({ l2: { tipo: "novo", aguardando: false, draft: reviewItem({ chave: "l2", nome: "Café Pilão" }) } }))
+        fakeApiState.submission = lido
+        renderScreen()
+        await screen.findByTestId("depara-panel")
+        expect(within(card("SAB LIQ YPE 500ML")).getByText("Café Pilão")).toBeTruthy()
+        // Trocou a foto: o servidor tira a leitura do item (as fotos mudaram).
+        fakeApiState.submission = { ...lido, revisao: 4, fotos: [...deparaSubmission().fotos, { ...foto, id: "p2" }], deparaLeituras: [] }
+        await refreshSubmission()
+        const novo = within(card("SAB LIQ YPE 500ML")).getByTestId("depara-new-product")
+        expect(await within(novo).findByRole("button", { name: /Ler com IA/ })).toBeTruthy()
+        expect(within(novo).queryByText("Café Pilão")).toBeNull()
+        expect(within(card("SAB LIQ YPE 500ML")).getByText("As fotos deste produto mudaram. Leia com IA de novo antes de concluir.")).toBeTruthy()
+        expect(concluir().disabled).toBe(true)
+    })
+
+    it("produto novo com 8 fotos: adicionar bloqueia, remover continua; lote acima do teto avisa quantas ficaram de fora", async () => {
+        const cheio = Array.from({ length: 8 }, (_, index) => ({ id: `p${index}`, tipo: "embalagem" as const, nome: `p${index}.jpg`, mediaType: "image/jpeg", codigos: [], itemNota: "l2" }))
+        fakeApiState.submission = deparaSubmission({ fotos: [...deparaSubmission().fotos, ...cheio] })
+        renderScreen()
+        await screen.findByTestId("depara-panel")
+        fireEvent.click(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: "Criar produto novo" }))
+        const novo = within(card("SAB LIQ YPE 500ML")).getByTestId("depara-new-product")
+        expect(within(novo).getByRole<HTMLButtonElement>("button", { name: /Galeria/ }).disabled).toBe(true)
+        const remover = within(novo).getAllByRole<HTMLButtonElement>("button", { name: /^Remover/ })
+        expect(remover).toHaveLength(8)
+        expect(remover.every((button) => !button.disabled)).toBe(true)
+        fireEvent.click(remover[0]!)
+        await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete" && call.url === "/despensa/envio/fotos/p0")).toBe(true))
+    })
+
+    it("lote de 10 fotos num produto novo vazio: sobem 8 e o aviso diz que 2 não entraram", async () => {
+        renderScreen()
+        await screen.findByTestId("depara-panel")
+        fireEvent.click(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: "Criar produto novo" }))
+        const novo = within(card("SAB LIQ YPE 500ML")).getByTestId("depara-new-product")
+        const files = Array.from({ length: 10 }, (_, index) => new File([new Uint8Array(4)], `f${index}.jpg`, { type: "image/jpeg" }))
+        fireEvent.change(within(novo).getByTestId("photo-picker-gallery"), { target: { files } })
+        expect(toast.warning).toHaveBeenCalledWith("2 fotos não entraram: o limite é de 8 fotos por produto.")
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos")).toHaveLength(8))
     })
 })

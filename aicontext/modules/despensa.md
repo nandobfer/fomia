@@ -45,7 +45,8 @@ aparelho (`<input capture="environment">`).
 - `src/components/ui/search-picker.tsx` e `field-trigger.tsx`: o seletor com busca do depara (o mesmo do Opex).
 - `src/components/ui/responsive-panel.tsx`: `ResponsivePanel` (painel inferior ou tela cheia no celular, janela a
   partir de `md`).
-- `src/lib/db/models/PantryItem.ts` (`pantry_items`) e `PantrySubmission.ts` (`pantry_submissions`).
+- `src/lib/db/models/PantryItem.ts` (`pantry_items`), `PantrySubmission.ts` (`pantry_submissions`) e
+  `PantrySaveReceipt.ts` (`pantry_save_receipts`, a confirmação do gravado direto, TTL de 1 dia).
 - `src/lib/db/models/AppMigration.ts` (`app_migrations`), `src/lib/db/migrations/grant-pantry-permission.ts`,
   `migrate-pantry-packaging.ts` (FOM-3) e `migrate-pantry-photo-cover.ts` (FOM-10).
 
@@ -75,7 +76,7 @@ aparelho (`<input capture="environment">`).
 | `nomesNota`, `nomesNotaNormalizados` | Nomes com que o produto apareceu nas notas (depara), sem repetir (sem acento nem caixa), o mais recente por último; servem à similaridade do depara e a ficha mostra o mais recente como "Nome na nota" (FOM-10) |
 | `nutricional` | Porção (valor e unidade), kcal, carboidratos, açúcares totais e adicionados, proteínas, gorduras totais, saturadas e trans, fibra (g) e sódio (mg). Todos opcionais |
 | `nutricionalExtra` | Linhas livres: nome, valor e unidade |
-| `fotos` | Fotos do produto, **até 12** (`PANTRY_ITEM_PHOTOS_MAX`), cada uma com `capa` (FOM-10): com fotos, sempre **exatamente uma** capa (`withCover`; item antigo sem marcação: a primeira). A capa é a miniatura da lista, a do topo do painel e a da opção do seletor do depara. Foto acrescentada (gravar direto, soma da conferência, depara) nunca troca a capa; num produto sem foto, a primeira nova vira a capa. Acima do teto as novas não entram (as atuais nunca saem) e a tela avisa "<nome> já tem 12 fotos; as novas não foram guardadas." |
+| `fotos` | Fotos do produto, **até 12** (`PANTRY_ITEM_PHOTOS_MAX`), cada uma com `capa` (FOM-10): com fotos, sempre **exatamente uma** capa (`withCover`; item antigo sem marcação: a primeira). A capa é a miniatura da lista, a do topo do painel e a da opção do seletor do depara. Foto acrescentada (gravar direto, soma da conferência, depara) nunca troca a capa; num produto sem foto, a primeira nova vira a capa. O teto vale só para as fotos **novas**: as que o item já tem nunca saem — nem num item antigo com mais de 12 (`capPhotos` só limita as do envio) — e acima dele as novas não entram e a tela avisa "<nome> já tem 12 fotos; as novas não foram guardadas." |
 
 Exibição (`formatPackaging`): "2 caixas de 1 kg", "1 caixa de 20 mg", "1 caixa com 12 unidades", "3 unidades" (sem
 conteúdo), "1,5 pacote de 500 g". Singular quando 0 < quantidade < 2; plural no resto. Nada é achatado no total.
@@ -144,7 +145,10 @@ dentro do `dbConnect()`.
 
 ### Migração da capa e dos nomes da nota (`migrate-pantry-photo-cover`, FOM-10)
 
-Registrada depois de `migrate-pantry-packaging`, roda a cada subida e é idempotente (a segunda execução não escreve):
+Registrada depois de `migrate-pantry-packaging`, roda a cada subida e é idempotente (a segunda execução não escreve).
+Cada escrita só vale sobre a `versao` do item (ou a `revisao` do envio) que leu: se outra instância já atendendo gravar
+uma foto, uma capa ou mudar o envio no meio, a migração relê e recalcula (até 5 vezes; depois, erro na subida) em vez
+de regravar a lista antiga.
 item com fotos e sem exatamente uma capa marcada ganha a capa na primeira (a regra antiga era "a primeira é a capa");
 item sem `nomesNota` ganha as listas vazias; envios abertos perdem `codigoEscaneado` e o `papel` das fotos (campos do
 escaneador, removido). Qualquer falha sobe até o `dbConnect()` e derruba a subida.
@@ -167,6 +171,9 @@ escaneador, removido). Qualquer falha sobe até o `dbConnect()` e derruba a subi
     produto novo de um item da nota; 400 `PHOTO_LIMIT`); fotos de nota sem limite;
   - vão como vieram, sem conversão (decisão D2). HEIC só é lido pelos modelos que aceitam o formato; com os demais, a
     leitura falha;
+  - as regras (estado do envio, tipo, teto) valem também na **escrita**: o `$push` só grava sobre a `revisao`
+    conferida; outra foto ou uma leitura começada durante o upload fazem reler e conferir de novo, e a foto recusada é
+    apagada (o mesmo para a foto do item salvo: o teto de 12 é conferido de novo na transação);
   - `codigos`: só ficam os aceitos (`acceptableDetectedCodes`: GTIN de 8, 12, 13 ou 14 dígitos com o dígito
     verificador certo, ou Code-128; sem repetir; até 5), em `fotos[].codigos`;
   - chave no Storage: `despensa/<userId>/envios/<envioId>/<fotoId>.<ext>`;
@@ -283,6 +290,9 @@ leitura junta o código lido no aparelho e o rótulo lido pela IA (`combineProdu
    fotos ficam com o produto, as que a IA apontou primeiro (a frente, que vira a capa).
 3. Só o código, sem rótulo legível: proposta mínima (sem nome, 1 unidade, com as fotos). Nada lido: `rascunho` com o
    aviso "Nenhum item identificado".
+4. **Nenhuma leitura bloqueia a outra:** a IA falhando (provedor fora, JSON inválido) não inutiliza o código lido no
+   aparelho — segue como "só o código" (grava direto ou conferência). Só vira `erro` ("Não foi possível ler o envio.")
+   quando também não há código aproveitável. O mesmo vale para a leitura do produto novo no depara.
 
 `decideProductSave`: o código lido (único) já é de um produto da despensa → **grava direto**; senão (sem código,
 código novo ou códigos divergentes) → **conferência** de 1 produto novo.
@@ -302,8 +312,11 @@ código novo ou códigos divergentes) → **conferência** de 1 produto novo.
   fotos descartadas; nada do conteúdo das fotos) e publica `{ id, status: "gravado", itemId, embalagens,
   fotosDescartadas }`;
 - a tela avisa "<nome>: +1 <embalagem> na despensa" (com o item relido) e, com fotos de fora, "<nome> já tem 12 fotos;
-  as novas não foram guardadas."; sem Pusher, a consulta vê que o envio de produto em leitura sumiu e avisa "Envio
-  concluído na despensa.".
+  as novas não foram guardadas." (sem o produto na lista, o genérico "N fotos não foram guardadas: o produto já tem 12
+  fotos."). A gravação também deixa uma **confirmação consultável** (`pantry_save_receipts`, na mesma transação, some
+  em 1 dia pelo índice TTL): sem Pusher, a consulta vê que o envio de produto em leitura sumiu, lê
+  `GET /api/despensa/envio/gravado?id=<envio>` e dá os mesmos avisos; sem a confirmação, "Envio concluído na
+  despensa.".
 
 ## Depara da nota (FOM-10)
 
@@ -313,7 +326,10 @@ embalagens, conteúdo). O resultado vai para `linhasNota[]` (`{ chave, descricao
 valor, item }`) com o envio em `conferencia` e `modo: nota`. A nota continua a **fonte de verdade** da quantidade.
 
 - **Sugestão** (`suggestDeparaTarget`, pura), o PRIMEIRO produto mais parecido, nesta ordem:
-  1. **código igual** (o da linha ou o que a IA leu) ao `codigoBarras` do produto;
+  1. **código igual** (o da linha ou o que a IA leu) ao `codigoBarras` do produto. **GTIN divergente afasta**: com um
+     GTIN confiável na linha (dígito verificador certo) e outro GTIN no produto, ele não é sugerido nem pelo nome da
+     nota nem pelo nome (o mesmo leite em 500 ml e 1 L). Código interno do varejista (sem formato de GTIN) não conta;
+     a escolha manual no seletor continua livre;
   2. **nome da nota já visto**: a descrição normalizada é igual a um dos `nomesNota` do produto;
   3. **nome do produto**: TODAS as palavras do nome do produto (sem acento nem caixa, sem medidas, números e
      conectivos) aparecem na descrição ou no nome que a IA deu à linha; abreviações de nota valem por um dicionário
@@ -324,8 +340,8 @@ valor, item }`) com o envio em `conferencia` e `modo: nota`. A nota continua a *
      "Leite integral").
 - **Tela (`DeparaPanel`)**, em tela cheia como a conferência: "Itens da nota", o resumo "N itens · M sem produto" e,
   por item (`DeparaLineCard`), a descrição, "2 UN · R$ 9,98", o produto escolhido no seletor (`ProductSearchPicker`:
-  o `SearchPicker` com `FieldTrigger`, a capa e o nome; a busca filtra sem acento por nome, marca e nomes da nota, e
-  pelos dígitos do código; cada opção tem a capa à esquerda e, abaixo do nome, o código ou a embalagem), a quantidade a
+  o `SearchPicker` com `FieldTrigger`, a capa e o nome; a busca filtra sem acento por nome, marca e nomes da nota, pelo
+  trecho do código como exibido (inclusive Code-128 com letras, sem caixa) e pelos dígitos dele; cada opção tem a capa à esquerda e, abaixo do nome, o código ou a embalagem), a quantidade a
   somar (`QuantityStepper`; a granel, só leitura, como na nota), "Criar produto novo" e "Ignorar item" / "Desfazer".
   O item sem produto fica em destaque. **Concluir** só libera com todos decididos ("Escolha o produto, crie um novo ou
   ignore cada item da nota antes de concluir."). As escolhas ficam no `localStorage`
@@ -335,14 +351,24 @@ valor, item }`) com o envio em `conferencia` e `modo: nota`. A nota continua a *
   plano, com tentativa própria em `deparaLeituras[]` (`processando` / `pronto` / `vazio` / `erro`; parada há 15 min
   vira `erro`). A leitura usa a mesma `combineProductReading`, com a linha impressa no prompt: o **nome vem do
   rótulo**, a **quantidade vem da nota**. Código lido de um produto já cadastrado → o item vira vínculo ("Já está na
-  despensa: vinculado a <nome>"). O produto lido abre no editor da conferência ("Conferir produto"), com o "Nome na
-  nota" só de leitura; ele só é criado ao concluir. "Desfazer produto novo" / "Escolher da despensa" voltam ao seletor.
+  despensa: vinculado a <nome>"), e esse vínculo **leva o rótulo e as fotos lidos** (`leitura: true`). O produto lido
+  abre no editor da conferência ("Conferir produto"), com o "Nome na nota" só de leitura; ele só é criado ao concluir.
+  "Desfazer produto novo" / "Escolher da despensa" voltam ao seletor. Até 8 fotos por item: no teto, Galeria e Câmera
+  ficam desabilitadas e **remover continua**; um lote maior sobe só o que cabe e avisa "N fotos não entraram: o limite
+  é de 8 fotos por produto." (o envio de "Adicionar produto" faz o mesmo).
+- **A leitura vale para as fotos lidas:** cada leitura guarda os ids das fotos (`deparaLeituras[].fotos`). Acrescentar
+  ou remover uma foto do item tira a leitura dele (na mesma gravação); a tela descarta o produto lido (ou o vínculo
+  vindo dele), mostra "As fotos deste produto mudaram. Leia com IA de novo antes de concluir." e volta o "Ler com IA".
 - **Concluir** (`POST /api/despensa/envio/depara/concluir`, `{ id, revisao, linhas: [{ chave, destino }] }`;
-  `destino`: `{ tipo: "existente", id, quantidade }`, `{ tipo: "novo", item }` ou `{ tipo: "ignorar" }`):
+  `destino`: `{ tipo: "existente", id, quantidade, leitura? }`, `{ tipo: "novo", item }` ou `{ tipo: "ignorar" }`):
   - cada item da nota exatamente uma vez (400 `DEPARA_ITEM_UNKNOWN`) e todos decididos (400 `DEPARA_INCOMPLETE`);
-    produto novo sem foto: 400 `DEPARA_PHOTO_REQUIRED`; produto escolhido que não está na despensa: 404;
-  - vínculo: `applyProductReading` sem rótulo, somando a quantidade escolhida e acrescentando o nome da nota; nada da
-    linha (código, marca, categorias, nutrição) entra no cadastro (`quantityOnly`);
+    produto novo sem foto: 400 `DEPARA_PHOTO_REQUIRED`; produto escolhido que não está na despensa: 404; produto novo
+    (ou vínculo com `leitura`) sem uma leitura `pronto` das fotos atuais do item: 409 `DEPARA_READING_STALE`;
+  - vínculo escolhido no seletor: `applyProductReading` sem rótulo, somando a quantidade escolhida e acrescentando o
+    nome da nota; nada da linha (código, marca, categorias, nutrição) entra no cadastro (`quantityOnly`);
+  - vínculo vindo da leitura (`leitura: true`): a mesma soma, mais o **rótulo lido** (a leitura guardada no servidor,
+    não o que a tela manda) e as **fotos do item** acrescentadas sem trocar a capa — a mesma regra do produto novo cujo
+    código já existe;
   - produto novo: criado com o item conferido, todas as fotos do item (as escolhidas primeiro; a primeira é a capa) e
     `nomesNota: [descrição]`. Código que já é de um produto → vínculo, com os dados do rótulo; dois produtos novos com
     o mesmo código → um só (somado);
@@ -679,6 +705,7 @@ filtro pela dona da sessão: item ou envio de outra pessoa responde 404.
 | `GET`, `DELETE` | `/api/despensa/envio/fotos/{fotoId}` | Ver, remover a foto do envio (a do produto novo do depara, só no depara aberto) |
 | `POST` | `/api/despensa/envio/ler` | Pedir a leitura do envio mostrado (`{ texto, id, revisao }`, 202; mudou: 409) |
 | `POST` | `/api/despensa/envio/salvar` | Salvar a conferência (`{ id, revisao, itens }`) |
+| `GET` | `/api/despensa/envio/gravado?id=` | Confirmação do "Adicionar produto" gravado direto (`{ id, status: "gravado", itemId, embalagens, fotosDescartadas }` ou `null`), para a tela sem Pusher (FOM-10) |
 | `POST` | `/api/despensa/envio/depara/ler` | Ler o produto novo de um item da nota (`{ id, revisao, chave }`, 202; sem foto: 400 `DEPARA_PHOTO_REQUIRED`) (FOM-10) |
 | `POST` | `/api/despensa/envio/depara/concluir` | Concluir o depara (`{ id, revisao, linhas: [{ chave, destino }] }`) (FOM-10) |
 | `GET` | `/api/despensa/agente/disponibilidade` | `{ disponivel }` para a tela |
@@ -697,7 +724,8 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
   - `despensa-migration.test.ts`: migração FOM-3 (conversão, idempotência, repetidos, grupo já mesclado e ajuste
     no meio, soma não finita, auditoria pendente e retomada, contagem acumulada, propostas, índices e falha no boot);
   - `despensa-photo-cover-migration.test.ts`: migração FOM-10 (capa na primeira foto, uma capa só, nomes da nota,
-    campos do escaneador tirados, segunda execução sem escrita e a falha que derruba a subida);
+    campos do escaneador tirados, segunda execução sem escrita, foto/capa/envio gravados por outra instância entre a
+    leitura e a escrita sem ser desfeitos e a falha que derruba a subida);
   - `despensa-grouping.test.ts`: agrupamento da lista;
   - `despensa-agent.test.ts`: prompt (inclusive as instruções por tipo e a linha da nota no produto novo), resposta
     (validade, itens da nota) e modalidade;
@@ -711,17 +739,21 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
     frente e remover a capa;
   - `despensa-depara.test.ts`: similaridade com descrições reais de nota (LEITE INT → Leite integral, LEITE DESN ≠
     integral, LEITE COND, FEIJAO CARIOCA, ARROZ pelo nome da IA, SAB LIQ vazio, "SAL" ≠ "salsicha", código vence nome,
-    nome da nota vence nome, empate alfabético, marca desempata) e o filtro do seletor;
+    nome da nota vence nome, empate alfabético, marca desempata, GTIN divergente afastando o mesmo nome em outro tamanho
+    e código interno do varejista sem efeito) e o filtro do seletor (inclusive o Code-128 com letras);
   - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar (inclusive o mesmo código em dois
     salvamentos e o E11000 que refaz o plano) e a FOM-10: tipo misturado 409, teto de 8 fotos, códigos guardados e
     validados, gravar direto (+1, rótulo, foto acrescentada com a capa, envio apagado, auditoria, evento "gravado"),
     só o código, teto de 12 fotos, conflito de `versao`, código novo e sem nome na conferência, códigos divergentes,
-    código da IA, nota indo para o depara e salvar recusado no envio de nota;
+    código da IA, nota indo para o depara e salvar recusado no envio de nota; produto antigo com 13 fotos (capa na
+    última) somado sem perder nenhuma, a IA falhando com o código lido (grava direto / conferência; sem código, erro),
+    a confirmação consultável do gravado, a leitura começada no meio do upload e dois uploads no teto de 8;
   - `despensa-depara-save.test.ts`: foto do produto novo só no depara, vínculo (soma e nome da nota), produto novo
     (foto obrigatória, capa, nome da nota), ignorado, indeciso e repetido, dois itens no mesmo produto, código já
     cadastrado e dois novos com o mesmo código, E11000 refeito, produto que saiu (404), outra revisão (409) e a leitura
-    por item (nome do rótulo e quantidade da nota, código cadastrado → vínculo, parada vira erro e tentativa vencida
-    não grava);
+    por item (nome do rótulo e quantidade da nota, código cadastrado → vínculo, a IA falhando com e sem código, parada
+    vira erro e tentativa vencida não grava), o vínculo vindo da leitura levando rótulo e fotos até a gravação, fotos
+    trocadas depois da leitura (409 `DEPARA_READING_STALE` até ler de novo) e o teto de 8 na escrita;
   - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403, auditoria e o payload antigo do ajuste (409),
     inclusive a busca por código, a capa e o depara de outra pessoa (404) e a troca de capa da dona;
   - `despensa-permission.test.ts`: migração única e seed;
@@ -731,7 +763,8 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
     nos dois sentidos (rotina primeiro: 409 sem capa; envio primeiro: nada apagado), o objeto criado só depois de a
     rotina terminar (apagado pelo novo registro do 409), a limpeza antiga pausada entre o Storage e o Mongo sem tirar
     esse registro novo e o Storage falhando na limpeza, falha no upload, remover pela lixeira, única foto,
-    `PHOTO_NOT_FOUND`, item de outra pessoa 404 e as rotas sem `pantry.use` 403).
+    `PHOTO_NOT_FOUND`, item de outra pessoa 404, as rotas sem `pantry.use` 403 e o teto conferido de novo na
+    transação quando outra foto completa 12 durante o upload).
 - `__tests__/components/`:
   - `photo-picker.test.tsx` (inclui `usePhotoInputs`, a Câmera nativa sem `getUserMedia`, a Galeria de um arquivo só
     com `multiple: false` e o percentual);
@@ -746,14 +779,17 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
   - `responsive-panel.test.tsx` (`ResponsivePanel` e `ConfirmDialog` com `touch`);
   - `despensa-composer.test.tsx`: envio fechado só com "Adicionar produto" e "Enviar nota" (44 px, largura dividida),
     Galeria e Câmera nativa (`capture="environment"`, sem `getUserMedia`) nos dois, o outro tipo bloqueado com o aviso,
-    seções por tipo, expandido e retomado, percentual e os códigos lidos indo no upload da foto de produto;
+    seções por tipo, expandido e retomado, percentual, os códigos lidos indo no upload da foto de produto e o lote
+    acima do teto (sobem 8, aviso das que ficaram de fora, remover habilitado no teto);
   - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
   - `despensa-saved-product.test.tsx`: aviso "<nome>: +1 <embalagem> na despensa", o das fotos de fora e, sem Pusher,
-    "Envio concluído na despensa." só para o envio de produto;
+    "Envio concluído na despensa." só para o envio de produto, a confirmação consultável com o produto e as fotos de
+    fora e o aviso genérico sem o produto na lista;
   - `despensa-depara.test.tsx`: depara aberto já preenchido, seletor com capa e nome filtrando por nome e código,
     Concluir bloqueado até tudo decidido, Ignorar/Desfazer, escolhas que sobrevivem a recarregar, produto novo (foto,
-    `itemNota` no upload, lendo → pronto, "Nome na nota" no editor, concluir com o item novo) e o código já cadastrado
-    virando vínculo com o aviso;
+    `itemNota` no upload, lendo → pronto, "Nome na nota" no editor, concluir com o item novo), o código já cadastrado
+    virando vínculo com o aviso (e `leitura: true` no Concluir), fotos trocadas depois da leitura voltando ao "Ler com
+    IA", e o teto de 8 (remover habilitado, lote maior avisando);
   - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição, barra, a tremida quando
     salvar falha e o produto novo só com o código ("Informe o nome", validade);
   - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404), resultado anterior

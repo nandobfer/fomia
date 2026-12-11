@@ -15,6 +15,7 @@ import { EMPTY_NUTRITION, type ReviewItem } from "@/features/despensa/schemas"
 const items = memoryModel({ unique: [(doc) => (typeof doc.codigoBarras === "string" ? `${String(doc.userId)}:${doc.codigoBarras}` : null)] })
 const submissions = memoryModel()
 const trash = memoryModel()
+const receipts = memoryModel()
 const tasks: (() => Promise<unknown>)[] = []
 const storage = { uploadFile: vi.fn(async () => ({})), copyFile: vi.fn<(from: string, to: string) => Promise<undefined>>(async () => undefined), deleteFile: vi.fn<(key: string) => Promise<undefined>>(async () => undefined) }
 const publishUserEvent = vi.fn(async () => undefined)
@@ -23,10 +24,11 @@ const availability = vi.fn(async () => ({ available: true, reason: null as strin
 const readPantrySubmission = vi.fn()
 
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined) }))
-vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(items, submissions, trash) }))
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(items, submissions, trash, receipts) }))
 vi.mock("@/lib/db/models/PantryItem", () => ({ PantryItem: items }))
 vi.mock("@/lib/db/models/PantrySubmission", () => ({ PantrySubmission: submissions }))
 vi.mock("@/lib/db/models/PantryStorageTrash", () => ({ PantryStorageTrash: trash }))
+vi.mock("@/lib/db/models/PantrySaveReceipt", () => ({ PantrySaveReceipt: receipts }))
 vi.mock("@nandobfer/integracoes/storage-s3/server", () => storage)
 vi.mock("@/lib/after-response", () => ({ runAfterResponse: (_label: string, task: () => Promise<unknown>) => void tasks.push(task) }))
 vi.mock("@/lib/pusher/channels", () => ({ publishUserEvent }))
@@ -45,6 +47,7 @@ submissions.create = async (doc: Record<string, unknown>) => {
 }
 
 const service = await import("@/features/despensa/server/submissions")
+const { getSaveReceipt } = await import("@/features/despensa/server/product-save")
 const { cleanupPantrySubmissions } = await import("@/features/despensa/server/cleanup")
 
 type Find = typeof items.find
@@ -95,9 +98,11 @@ describe("envio da Minha despensa", () => {
         items.reset()
         submissions.reset()
         trash.reset()
+        receipts.reset()
         tasks.length = 0
         vi.clearAllMocks()
         readPantrySubmission.mockReset()
+        storage.uploadFile.mockImplementation(async () => ({}))
         storage.copyFile.mockImplementation(async () => undefined)
         storage.deleteFile.mockImplementation(async () => undefined)
         availability.mockResolvedValue({ available: true, reason: null })
@@ -284,6 +289,18 @@ describe("envio da Minha despensa", () => {
         await expect(service.cancelSubmission(userId, { id: b.id, revisao: b.revisao - 1 })).rejects.toMatchObject({ status: 409 })
         expect(submissions.docs).toHaveLength(1)
         expect(items.docs).toHaveLength(0)
+    })
+
+    it("produto antigo acima do teto (13 fotos, capa na última): somar pela conferência sem foto nova mantém todas e a capa", async () => {
+        const fotos = Array.from({ length: 13 }, (_, index) => ({ id: `f${index}`, key: `despensa/x/itens/i/f${index}.jpg`, mediaType: "image/jpeg", capa: index === 12 }))
+        const arroz = seedItem({ fotos })
+        const open = await openReview([review()])
+        const result = await service.saveSubmissionReview(userId, { id: open.id, revisao: open.revisao, itens: open.propostas })
+        expect(result).toMatchObject({ somados: 1, fotosDescartadas: 0 })
+        const saved = items.docs.find((doc) => String(doc._id) === String(arroz._id))!
+        expect(saved).toMatchObject({ quantidade: 3 })
+        expect((saved.fotos as { id: string; capa: boolean }[]).map((foto) => `${foto.id}${foto.capa ? "*" : ""}`)).toEqual([...fotos.slice(0, 12).map((foto) => foto.id), "f12*"])
+        expect(storage.deleteFile).not.toHaveBeenCalledWith(expect.stringContaining("/itens/i/"))
     })
 
     it("salvar (texto) soma ao existente, cria o novo e apaga o envio", async () => {
@@ -585,6 +602,62 @@ describe("Adicionar produto e Enviar nota (FOM-10)", () => {
         expect(trash.docs).toHaveLength(0)
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "ATUALIZAR_PRODUTO_DESPENSA", entidadeId: String(arroz._id), depois: expect.objectContaining({ quantidade: 3, embalagensAdicionadas: 1 }) }))
         expect(publishUserEvent).toHaveBeenCalledWith(userId, "despensa-envio-atualizado", { id: dto.id, status: "gravado", itemId: String(arroz._id), embalagens: 1, fotosDescartadas: 0 })
+    })
+
+    it("a IA falhando não inutiliza o código lido no aparelho: grava direto; sem código, erro recuperável", async () => {
+        seedItem({ codigoBarras: ARROZ, quantidade: 2 })
+        const dto = await service.addSubmissionPhoto(userId, photo("codigo.jpg"), "embalagem", null, codes(ARROZ))
+        readPantrySubmission.mockResolvedValueOnce({ kind: "erro", motivo: "JSON inválido" })
+        await service.startSubmissionReading(userId, "", shownRef())
+        await runTasks()
+        expect(items.docs[0]).toMatchObject({ nome: "Arroz", quantidade: 3 })
+        expect(submissions.docs).toHaveLength(0)
+        expect(publishUserEvent).toHaveBeenCalledWith(userId, "despensa-envio-atualizado", expect.objectContaining({ id: dto.id, status: "gravado" }))
+
+        await service.addSubmissionPhoto(userId, photo("novo.jpg"), "embalagem", null, codes(OUTRO))
+        readPantrySubmission.mockResolvedValueOnce({ kind: "erro", motivo: "provedor fora" })
+        await service.startSubmissionReading(userId, "", shownRef())
+        await runTasks()
+        expect(await service.getOpenSubmission(userId)).toMatchObject({ status: "conferencia", propostas: [expect.objectContaining({ nome: "", codigoBarras: OUTRO })] })
+
+        submissions.reset()
+        await service.addSubmissionPhoto(userId, photo("gato.jpg"), "embalagem")
+        readPantrySubmission.mockResolvedValueOnce({ kind: "erro", motivo: "provedor fora" })
+        await service.startSubmissionReading(userId, "", shownRef())
+        await runTasks()
+        expect(await service.getOpenSubmission(userId)).toMatchObject({ status: "erro", erro: "Não foi possível ler o envio." })
+    })
+
+    it("a confirmação do gravado direto fica consultável sem Pusher (produto, embalagens e fotos de fora), só para a dona", async () => {
+        const fotos = Array.from({ length: 12 }, (_, index) => ({ id: `f${index}`, key: `k${index}`, mediaType: "image/jpeg", capa: index === 0 }))
+        const arroz = seedItem({ codigoBarras: ARROZ, fotos })
+        const dto = await service.addSubmissionPhoto(userId, photo("codigo.jpg"), "embalagem", null, codes(ARROZ))
+        await readNow([])
+        expect(await getSaveReceipt(userId, dto.id)).toEqual({ id: dto.id, status: "gravado", itemId: String(arroz._id), embalagens: 1, fotosDescartadas: 1 })
+        expect(await getSaveReceipt(new Types.ObjectId().toHexString(), dto.id)).toBeNull()
+        expect(await getSaveReceipt(userId, "nao-e-id")).toBeNull()
+    })
+
+    it("foto que chega com a leitura já começada (no meio do upload) não entra no envio e é apagada", async () => {
+        await service.addSubmissionPhoto(userId, photo("frente.jpg"), "embalagem")
+        storage.uploadFile.mockImplementationOnce(async () => {
+            await service.startSubmissionReading(userId, "", shownRef())
+            return {}
+        })
+        await expect(service.addSubmissionPhoto(userId, photo("verso.jpg"), "embalagem", shownRef()!.id)).rejects.toMatchObject({ status: 409, code: "SUBMISSION_PROCESSING" })
+        expect(submissions.docs[0]!.fotos).toHaveLength(1)
+        expect(storage.deleteFile).toHaveBeenCalledWith(expect.stringContaining("/envios/"))
+    })
+
+    it("duas fotos de produto ao mesmo tempo com 7 no envio: só uma entra (teto de 8 na escrita)", async () => {
+        for (let index = 0; index < 7; index += 1) await service.addSubmissionPhoto(userId, photo(`p${index}.jpg`), "embalagem")
+        storage.uploadFile.mockImplementationOnce(async () => {
+            await service.addSubmissionPhoto(userId, photo("outra-aba.jpg"), "embalagem", shownRef()!.id)
+            return {}
+        })
+        await expect(service.addSubmissionPhoto(userId, photo("esta.jpg"), "embalagem", shownRef()!.id)).rejects.toMatchObject({ status: 400, code: "PHOTO_LIMIT" })
+        expect(submissions.docs[0]!.fotos).toHaveLength(8)
+        expect(storage.deleteFile).toHaveBeenCalledTimes(1)
     })
 
     it("só o código (sem rótulo legível) de um produto cadastrado: soma 1 e acrescenta a foto, sem mudar o nome", async () => {

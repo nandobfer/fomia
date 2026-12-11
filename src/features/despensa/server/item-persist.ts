@@ -89,9 +89,23 @@ export function quantityOnly(item: ReviewItem, quantidade: number): MergeableIte
     return { nome: item.nome.trim(), quantidade, embalagem: item.embalagem, conteudoValor: item.conteudoValor, conteudoUnidade: item.conteudoUnidade, categorias: [], marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], validade: null, nomesNota: [], fotos: [] }
 }
 
-/** Fotos acima do teto ficam de fora (as do item vêm primeiro, então as atuais nunca saem), com exatamente uma capa. */
-export function capPhotos<F extends { id: string; capa?: boolean }>(fotos: readonly F[], max = PANTRY_ITEM_PHOTOS_MAX): { fotos: F[]; descartadas: number } {
-    return { fotos: withCover(fotos.slice(0, max)), descartadas: Math.max(0, fotos.length - max) }
+/**
+ * Teto aplicado só às fotos NOVAS (as do envio): as que o item já tem ficam todas — inclusive num item antigo com mais
+ * de 12 — e a capa escolhida continua. As novas entram só até completar o teto; as que passam são contadas.
+ */
+export function capPhotos(fotos: readonly MergePhoto[], max = PANTRY_ITEM_PHOTOS_MAX): { fotos: MergePhoto[]; descartadas: number } {
+    let room = Math.max(0, max - fotos.filter((foto) => foto.origem === "item").length)
+    let descartadas = 0
+    const kept = fotos.filter((foto) => {
+        if (foto.origem === "item") return true
+        if (room > 0) {
+            room -= 1
+            return true
+        }
+        descartadas += 1
+        return false
+    })
+    return { fotos: withCover(kept), descartadas }
 }
 
 /**

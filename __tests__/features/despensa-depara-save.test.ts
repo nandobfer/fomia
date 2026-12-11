@@ -68,6 +68,13 @@ async function openDepara(linhas: DeparaLineDto[]) {
 /** Foto do produto novo do item `chave` (com os códigos lidos no aparelho). */
 const addNewProductPhoto = (chave: string, codigos: string[] = []) => submissionsService.addSubmissionPhoto(userId, photo(`${chave}.jpg`), "embalagem", ref().id, { codigos, itemNota: chave })
 
+/** "Ler com IA" do produto novo do item `chave`, com a IA devolvendo `itens` (ou nada). */
+async function readNewProduct(chave: string, itens: ReviewItem[] = [review({ chave })]) {
+    readPantrySubmission.mockResolvedValueOnce(itens.length ? { kind: "itens", itens } : { kind: "vazio" })
+    await depara.startDeparaReading(userId, { ...ref(), chave })
+    await runTasks()
+}
+
 describe("depara da nota", () => {
     beforeEach(() => {
         items.reset()
@@ -112,6 +119,7 @@ describe("depara da nota", () => {
         await expect(depara.concludeDepara(userId, { id: open.id, revisao: open.revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: novo } }] })).rejects.toMatchObject({ status: 400, code: "DEPARA_PHOTO_REQUIRED" })
         await addNewProductPhoto("l1")
         await addNewProductPhoto("l1")
+        await readNewProduct("l1", [novo])
         const fotos = (submissions.docs[0]!.fotos as { id: string; itemNota: string | null }[]).filter((foto) => foto.itemNota === "l1")
         const result = await depara.concludeDepara(userId, { ...ref(), linhas: [{ chave: "l1", destino: { tipo: "novo", item: { ...novo, fotos: [fotos[1]!.id] } } }] })
         expect(result).toMatchObject({ criados: 1, vinculados: 0 })
@@ -145,7 +153,10 @@ describe("depara da nota", () => {
     it("produto novo com código já cadastrado vira vínculo; dois novos com o mesmo código viram um produto", async () => {
         const arroz = seedItem({ codigoBarras: ARROZ })
         const open = await openDepara([line("l1", "ARROZ"), line("l2", "CAFE PILAO"), line("l3", "CAFE PILAO 500G")])
-        for (const chave of ["l1", "l2", "l3"]) await addNewProductPhoto(chave)
+        for (const chave of ["l1", "l2", "l3"]) {
+            await addNewProductPhoto(chave)
+            await readNewProduct(chave)
+        }
         const linhas = [
             { chave: "l1", destino: { tipo: "novo" as const, item: review({ chave: "l1", codigoBarras: ARROZ }) } },
             { chave: "l2", destino: { tipo: "novo" as const, item: review({ chave: "l2", nome: "Café Pilão", codigoBarras: "7896024900012" }) } },
@@ -162,6 +173,7 @@ describe("depara da nota", () => {
     it("o mesmo código criado por outro salvamento no meio (E11000): o plano é refeito e vira vínculo", async () => {
         const open = await openDepara([line("l1", "ARROZ")])
         await addNewProductPhoto("l1")
+        await readNewProduct("l1")
         // O outro salvamento grava o mesmo código logo depois de este ler a despensa (ainda sem o item).
         const find = items.find
         let first = true
@@ -197,6 +209,58 @@ describe("depara da nota", () => {
         await expect(depara.concludeDepara(userId, { id: open.id, revisao: open.revisao - 1, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(arroz._id), quantidade: 1 } }] })).rejects.toMatchObject({ status: 409 })
     })
 
+    it("vínculo vindo da leitura (código já cadastrado): o rótulo lido e as fotos entram no produto, sem apagar a foto", async () => {
+        const arroz = seedItem({ codigoBarras: ARROZ, marca: null, validade: null, fotos: [{ id: "capa", key: "k/capa.jpg", mediaType: "image/jpeg", capa: true }] })
+        const open = await openDepara([line("l1", "ARROZ TJ 5KG")])
+        await addNewProductPhoto("l1", [ARROZ])
+        await readNewProduct("l1", [review({ chave: "l1", nome: "Arroz Tio João", marca: "Tio João", validade: "2027-05-31" })])
+        expect((await submissionsService.getOpenSubmission(userId))!.deparaLeituras[0]).toMatchObject({ existenteId: String(arroz._id) })
+        const foto = (submissions.docs[0]!.fotos as { id: string; key: string; itemNota: string | null }[]).find((row) => row.itemNota === "l1")!
+        await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(arroz._id), quantidade: 1, leitura: true } }] })
+        const saved = items.docs[0]!
+        expect(saved).toMatchObject({ nome: "Arroz Tio João", marca: "Tio João", validade: "2027-05-31", quantidade: 3, codigoBarras: ARROZ, nomesNota: ["ARROZ TJ 5KG"] })
+        const fotos = saved.fotos as { id: string; key: string; capa: boolean }[]
+        expect(fotos.map((row) => [row.id, row.capa])).toEqual([
+            ["capa", true],
+            [foto.id, false],
+        ])
+        expect(fotos[1]!.key).toMatch(new RegExp(`/itens/${String(arroz._id)}/`))
+    })
+
+    it("as fotos mudaram depois da leitura: o resultado deixa de valer e concluir pede nova leitura (409)", async () => {
+        const open = await openDepara([line("l1", "CAFE")])
+        await addNewProductPhoto("l1")
+        await readNewProduct("l1", [review({ chave: "l1", nome: "Café Pilão" })])
+        expect((await submissionsService.getOpenSubmission(userId))!.deparaLeituras[0]).toMatchObject({ status: "pronto" })
+        const errada = (submissions.docs[0]!.fotos as { id: string; itemNota: string | null }[]).find((row) => row.itemNota === "l1")!
+        await submissionsService.removeSubmissionPhoto(userId, errada.id)
+        await addNewProductPhoto("l1")
+        expect((await submissionsService.getOpenSubmission(userId))!.deparaLeituras).toEqual([])
+        const item = review({ chave: "l1", nome: "Café Pilão" })
+        await expect(depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item } }] })).rejects.toMatchObject({ status: 409, code: "DEPARA_READING_STALE" })
+        expect(items.docs).toHaveLength(0)
+        await readNewProduct("l1", [review({ chave: "l1", nome: "Chá Matte" })])
+        await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: review({ chave: "l1", nome: "Chá Matte" }) } }] })
+        expect(items.docs[0]).toMatchObject({ nome: "Chá Matte" })
+    })
+
+    it("o teto de 8 fotos do item vale também na escrita: foto que chega com o item já cheio é recusada e apagada", async () => {
+        await openDepara([line("l1", "CAFE")])
+        for (let index = 0; index < 7; index += 1) await addNewProductPhoto("l1")
+        // Duas abas passam pela conferência com 7; a outra grava a 8ª durante o upload desta.
+        let raced = false
+        storage.uploadFile.mockImplementationOnce(async () => {
+            if (!raced) {
+                raced = true
+                await addNewProductPhoto("l1")
+            }
+            return {}
+        })
+        await expect(addNewProductPhoto("l1")).rejects.toMatchObject({ status: 400, code: "PHOTO_LIMIT" })
+        expect((submissions.docs[0]!.fotos as { itemNota: string | null }[]).filter((row) => row.itemNota === "l1")).toHaveLength(8)
+        expect(storage.deleteFile).toHaveBeenCalledTimes(1)
+    })
+
     describe("leitura do produto novo", () => {
         it("sem foto é recusada; com foto roda em segundo plano com o nome do rótulo e a quantidade da nota", async () => {
             await openDepara([line("l1", "LEITE COND MOCA", { nome: "Leite condensado", quantidade: 3, embalagem: "lata" })])
@@ -204,12 +268,28 @@ describe("depara da nota", () => {
             await addNewProductPhoto("l1")
             readPantrySubmission.mockResolvedValueOnce({ kind: "itens", itens: [review({ nome: "Leite Condensado Moça 395 g", quantidade: 1, embalagem: "lata" })] })
             const dto = await depara.startDeparaReading(userId, { ...ref(), chave: "l1" })
-            expect(dto.deparaLeituras).toEqual([{ chave: "l1", status: "processando", item: null, existenteId: null }])
+            expect(dto.deparaLeituras).toEqual([{ chave: "l1", status: "processando", item: null, existenteId: null, fotos: [] }])
             await runTasks()
             expect(readPantrySubmission).toHaveBeenCalledWith(expect.objectContaining({ modo: "produto", descricaoNota: "LEITE COND MOCA", fotos: [expect.objectContaining({ tipo: "embalagem" })] }))
             const open = (await submissionsService.getOpenSubmission(userId))!
-            expect(open.deparaLeituras).toEqual([{ chave: "l1", status: "pronto", existenteId: null, item: expect.objectContaining({ chave: "l1", nome: "Leite Condensado Moça 395 g", quantidade: 3 }) }])
+            expect(open.deparaLeituras).toEqual([{ chave: "l1", status: "pronto", existenteId: null, fotos: [open.fotos.find((foto) => foto.itemNota === "l1")!.id], item: expect.objectContaining({ chave: "l1", nome: "Leite Condensado Moça 395 g", quantidade: 3 }) }])
             expect(publishUserEvent).toHaveBeenCalledWith(userId, "despensa-envio-atualizado", { id: open.id, status: "conferencia" })
+        })
+
+        it("a IA falhando não inutiliza o código lido no aparelho; sem código, erro", async () => {
+            const arroz = seedItem({ codigoBarras: ARROZ })
+            await openDepara([line("l1", "ARROZ"), line("l2", "CAFE")])
+            await addNewProductPhoto("l1", [ARROZ])
+            await addNewProductPhoto("l2")
+            readPantrySubmission.mockResolvedValueOnce({ kind: "erro", motivo: "JSON inválido" })
+            await depara.startDeparaReading(userId, { ...ref(), chave: "l1" })
+            await runTasks()
+            readPantrySubmission.mockResolvedValueOnce({ kind: "erro", motivo: "JSON inválido" })
+            await depara.startDeparaReading(userId, { ...ref(), chave: "l2" })
+            await runTasks()
+            const leituras = (await submissionsService.getOpenSubmission(userId))!.deparaLeituras
+            expect(leituras.find((row) => row.chave === "l1")).toMatchObject({ status: "pronto", existenteId: String(arroz._id), item: expect.objectContaining({ codigoBarras: ARROZ }) })
+            expect(leituras.find((row) => row.chave === "l2")).toMatchObject({ status: "erro", item: null })
         })
 
         it("código lido de um produto já cadastrado: a leitura aponta o produto (vínculo)", async () => {

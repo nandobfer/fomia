@@ -113,6 +113,7 @@ export const PANTRY_MESSAGES = {
     submissionSaved: "Envio concluído na despensa.",
     deparaIncomplete: "Escolha o produto, crie um novo ou ignore cada item da nota antes de concluir.",
     deparaPhotoRequired: "Tire ou escolha a foto do produto novo antes de concluir.",
+    deparaReadingStale: "As fotos deste produto mudaram. Leia com IA de novo antes de concluir.",
     deparaProductGone: "Um produto escolhido não está mais na despensa. Escolha de novo.",
     invalidBarcode: "Código inválido",
     itemGone: "Este item não está mais na despensa.",
@@ -120,6 +121,10 @@ export const PANTRY_MESSAGES = {
 
 /** Fotos além do teto do produto não foram guardadas. */
 export const photosDroppedMessage = (nome: string) => `${nome} já tem ${PANTRY_ITEM_PHOTOS_MAX} fotos; as novas não foram guardadas.`
+/** Sem o nome do produto (a lista ainda não o trouxe): o mesmo aviso, genérico. */
+export const photosDroppedGenericMessage = (count: number) => `${count === 1 ? "1 foto não foi guardada" : `${count} fotos não foram guardadas`}: o produto já tem ${PANTRY_ITEM_PHOTOS_MAX} fotos.`
+/** Fotos que passaram do teto do envio (do produto ou de um item da nota) e não foram adicionadas. */
+export const photosOverLimitMessage = (count: number, max: number) => `${count === 1 ? "1 foto não entrou" : `${count} fotos não entraram`}: o limite é de ${max} fotos por produto.`
 
 /** Aviso da conferência para um item que vai somar com outro. */
 export const willMergeMessage = (nome: string, resumo: string) => `Será somado a ${nome} (${resumo})`

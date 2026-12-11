@@ -36,6 +36,8 @@ interface PhotoPickerProps {
     onRemove: (id: string) => void
     onReject?: (file: File, reason: PhotoRejection) => void
     disabled?: boolean
+    /** Só Galeria e Câmera desabilitadas (ex.: no teto de fotos); remover continua disponível. */
+    addDisabled?: boolean
     galleryLabel?: string
     cameraLabel?: string
     removeLabel?: (name: string) => string
@@ -122,7 +124,7 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
 /** Altura de toque dos botões: 44 px no celular, compacta a partir de `md`. */
 export const PHOTO_PICKER_BUTTON_CLASS = "h-11 md:h-8"
 
-export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className, multiple = true }: PhotoPickerProps) {
+export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, onAdd, onRemove, onReject, disabled, addDisabled = false, galleryLabel = "Galeria", cameraLabel = "Câmera", removeLabel = (name) => `Remover ${name}`, className, multiple = true }: PhotoPickerProps) {
     const id = useId()
     const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
     const { openGallery, openCamera, inputs } = usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel, cameraLabel, multiple })
@@ -137,11 +139,11 @@ export function PhotoPicker({ label, description, mimeTypes, maxBytes, photos, o
                     {description && <p className="text-xs text-muted-foreground">{description}</p>}
                 </div>
                 <div className="flex gap-2">
-                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={openGallery}>
+                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled || addDisabled} onClick={openGallery}>
                         <ImagePlus className="mr-2 h-4 w-4" aria-hidden />
                         {galleryLabel}
                     </Button>
-                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled} onClick={openCamera}>
+                    <Button type="button" size="sm" variant="outline" className={PHOTO_PICKER_BUTTON_CLASS} disabled={disabled || addDisabled} onClick={openCamera}>
                         <Camera className="mr-2 h-4 w-4" aria-hidden />
                         {cameraLabel}
                     </Button>

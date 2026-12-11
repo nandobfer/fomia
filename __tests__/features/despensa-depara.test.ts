@@ -57,6 +57,20 @@ describe("suggestDeparaTarget", () => {
         expect(suggest("LEITE INT PIRACANJUBA 1L", "", {}, comNome)).toBe("piracanjuba")
     })
 
+    it("GTIN confiável e divergente afasta o produto (mesmo nome, outro tamanho); código interno do varejista não", () => {
+        // Leite integral 500 ml na nota; na despensa só o de 1 L, com outro GTIN.
+        const umLitro = [product("leite-1l", "Leite integral", { codigoBarras: "7891000100103" })]
+        expect(suggest("LEITE INT PIRACANJUBA 500ML", "Leite integral", { codigo: "7896024900012" }, umLitro)).toBeNull()
+        expect(suggest("LEITE INT PIRACANJUBA 500ML", "Leite integral", { codigoBarras: "7896024900012" }, umLitro)).toBeNull()
+        // O alias de nota também não vence o conflito de GTIN.
+        const comAlias = [product("leite-1l", "Leite integral", { codigoBarras: "7891000100103", nomesNota: ["LEITE INT PIRACANJUBA 500ML"] })]
+        expect(suggest("LEITE INT PIRACANJUBA 500ML", "", { codigo: "7896024900012" }, comAlias)).toBeNull()
+        // Código interno (sem formato de GTIN) não é evidência: o nome continua valendo.
+        expect(suggest("LEITE INT PIRACANJUBA 1L", "", { codigo: "004512" }, umLitro)).toBe("leite-1l")
+        // Produto sem código (ou com código que não é GTIN) segue pelo nome.
+        expect(suggest("LEITE INT PIRACANJUBA 1L", "", { codigo: "7896024900012" }, [product("leite", "Leite integral")])).toBe("leite")
+    })
+
     it("empate fica com o primeiro em ordem alfabética; a marca citada desempata antes", () => {
         const empate = [product("b", "Leite integral"), product("a", "Leite integral")]
         expect(suggest("LEITE INT 1L", "", {}, empate)).toBe("a")
@@ -77,5 +91,12 @@ describe("filterDeparaProducts", () => {
         expect(filterDeparaProducts(produtos, "italac").map((row) => row.id)).toEqual(["b"])
         expect(filterDeparaProducts(produtos, "100103").map((row) => row.id)).toEqual(["a"])
         expect(filterDeparaProducts(produtos, "  ").map((row) => row.id)).toEqual(["a", "b"])
+    })
+
+    it("acha o código alfanumérico (Code-128) como exibido, sem caixa", () => {
+        const comLetras = [product("x", "Queijo minas", { codigoBarras: "ABC12" }), product("y", "Leite")]
+        expect(filterDeparaProducts(comLetras, "ABC12").map((row) => row.id)).toEqual(["x"])
+        expect(filterDeparaProducts(comLetras, "abc").map((row) => row.id)).toEqual(["x"])
+        expect(filterDeparaProducts(comLetras, "C1").map((row) => row.id)).toEqual(["x"])
     })
 })

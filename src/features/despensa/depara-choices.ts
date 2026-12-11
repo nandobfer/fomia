@@ -14,7 +14,8 @@ export type DeparaDraft = Omit<ReviewItem, "quantidade"> & { quantidade: number 
 
 export type DeparaChoice =
     | { tipo: "vazio" }
-    | { tipo: "existente"; id: string; quantidade: number | null }
+    /** `leitura`: vinculado pela leitura das fotos (código já cadastrado); o rótulo e as fotos lidos vão junto. */
+    | { tipo: "existente"; id: string; quantidade: number | null; leitura?: boolean }
     | { tipo: "ignorar"; antes: DeparaChoice | null }
     /** `aguardando`: pediu "Ler com IA" e espera o resultado; `draft`: o produto lido, conferido pela pessoa. */
     | { tipo: "novo"; aguardando: boolean; draft: DeparaDraft | null }
@@ -72,7 +73,7 @@ export function deparaPayload(linhas: readonly DeparaLineDto[], choices: DeparaC
         const choice = choices[linha.chave]
         if (!isDecided(choice, existentes, (fotosPorItem.get(linha.chave) ?? 0) > 0)) return null
         if (choice!.tipo === "ignorar") out.push({ chave: linha.chave, destino: { tipo: "ignorar" } })
-        else if (choice!.tipo === "existente") out.push({ chave: linha.chave, destino: { tipo: "existente", id: choice!.id, quantidade: choice!.quantidade! } })
+        else if (choice!.tipo === "existente") out.push({ chave: linha.chave, destino: { tipo: "existente", id: choice!.id, quantidade: choice!.quantidade!, ...(choice!.leitura ? { leitura: true } : {}) } })
         else if (choice!.tipo === "novo") out.push({ chave: linha.chave, destino: { tipo: "novo", item: draftItem(choice!.draft)! } })
     }
     return out
@@ -93,23 +94,41 @@ export function deparaSummary(total: number, pendentes: number): string {
     return pendentes > 0 ? `${itens} · ${pendentes} sem produto` : itens
 }
 
+/** A leitura do item vale para as fotos atuais dele (mesmos ids, em qualquer ordem). */
+export function readingMatchesPhotos(reading: Pick<DeparaReadingDto, "fotos"> | undefined, fotos: readonly string[]): boolean {
+    if (!reading) return false
+    const lidas = new Set(reading.fotos)
+    return lidas.size === new Set(fotos).size && fotos.every((id) => lidas.has(id))
+}
+
 /**
  * Leituras pedidas que terminaram: o produto lido vira o produto novo (para conferir) e um código que já é de um
- * produto da despensa vira vínculo, com o aviso. `null` quando nada mudou (a tela aplica durante o render, sem efeito).
+ * produto da despensa vira vínculo (com o rótulo e as fotos lidos), com o aviso. Resultado de uma leitura cujas fotos
+ * mudaram depois (outra foto, uma removida) deixa de valer: o item volta a "Ler com IA". `null` quando nada mudou (a
+ * tela aplica durante o render, sem efeito).
  */
-export function resolveDeparaReadings(linhas: readonly DeparaLineDto[], choices: DeparaChoices, leituras: readonly DeparaReadingDto[], produtos: readonly Pick<PantryItemDto, "id" | "nome">[]): { choices: DeparaChoices; notices: Record<string, string> } | null {
+export function resolveDeparaReadings(linhas: readonly DeparaLineDto[], choices: DeparaChoices, leituras: readonly DeparaReadingDto[], produtos: readonly Pick<PantryItemDto, "id" | "nome">[], fotosPorItem: ReadonlyMap<string, readonly string[]> = new Map()): { choices: DeparaChoices; notices: Record<string, string>; cleared: string[] } | null {
     const updates: DeparaChoices = {}
     const notices: Record<string, string> = {}
+    const cleared: string[] = []
     for (const linha of linhas) {
         const choice = choices[linha.chave]
-        if (choice?.tipo !== "novo" || !choice.aguardando) continue
         const reading = leituras.find((row) => row.chave === linha.chave)
+        const fromReading = (choice?.tipo === "novo" && !choice.aguardando && choice.draft !== null) || (choice?.tipo === "existente" && choice.leitura === true)
+        if (fromReading) {
+            if (reading?.status !== "pronto" || !readingMatchesPhotos(reading, fotosPorItem.get(linha.chave) ?? [])) {
+                updates[linha.chave] = { tipo: "novo", aguardando: false, draft: null }
+                cleared.push(linha.chave)
+            }
+            continue
+        }
+        if (choice?.tipo !== "novo" || !choice.aguardando) continue
         if (!reading || reading.status === "processando") continue
         const existente = reading.existenteId ? produtos.find((item) => item.id === reading.existenteId) : undefined
         if (reading.status === "pronto" && existente) {
-            updates[linha.chave] = { tipo: "existente", id: existente.id, quantidade: linha.item.quantidade }
+            updates[linha.chave] = { tipo: "existente", id: existente.id, quantidade: linha.item.quantidade, leitura: true }
             notices[linha.chave] = `Já está na despensa: vinculado a ${existente.nome}`
         } else updates[linha.chave] = { tipo: "novo", aguardando: false, draft: reading.status === "pronto" && reading.item ? { ...reading.item } : null }
     }
-    return Object.keys(updates).length ? { choices: { ...choices, ...updates }, notices } : null
+    return Object.keys(updates).length ? { choices: { ...choices, ...updates }, notices, cleared } : null
 }

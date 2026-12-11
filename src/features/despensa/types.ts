@@ -66,6 +66,8 @@ export interface DeparaReadingDto {
     status: "processando" | "pronto" | "vazio" | "erro"
     item: ReviewItem | null
     existenteId: string | null
+    /** Ids das fotos lidas: o resultado só vale enquanto as fotos do item forem essas. */
+    fotos: string[]
 }
 
 export interface PantrySubmissionDto {

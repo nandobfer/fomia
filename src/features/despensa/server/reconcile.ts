@@ -29,7 +29,7 @@ export async function reconcileStaleDeparaReadings(now = new Date(), userId?: st
     for (const doc of docs) {
         const leituras = doc.deparaLeituras ?? []
         if (!leituras.some(isStale)) continue
-        const next = leituras.map((row) => (isStale(row) ? { ...row, status: "erro" as const, tentativa: null, processandoDesde: null } : row))
+        const next = leituras.map((row) => (isStale(row) ? { ...row, status: "erro" as const, tentativa: null, processandoDesde: null, fotos: [] } : row))
         const result = await PantrySubmission.updateOne({ _id: doc._id, revisao: doc.revisao }, { $set: { deparaLeituras: next }, $inc: { revisao: 1 } })
         changed += result.modifiedCount
     }

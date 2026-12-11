@@ -9,6 +9,8 @@ import type { PantrySubmissionDto } from "@/features/despensa/types"
 
 vi.mock("framer-motion", () => framerMotionMock())
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
+vi.mock("sonner", () => ({ toast, Toaster: () => null }))
 // Leitor de código de barras do aparelho: a foto "codigo.jpg" mostra o código do arroz.
 const detectPhotoCodes = vi.fn(async (file: File) => (file.name === "codigo.jpg" ? ["7891000100103"] : []))
 vi.mock("@/features/despensa/barcode/photo-codes", () => ({ detectPhotoCodes: (file: File) => detectPhotoCodes(file) }))
@@ -154,6 +156,22 @@ describe("Envio compacto", () => {
         await waitFor(() => expect(screen.queryByRole("status", { name: /Enviando/ })).toBeNull())
         // Foto de nota não passa pelo leitor de código de barras.
         expect(detectPhotoCodes).not.toHaveBeenCalled()
+    })
+
+    it("lote de 10 fotos de produto: sobem 8 e o aviso diz quantas ficaram de fora; com 8, remover continua", async () => {
+        renderComposer(submissionDto())
+        const files = Array.from({ length: 10 }, (_, index) => jpg(`p${index}.jpg`))
+        fireEvent.change(screen.getAllByTestId("photo-picker-gallery")[0]!, { target: { files } })
+        expect(toast.warning).toHaveBeenCalledWith("2 fotos não entraram: o limite é de 8 fotos por produto.")
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos")).toHaveLength(8))
+        cleanup()
+        const cheio = Array.from({ length: 8 }, (_, index) => ({ ...FOTO, id: `f${index}`, nome: `f${index}.jpg` }))
+        renderComposer(submissionDto({ fotos: cheio }))
+        // Só a seção do produto aparece (envio de produto).
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Galeria/ }).disabled).toBe(true)
+        const remover = screen.getAllByRole<HTMLButtonElement>("button", { name: /^Remover/ })
+        expect(remover).toHaveLength(8)
+        expect(remover.every((button) => !button.disabled)).toBe(true)
     })
 
     it("foto de produto passa pelo leitor de código de barras do aparelho e os códigos sobem junto", async () => {

@@ -57,7 +57,8 @@ function lineDto(raw: IPantryNotaLine): DeparaLineDto | null {
 function readingDto(raw: IPantryDeparaReading): DeparaReadingDto | null {
     if (typeof raw?.chave !== "string" || !["processando", "pronto", "vazio", "erro"].includes(raw.status)) return null
     const item = raw.item ? reviewProposalSchema.safeParse(raw.item) : null
-    return { chave: raw.chave, status: raw.status, item: item?.success ? item.data : null, existenteId: textOrNull(raw.existenteId) }
+    const fotos = Array.isArray(raw.fotos) ? raw.fotos.filter((id): id is string => typeof id === "string") : []
+    return { chave: raw.chave, status: raw.status, item: item?.success ? item.data : null, existenteId: textOrNull(raw.existenteId), fotos }
 }
 
 export function toSubmissionDto(doc: IPantrySubmission): PantrySubmissionDto {
@@ -137,13 +138,41 @@ function assertDeparaPhotoAllowed(doc: IPantrySubmission, itemNota: string): voi
     if ((doc.deparaLeituras ?? []).some((row) => row.chave === itemNota && row.status === "processando")) throw conflict("Aguarde a leitura deste produto terminar.", "SUBMISSION_PROCESSING")
 }
 
+/** Filtro da revisão lida (envio antigo sem ela conta como 0). */
+const revisionFilter = (doc: Pick<IPantrySubmission, "revisao">) => (doc.revisao ? doc.revisao : { $in: [0, null] })
+
+/** Leituras do depara sem a do item `chave`: as fotos dele mudaram, o resultado lido antes deixa de valer. */
+const withoutReading = (doc: IPantrySubmission, chave: string) => (doc.deparaLeituras ?? []).filter((row) => row.chave !== chave)
+
+/**
+ * A foto pode entrar neste envio agora: o estado, o tipo e o teto. Conferido antes do upload e de novo sobre o estado
+ * que a gravação vai usar (a escrita só vale sobre a revisão conferida).
+ */
+function assertPhotoFits(doc: IPantrySubmission, tipo: PantryPhotoKind, itemNota: string | null): void {
+    const limitReached = () => new DomainError(400, PANTRY_MESSAGES.productPhotoLimit, "PHOTO_LIMIT")
+    if (itemNota) {
+        if (tipo !== "embalagem") throw new DomainError(400, "A foto do produto novo é de embalagem.", "VALIDATION_ERROR")
+        assertDeparaPhotoAllowed(doc, itemNota)
+        if (doc.fotos.filter((foto) => foto.itemNota === itemNota).length >= PANTRY_PRODUCT_PHOTOS_MAX) throw limitReached()
+        return
+    }
+    assertEditable(doc)
+    const main = mainPhotos(doc)
+    if (main.some((foto) => foto.tipo !== tipo)) throw conflict(PANTRY_MESSAGES.kindMismatch, "SUBMISSION_KIND_MISMATCH")
+    if (tipo === "embalagem" && main.length >= PANTRY_PRODUCT_PHOTOS_MAX) throw limitReached()
+}
+
 /**
  * Acrescenta uma foto. Com `envioId` (o rascunho que a tela começou), só vale para ESSE envio: descartado ou trocado,
  * responde 409 em vez de criar outro. Sem `envioId`, cria o rascunho quando não há envio aberto.
  *
  * Um envio guarda fotos de um tipo só (produto ou nota): o outro tipo responde 409 `SUBMISSION_KIND_MISMATCH`; um
  * produto aceita até 8 fotos (400 `PHOTO_LIMIT`). `extras.codigos`: códigos lidos no aparelho (só os aceitos ficam).
- * `extras.itemNota`: foto do produto novo daquele item da nota (no depara aberto, também até 8).
+ * `extras.itemNota`: foto do produto novo daquele item da nota (no depara aberto, também até 8; a leitura anterior
+ * do item deixa de valer).
+ *
+ * As regras valem também na escrita: ela só grava sobre a revisão conferida. Outra foto, uma leitura começada ou o
+ * descarte no meio do upload fazem reler e conferir de novo; recusada, a foto enviada é apagada.
  */
 export async function addSubmissionPhoto(userId: string, file: File, tipo: PantryPhotoKind, envioId?: string | null, extras: PhotoUploadExtras = { codigos: [], itemNota: null }): Promise<PantrySubmissionDto> {
     validatePhoto(file)
@@ -155,30 +184,31 @@ export async function addSubmissionPhoto(userId: string, file: File, tipo: Pantr
     } else {
         doc = await ensureOpen(userId)
     }
-    const itemNota = extras.itemNota
-    const limitReached = () => new DomainError(400, PANTRY_MESSAGES.productPhotoLimit, "PHOTO_LIMIT")
-    if (itemNota) {
-        if (tipo !== "embalagem") throw new DomainError(400, "A foto do produto novo é de embalagem.", "VALIDATION_ERROR")
-        assertDeparaPhotoAllowed(doc, itemNota)
-        if (doc.fotos.filter((foto) => foto.itemNota === itemNota).length >= PANTRY_PRODUCT_PHOTOS_MAX) throw limitReached()
-    } else {
-        assertEditable(doc)
-        const main = mainPhotos(doc)
-        if (main.some((foto) => foto.tipo !== tipo)) throw conflict(PANTRY_MESSAGES.kindMismatch, "SUBMISSION_KIND_MISMATCH")
-        if (tipo === "embalagem" && main.length >= PANTRY_PRODUCT_PHOTOS_MAX) throw limitReached()
-    }
+    const itemNota = extras.itemNota ?? null
+    assertPhotoFits(doc, tipo, itemNota)
     const id = randomUUID()
-    const photo: IPantrySubmissionPhoto = { id, key: submissionPhotoKey(userId, String(doc._id), id, file.type), tipo, mediaType: file.type, nome: file.name.slice(0, 120), codigos: acceptableDetectedCodes(extras.codigos), itemNota: itemNota ?? null }
+    const photo: IPantrySubmissionPhoto = { id, key: submissionPhotoKey(userId, String(doc._id), id, file.type), tipo, mediaType: file.type, nome: file.name.slice(0, 120), codigos: acceptableDetectedCodes(extras.codigos), itemNota }
     await uploadFile(photo.key, new Uint8Array(await file.arrayBuffer()), file.type)
-    const other: PantryPhotoKind = tipo === "nota" ? "embalagem" : "nota"
-    const filter: Record<string, unknown> = itemNota ? { _id: doc._id, userId: oid(userId), status: "conferencia", modo: "nota" } : { _id: doc._id, userId: oid(userId), status: { $in: EDITABLE }, "fotos.tipo": { $ne: other } }
-    const updated = await PantrySubmission.findOneAndUpdate(filter, { $push: { fotos: photo }, $set: { semItens: false }, ...bump }, { new: true }).lean<IPantrySubmission>()
-    if (!updated) {
+    const discard = async () => {
         await queuePhotoDeletion(userId, [photo.key])
         await flushPhotoDeletionQuietly([photo.key])
-        throw submissionChanged()
     }
-    return toSubmissionDto(updated)
+    let current: IPantrySubmission | null = doc
+    for (let attempt = 1; current && attempt <= SAVE_ATTEMPTS; attempt += 1) {
+        try {
+            assertPhotoFits(current, tipo, itemNota)
+        } catch (error) {
+            await discard()
+            throw error
+        }
+        const set: Record<string, unknown> = { semItens: false }
+        if (itemNota) set.deparaLeituras = withoutReading(current, itemNota)
+        const updated = await PantrySubmission.findOneAndUpdate({ _id: current._id, userId: oid(userId), revisao: revisionFilter(current) }, { $push: { fotos: photo }, $set: set, ...bump }, { new: true }).lean<IPantrySubmission>()
+        if (updated) return toSubmissionDto(updated)
+        current = await PantrySubmission.findOne({ _id: current._id, userId: oid(userId) }).lean<IPantrySubmission>()
+    }
+    await discard()
+    throw submissionChanged()
 }
 
 export async function removeSubmissionPhoto(userId: string, photoId: string): Promise<PantrySubmissionDto> {
@@ -189,8 +219,11 @@ export async function removeSubmissionPhoto(userId: string, photoId: string): Pr
     if (photo.itemNota) assertDeparaPhotoAllowed(doc, photo.itemNota)
     else assertEditable(doc)
     const status: IPantrySubmission["status"][] = photo.itemNota ? ["conferencia"] : [...EDITABLE]
+    // Foto do produto novo de um item da nota: a leitura das fotos anteriores deixa de valer (só sobre a revisão lida).
+    const filter = photo.itemNota ? { _id: doc._id, userId: oid(userId), status: { $in: status }, revisao: revisionFilter(doc) } : { _id: doc._id, userId: oid(userId), status: { $in: status } }
+    const update = photo.itemNota ? { $pull: { fotos: { id: photoId } }, $set: { deparaLeituras: withoutReading(doc, photo.itemNota) }, ...bump } : { $pull: { fotos: { id: photoId } }, ...bump }
     const updated = await withTransaction(async (session) => {
-        const row = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), status: { $in: status } }, { $pull: { fotos: { id: photoId } }, ...bump }, { new: true, session }).lean<IPantrySubmission>()
+        const row = await PantrySubmission.findOneAndUpdate(filter, update, { new: true, session }).lean<IPantrySubmission>()
         if (row) await queuePhotoDeletion(userId, [photo.key], session)
         return row
     })
@@ -274,7 +307,8 @@ export const promptPantryOf = (despensa: readonly IPantryItem[]) =>
  *
  * - `nota`: os itens da nota vão para o depara (`linhasNota`).
  * - `produto`: o código lido no aparelho e o rótulo lido pela IA viram UM produto (`combineProductReading`). Código de
- *   um produto já cadastrado: grava direto (`saveProductDirect`) e avisa `gravado`; senão, conferência de 1 item.
+ *   um produto já cadastrado: grava direto (`saveProductDirect`) e avisa `gravado`; senão, conferência de 1 item. A IA
+ *   falhando não inutiliza o código: só vira `erro` quando também não há código aproveitável.
  * - `texto` (e envio antigo): conferência com os itens lidos.
  */
 export async function processSubmission(userId: string, submissionId: string, tentativa: string): Promise<void> {
@@ -295,11 +329,12 @@ export async function processSubmission(userId: string, submissionId: string, te
     const failed = { ...base, status: "erro", propostas: [], semItens: false, erro: PANTRY_MESSAGES.readFailed }
     const empty = { ...base, status: "rascunho", propostas: [], semItens: true, erro: null }
     let set: Record<string, unknown>
-    if (result.kind === "erro") set = failed
+    if (result.kind === "erro" && modo !== "produto") set = failed
     else if (modo === "nota") set = result.kind === "itens" && result.linhas?.length ? { ...base, status: "conferencia", propostas: [], linhasNota: result.linhas, deparaLeituras: [], semItens: false, erro: null } : empty
     else if (modo === "produto") {
+        // Nenhuma leitura bloqueia a outra: com a IA falhando, o código lido no aparelho ainda vale (só o código).
         const reading = combineProductReading({ codigosDasFotos: fotos.map((foto) => foto.codigos ?? []), itens: result.kind === "itens" ? result.itens : [], fotos: fotos.map((foto) => foto.id), newKey: () => randomUUID() })
-        if (!reading.item) set = empty
+        if (!reading.item) set = result.kind === "erro" ? failed : empty
         else {
             const decision = decideProductSave(reading, despensa.map((item) => ({ id: String(item._id), codigoBarras: item.codigoBarras ?? null })))
             if (decision.tipo === "direto") {

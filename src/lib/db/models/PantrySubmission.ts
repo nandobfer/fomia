@@ -39,6 +39,8 @@ export interface IPantryDeparaReading {
     processandoDesde: Date | null
     item: Record<string, unknown> | null
     existenteId: string | null
+    /** Ids das fotos do item lidas nesta leitura: se as fotos mudarem, o resultado deixa de valer. */
+    fotos?: string[]
 }
 
 export interface IPantrySubmission {

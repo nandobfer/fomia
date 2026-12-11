@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
 import { Textarea } from "@/components/ui/textarea"
 import { withBasePath } from "@/lib/base-path"
-import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_PRODUCT_PHOTOS_MAX, PANTRY_TEXT_MAX_LENGTH, photoRejectionMessage, type PantryPhotoKind } from "../constants"
+import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_PRODUCT_PHOTOS_MAX, PANTRY_TEXT_MAX_LENGTH, photoRejectionMessage, photosOverLimitMessage, type PantryPhotoKind } from "../constants"
 import { useCancelPantrySubmission, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
 import { browserShows, usePhotoUploadQueue } from "../hooks/usePhotoUploadQueue"
 import type { PantrySubmissionDto } from "../types"
@@ -75,6 +75,14 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
         enqueue(files, tipo)
     }
 
+    /** Fotos de produto até o teto do envio; as que passam não sobem e o aviso diz quantas. A nota não tem teto. */
+    const addWithinLimit = (files: File[], tipo: PantryPhotoKind) => {
+        if (tipo !== "embalagem") return upload(files, tipo)
+        const room = Math.max(0, PANTRY_PRODUCT_PHOTOS_MAX - photos.length - queued.length)
+        if (files.length > room) toast.warning(photosOverLimitMessage(files.length - room, PANTRY_PRODUCT_PHOTOS_MAX))
+        if (room > 0) upload(files.slice(0, room), tipo)
+    }
+
     const pickerItems = (tipo: PantryPhotoKind): PhotoPickerItem[] => [
         ...photos.filter((photo) => photo.tipo === tipo).map((photo) => ({ id: photo.id, name: photo.nome || "Foto", previewUrl: browserShows(photo.mediaType) ? withBasePath(`/api/despensa/envio/fotos/${photo.id}`) : null })),
         ...queued.filter((item) => item.tipo === tipo).map((item) => ({ id: item.localId, name: item.name, previewUrl: item.previewUrl, uploading: true, progress: progress[item.localId] })),
@@ -99,8 +107,9 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
             mimeTypes={PANTRY_PHOTO_MIME_TYPES}
             maxBytes={PANTRY_PHOTO_MAX_BYTES}
             photos={pickerItems(tipo)}
-            disabled={locked || (tipo === "embalagem" && productFull)}
-            onAdd={(files) => upload(tipo === "embalagem" ? files.slice(0, Math.max(0, PANTRY_PRODUCT_PHOTOS_MAX - photos.length - queued.length)) : files, tipo)}
+            disabled={locked}
+            addDisabled={tipo === "embalagem" && productFull}
+            onAdd={(files) => addWithinLimit(files, tipo)}
             onRemove={(photoId) => removePhoto.mutate(photoId)}
             onReject={rejectPhoto}
         />
@@ -144,7 +153,7 @@ export function SubmissionComposer({ submission, available, stale = false }: Sub
                                 />
                             </div>
                             <Collapse show={!expanded} className="-mt-3 pt-3">
-                                <ComposerCompact summary={summary} disabled={locked} kind={kind} onAdd={upload} onReject={rejectPhoto} />
+                                <ComposerCompact summary={summary} disabled={locked} kind={kind} onAdd={addWithinLimit} onReject={rejectPhoto} />
                             </Collapse>
                             {/* Expandir/recolher abre e fecha a altura; com movimento reduzido, troca na hora (`Collapse`). */}
                             <Collapse show={expanded} className="flex flex-col gap-5" testId="composer-expanded">

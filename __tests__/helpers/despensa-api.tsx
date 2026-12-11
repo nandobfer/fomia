@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { vi } from "vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { EMPTY_NUTRITION, type ReviewItem } from "@/features/despensa/schemas"
-import type { PantryDeparaResultDto, PantryItemDto, PantryItemPhotoDto, PantrySubmissionDto } from "@/features/despensa/types"
+import type { PantryDeparaResultDto, PantryItemDto, PantryItemPhotoDto, PantrySubmissionDto, PantrySubmissionEventDto } from "@/features/despensa/types"
 
 /** Respostas da API da despensa para os testes de tela (o axios do projeto é trocado por este roteador). */
 
@@ -24,9 +24,11 @@ export interface FakeApiState {
     deparaError: unknown
     /** Resposta do `POST /despensa/envio/depara/ler` (o envio com a leitura em andamento). */
     deparaReadResponse: PantrySubmissionDto | null
+    /** Resposta do `GET /despensa/envio/gravado` (a confirmação do gravado direto, sem Pusher). */
+    saveReceipt: PantrySubmissionEventDto | null
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
@@ -46,8 +48,9 @@ function replaceItemPhotos(id: string, change: (fotos: string[]) => string[]): P
 }
 
 export const fakeApi = {
-    get: vi.fn(async (url: string) => {
-        fakeApiState.calls.push({ method: "get", url })
+    get: vi.fn(async (url: string, config?: { params?: Record<string, unknown> }) => {
+        fakeApiState.calls.push({ method: "get", url, ...(config?.params ? { body: config.params } : {}) })
+        if (url === "/despensa/envio/gravado") return ok(fakeApiState.saveReceipt)
         if (url.startsWith("/despensa/envio")) {
             if (fakeApiState.failSubmission) throw new Error("Rede fora")
             return ok(fakeApiState.submission)
@@ -117,7 +120,7 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null })
 }
 
 export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {

@@ -61,6 +61,21 @@ describe("foto do item salvo", () => {
         permissions = ["pantry.use"]
     })
 
+    it("o teto vale na escrita: o item completou 12 fotos durante o upload, a 13ª é recusada e apagada", async () => {
+        const item = seed(ana, Array.from({ length: 11 }, (_, index) => photo(`f${index}`)))
+        uploadFile.mockImplementationOnce(async () => {
+            // Outra aba grava a 12ª enquanto esta sobe.
+            items.docs[0]!.fotos = [...(items.docs[0]!.fotos as unknown[]), photo("outra-aba")]
+            items.docs[0]!.versao = ((items.docs[0]!.versao as number | undefined) ?? 0) + 1
+            return undefined
+        })
+        const response = await postPhoto(String(item._id), jpeg())
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({ code: "PHOTO_LIMIT" })
+        expect(items.docs[0]!.fotos).toHaveLength(12)
+        expect(deleteFile).toHaveBeenCalledTimes(1)
+    })
+
     it("produto com 12 fotos recusa a 13ª (400 PHOTO_LIMIT) sem subir nada", async () => {
         const item = seed(ana, Array.from({ length: 12 }, (_, index) => photo(`f${index}`)))
         const response = await postPhoto(String(item._id), jpeg())

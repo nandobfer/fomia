@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto"
+import { Types } from "mongoose"
 import { recordAudit } from "@/lib/audit/record"
 import { PantryItem, type IPantryItem } from "@/lib/db/models/PantryItem"
+import { dbConnect } from "@/lib/db"
+import { PantrySaveReceipt, type IPantrySaveReceipt } from "@/lib/db/models/PantrySaveReceipt"
 import { PantrySubmission, type IPantrySubmission } from "@/lib/db/models/PantrySubmission"
 import { withTransaction } from "@/lib/db/transaction"
 import { loggerFor } from "@/lib/logger"
 import { normalizeBarcode } from "../normalize"
 import { applyProductReading, type ProductReading } from "../product-reading"
+import type { PantrySubmissionEventDto } from "../types"
 import { PANTRY_AUDIT_ENTITY } from "./items"
 import { PantryChangedError, SAVE_ATTEMPTS, assertStorable, discardCopies, existingToMergeable, isDuplicateKey, oid, persistable, reviewToMergeable, settlePhotos, submissionPhotosOf, versionFilter } from "./item-persist"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
@@ -48,6 +52,8 @@ export async function saveProductDirect(input: { userId: string; doc: IPantrySub
                 const removed = await PantrySubmission.deleteOne({ _id: doc._id, userId: oid(userId), status: "processando", tentativa }, { session })
                 if (!removed.deletedCount) throw new SubmissionGoneError()
                 await queuePhotoDeletion(userId, envioKeys, session)
+                // A confirmação consultável sem Pusher (o envio some): produto, embalagens e fotos de fora.
+                await PantrySaveReceipt.insertMany([{ userId: oid(userId), envioId: String(doc._id), itemId, embalagens: item.quantidade, fotosDescartadas: applied.descartadas, createdAt: new Date() }], { session })
             })
             await flushPhotoDeletionQuietly(envioKeys)
             await recordAudit({
@@ -69,4 +75,12 @@ export async function saveProductDirect(input: { userId: string; doc: IPantrySub
         }
     }
     return { kind: "conferencia" }
+}
+
+/** Confirmação do gravado direto daquele envio, da própria pessoa; `null` sem ela (outra pessoa, expirada, id inválido). */
+export async function getSaveReceipt(userId: string, envioId: string): Promise<PantrySubmissionEventDto | null> {
+    if (!envioId || !Types.ObjectId.isValid(envioId)) return null
+    await dbConnect()
+    const row = await PantrySaveReceipt.findOne({ userId: oid(userId), envioId }).lean<IPantrySaveReceipt>()
+    return row ? { id: envioId, status: "gravado", itemId: row.itemId, embalagens: row.embalagens, fotosDescartadas: row.fotosDescartadas } : null
 }
