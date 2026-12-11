@@ -16,7 +16,19 @@ vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, ac
 const { MinhaDespensaScreen } = await import("@/features/despensa/components/MinhaDespensaScreen")
 const { SUBMISSION_DOCK_CLASS } = await import("@/features/despensa/components/SubmissionDock")
 const { pantryKeys } = await import("@/features/despensa/hooks/usePantry")
-const { CLOSE_ON_BACK_KEY } = await import("@/hooks/useCloseOnBack")
+const { CLOSE_ON_BACK_BASE_KEY, CLOSE_ON_BACK_KEY } = await import("@/hooks/useCloseOnBack")
+
+/** O navegador volta UMA entrada: da do modal para a de baixo, que o modal marcou ao abrir. */
+const backToBase = () => {
+    const token = (window.history.state as Record<string, unknown>)[CLOSE_ON_BACK_KEY]
+    window.history.replaceState({ [CLOSE_ON_BACK_BASE_KEY]: token }, "", window.location.href)
+    window.dispatchEvent(new PopStateEvent("popstate"))
+}
+/** Salto pelo menu do histórico para outra entrada (outra rota), pulando a de baixo. */
+const jumpElsewhere = () => {
+    window.history.replaceState({ __NA: true, outra: "inicio" }, "", window.location.href)
+    window.dispatchEvent(new PopStateEvent("popstate"))
+}
 
 const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", codigos: [], itemNota: null }
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -185,24 +197,41 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         await new Promise((resolve) => setTimeout(resolve, 5))
         expect(pushedByModal(push)).toHaveLength(1)
         // 1º voltar: o navegador tira a entrada do modal; fecha só a confirmação e a entrada volta.
-        act(() => {
-            window.history.replaceState({}, "", window.location.href)
-            window.dispatchEvent(new PopStateEvent("popstate"))
-        })
+        act(backToBase)
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
         expect(screen.getByRole("dialog")).toBe(dialog)
         expect(field().value).toBe("comprei arroz")
         expect(fakeApiState.calls.some((call) => call.method === "delete")).toBe(false)
         expect(pushedByModal(push)).toHaveLength(2)
         // 2º voltar: tira a entrada do modal, que fecha (a proteção continuou valendo).
-        act(() => {
-            window.history.replaceState({}, "", window.location.href)
-            window.dispatchEvent(new PopStateEvent("popstate"))
-        })
+        act(backToBase)
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         expect(back).not.toHaveBeenCalled()
         await openComposer()
         expect(field().value).toBe("comprei arroz")
+    })
+
+    it("salto pelo histórico para outra rota com a confirmação aberta não escreve no histórico (o Avançar continua)", async () => {
+        fakeApiState.submission = submissionDto({ texto: "comprei arroz" })
+        const push = vi.spyOn(window.history, "pushState")
+        const replace = vi.spyOn(window.history, "replaceState")
+        const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
+        renderScreen()
+        const dialog = await openComposer()
+        await waitFor(() => expect(pushedByModal(push)).toHaveLength(1))
+        fireEvent.click(within(dialog).getByRole("button", { name: "Descartar envio" }))
+        await screen.findByRole("alertdialog")
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        const pushes = push.mock.calls.length
+        // A única troca esperada é a do próprio teste, que simula o destino.
+        const replaces = replace.mock.calls.length + 1
+        act(jumpElsewhere)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        // Nada empilhado nem trocado depois do salto: a entrada de destino e as à frente ficam como estavam.
+        expect(push.mock.calls.length).toBe(pushes)
+        expect(replace.mock.calls.length).toBe(replaces)
+        expect((window.history.state as Record<string, unknown>).outra).toBe("inicio")
+        expect(back).not.toHaveBeenCalled()
     })
 
     it("voltar com o descarte pendente não fecha a confirmação nem o modal; a proteção do voltar continua", async () => {
@@ -227,10 +256,7 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         const confirm = await screen.findByRole("alertdialog")
         fireEvent.click(within(confirm).getByRole("button", { name: "Descartar" }))
         await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete")).toBe(true))
-        act(() => {
-            window.history.replaceState({}, "", window.location.href)
-            window.dispatchEvent(new PopStateEvent("popstate"))
-        })
+        act(backToBase)
         // Pendente: a confirmação (com o progresso) e o modal ficam; a entrada do modal volta ao histórico.
         expect(screen.getByRole("alertdialog")).toBe(confirm)
         // O modal fica por baixo (o leitor de tela só vê a confirmação por cima).
@@ -299,10 +325,7 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         await openComposer()
         await waitFor(() => expect(pushedByModal(push)).toHaveLength(1))
         // O voltar tira a entrada do modal (o topo deixa de ser ela) e o `popstate` fecha.
-        act(() => {
-            window.history.replaceState({}, "", window.location.href)
-            window.dispatchEvent(new PopStateEvent("popstate"))
-        })
+        act(backToBase)
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
         expect(back).not.toHaveBeenCalled()
 

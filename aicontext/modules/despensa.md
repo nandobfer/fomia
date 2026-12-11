@@ -481,7 +481,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   entrada só, a do modal: com a confirmação "Descartar o envio?" aberta, o voltar fecha só ela (o formulário e o
   rascunho ficam) e a entrada volta, então o segundo voltar fecha o modal; com o descarte pendente, o voltar não fecha
   nada (a mesma trava do `ConfirmDialog`) e a entrada também volta. Se a lista sai (conferência) com os dois abertos,
-  a única entrada é consumida, sem entrada órfã.
+  a única entrada é consumida, sem entrada órfã. A proteção só é rearmada quando o voltar chega à entrada de baixo
+  (marcada ao abrir); um salto pelo menu do histórico para outra rota segue sem escrever no histórico (o Avançar
+  continua levando à despensa).
 - **Carregando ou falha no primeiro carregamento:** o FAB aparece e o modal mostra o skeleton ou "Não foi possível
   carregar o envio" com "Tentar novamente". O aviso "Não foi possível atualizar o envio. O que você digitou continua
   aqui." (atualização em segundo plano que falhou) fica no topo do modal.
