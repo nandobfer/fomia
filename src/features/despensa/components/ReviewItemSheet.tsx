@@ -14,8 +14,10 @@ interface ReviewItemSheetProps {
     photos: readonly PantrySubmissionPhotoDto[]
     mergeTarget: MergeTarget | null
     categorySuggestions: readonly string[]
-    /** Código do produto escaneado quando este é o item marcado (o campo fica só de leitura). */
-    scannedCode?: string | null
+    /** Produto novo de um item da nota: o nome como impresso na nota. */
+    nomeNota?: string | null
+    /** Texto do botão de remover (o depara usa "Desfazer produto novo"). */
+    removeLabel?: string
     disabled?: boolean
     onChange: (next: ReviewDraft) => void
     onRemove: () => void
@@ -31,14 +33,14 @@ const FOOTER_BUTTON = "h-11 w-full sm:w-auto md:h-9"
  * A abertura vem de `item`, mas o conteúdo mostra o último item aberto: ao fechar (Concluir, Esc, remover), título e
  * campos continuam no painel durante a animação de saída, em vez de sumirem antes dela.
  */
-export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, scannedCode = null, disabled, onChange, onRemove, onClose, returnFocus }: ReviewItemSheetProps) {
+export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions, nomeNota = null, removeLabel = "Remover da conferência", disabled, onChange, onRemove, onClose, returnFocus }: ReviewItemSheetProps) {
     const [lastItem, setLastItem] = useState(item)
     const [lastMergeTarget, setLastMergeTarget] = useState(mergeTarget)
-    const [lastScannedCode, setLastScannedCode] = useState(scannedCode)
-    if (item !== null && (item !== lastItem || mergeTarget !== lastMergeTarget || scannedCode !== lastScannedCode)) {
+    const [lastNomeNota, setLastNomeNota] = useState(nomeNota)
+    if (item !== null && (item !== lastItem || mergeTarget !== lastMergeTarget || nomeNota !== lastNomeNota)) {
         setLastItem(item)
         setLastMergeTarget(mergeTarget)
-        setLastScannedCode(scannedCode)
+        setLastNomeNota(nomeNota)
     }
     const open = item !== null
     const shown = item ?? lastItem
@@ -55,7 +57,7 @@ export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions
                 <>
                     <Button type="button" variant="outline" className={`${FOOTER_BUTTON} text-destructive hover:text-destructive`} disabled={disabled || !open} onClick={onRemove}>
                         <Trash2 className="mr-1 h-4 w-4" aria-hidden />
-                        Remover da conferência
+                        {removeLabel}
                     </Button>
                     <Button type="button" className={FOOTER_BUTTON} disabled={!open} onClick={onClose}>
                         <Check className="mr-1 h-4 w-4" aria-hidden />
@@ -66,7 +68,7 @@ export function ReviewItemSheet({ item, photos, mergeTarget, categorySuggestions
         >
             {/* Fechando, o editor fica só para a saída: desabilitado, sem gravar mudanças no item que já saiu da edição. */}
             {/* Um editor por item (`key`): o texto ainda não confirmado de um item (ex.: categoria digitada) nunca passa para outro. */}
-            {shown && <ReviewItemEditor key={shown.chave} item={shown} photos={photos} mergeTarget={shownMergeTarget} categorySuggestions={categorySuggestions} scannedCode={open ? scannedCode : lastScannedCode} disabled={disabled || !open} onChange={(next) => open && onChange(next)} />}
+            {shown && <ReviewItemEditor key={shown.chave} item={shown} photos={photos} mergeTarget={shownMergeTarget} categorySuggestions={categorySuggestions} nomeNota={open ? nomeNota : lastNomeNota} disabled={disabled || !open} onChange={(next) => open && onChange(next)} />}
         </ResponsivePanel>
     )
 }

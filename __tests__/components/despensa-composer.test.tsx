@@ -9,11 +9,16 @@ import type { PantrySubmissionDto } from "@/features/despensa/types"
 
 vi.mock("framer-motion", () => framerMotionMock())
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
+vi.mock("sonner", () => ({ toast, Toaster: () => null }))
+// Leitor de código de barras do aparelho: a foto "codigo.jpg" mostra o código do arroz.
+const detectPhotoCodes = vi.fn(async (file: File) => (file.name === "codigo.jpg" ? ["7891000100103"] : []))
+vi.mock("@/features/despensa/barcode/photo-codes", () => ({ detectPhotoCodes: (file: File) => detectPhotoCodes(file) }))
 
 const { SubmissionComposer, draftHasContent } = await import("@/features/despensa/components/SubmissionComposer")
 const { draftSummary } = await import("@/features/despensa/components/ComposerCompact")
 
-const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", papel: null }
+const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", codigos: [], itemNota: null }
 const jpg = (name: string) => new File([new Uint8Array(4)], name, { type: "image/jpeg" })
 const renderComposer = (submission: PantrySubmissionDto | null) => render(withQuery(<SubmissionComposer submission={submission} available />))
 const field = () => screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement
@@ -23,27 +28,48 @@ describe("Envio compacto", () => {
     beforeEach(resetFakeApi)
     afterEach(cleanup)
 
-    it("sem rascunho começa fechado: campo de uma linha e os atalhos Nota fiscal e Embalagem", () => {
+    it("sem rascunho começa fechado: o campo de uma linha e só os botões Adicionar produto e Enviar nota, lado a lado com 44 px", () => {
         renderComposer(null)
         expect(field().getAttribute("rows")).toBe("1")
         expect(readButton()).toBeNull()
-        expect(screen.getByRole("button", { name: "Nota fiscal" }).className).toContain("h-11")
-        expect(screen.getByRole("button", { name: "Embalagem" }).className).toContain("h-11")
+        const produto = screen.getByRole("button", { name: "Adicionar produto" })
+        const nota = screen.getByRole("button", { name: "Enviar nota" })
+        for (const button of [produto, nota]) {
+            expect(button.className).toContain("h-11")
+            expect(button.className).toContain("w-full")
+            expect(button.parentElement!.className).toContain("flex-1")
+        }
+        for (const old of ["Nota fiscal", "Embalagem", "Escaneador"]) expect(screen.queryByRole("button", { name: old })).toBeNull()
+        expect(screen.queryByRole("link", { name: "Escaneador" })).toBeNull()
         expect(screen.queryByText(/^Rascunho:/)).toBeNull()
     })
 
-    it("o atalho Escaneador leva à página do escaneador, com 44 px, mesmo sem o agente", () => {
-        render(withQuery(<SubmissionComposer submission={null} available={false} />))
-        const link = screen.getByRole("link", { name: "Escaneador" })
-        expect(link.getAttribute("href")).toBe("/minha-despensa/escaneador")
-        expect(link.className).toContain("h-11")
-        expect(link.className).toContain("basis-full")
+    it("cada botão abre Galeria e Câmera; a Câmera é a do aparelho (capture=environment), sem câmera própria", async () => {
+        const getUserMedia = vi.fn()
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } })
+        renderComposer(null)
+        for (const [index, name] of ["Adicionar produto", "Enviar nota"].entries()) {
+            fireEvent.pointerDown(screen.getByRole("button", { name }), { button: 0, ctrlKey: false, pointerType: "mouse" })
+            expect(await screen.findByRole("menuitem", { name: "Galeria" })).toBeTruthy()
+            const camera = screen.getAllByTestId("photo-picker-camera")[index] as HTMLInputElement
+            expect(camera.getAttribute("capture")).toBe("environment")
+            const click = vi.spyOn(camera, "click")
+            fireEvent.click(screen.getByRole("menuitem", { name: "Câmera" }))
+            expect(click).toHaveBeenCalled()
+            await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Galeria" })).toBeNull())
+        }
+        expect(getUserMedia).not.toHaveBeenCalled()
+        expect(screen.queryByRole("dialog")).toBeNull()
     })
 
-    it("produto escaneado aguardando: avisa e leva ao escaneador", () => {
-        renderComposer(submissionDto({ escaneado: { codigo: "7891000100103" }, fotos: [{ ...FOTO, papel: "embalagem" }] }))
-        expect(screen.getByText(/Produto escaneado \(7891000100103\) aguardando fotos/)).toBeTruthy()
-        expect(screen.getByRole("link", { name: "continue no Escaneador" }).getAttribute("href")).toBe("/minha-despensa/escaneador")
+    it("um envio é de um produto ou de uma nota: com foto de produto, Enviar nota fica desabilitado com o aviso", () => {
+        renderComposer(submissionDto({ fotos: [FOTO] }))
+        fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
+        const nota = screen.getByRole("button", { name: "Enviar nota" }) as HTMLButtonElement
+        expect(nota.disabled).toBe(true)
+        expect((screen.getByRole("button", { name: "Adicionar produto" }) as HTMLButtonElement).disabled).toBe(false)
+        const hint = document.getElementById(nota.getAttribute("aria-describedby")!)!
+        expect(hint.textContent).toBe("Um envio é de um produto ou de uma nota. Leia ou descarte este envio para trocar.")
     })
 
     it("rascunho vazio (de outra aba) também fica fechado", () => {
@@ -56,7 +82,9 @@ describe("Envio compacto", () => {
         fireEvent.focus(field())
         expect(field().getAttribute("rows")).toBe("4")
         expect(readButton()).toBeTruthy()
-        expect(screen.getByText("Fonte de verdade para o nome e a quantidade de cada item.")).toBeTruthy()
+        // Sem fotos, as duas seções: a do produto e a da nota.
+        expect(screen.getByText(/Fonte de verdade para o nome e a quantidade de cada item/)).toBeTruthy()
+        expect(screen.getByText(/de UM produto \(até 8 fotos\)/)).toBeTruthy()
         expect(readButton()!.className).toContain("w-full")
     })
 
@@ -87,14 +115,20 @@ describe("Envio compacto", () => {
         expect(draftSummary({ photos: 0, hasText: false, uploading: 0 })).toBeNull()
     })
 
+    it("com fotos de nota, o envio aberto mostra só a seção da nota", () => {
+        renderComposer(submissionDto({ fotos: [{ ...FOTO, tipo: "nota" }] }))
+        expect(screen.getByText(/Fonte de verdade para o nome e a quantidade de cada item/)).toBeTruthy()
+        expect(screen.queryByText(/de UM produto/)).toBeNull()
+    })
+
     it("o atalho abre o menu com Galeria e Câmera", async () => {
         renderComposer(null)
-        const trigger = screen.getByRole("button", { name: "Nota fiscal" })
+        const trigger = screen.getByRole("button", { name: "Enviar nota" })
         fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" })
         expect(await screen.findByRole("menuitem", { name: "Galeria" })).toBeTruthy()
         expect(screen.getByRole("menuitem", { name: "Câmera" })).toBeTruthy()
         const inputs = screen.getAllByTestId("photo-picker-gallery") as HTMLInputElement[]
-        const click = vi.spyOn(inputs[0]!, "click")
+        const click = vi.spyOn(inputs[1]!, "click")
         fireEvent.click(screen.getByRole("menuitem", { name: "Galeria" }))
         expect(click).toHaveBeenCalled()
     })
@@ -112,7 +146,7 @@ describe("Envio compacto", () => {
             return { data: { success: true, data: submissionDto({ fotos: [{ ...FOTO, tipo: "nota" }] }) } }
         })
         renderComposer(submissionDto())
-        fireEvent.change(screen.getAllByTestId("photo-picker-gallery")[0]!, { target: { files: [jpg("nota.jpg")] } })
+        fireEvent.change(screen.getAllByTestId("photo-picker-gallery")[1]!, { target: { files: [jpg("nota.jpg")] } })
         expect(readButton()).toBeTruthy()
         expect(await screen.findByRole("status", { name: "Enviando 45%" })).toBeTruthy()
         const upload = fakeApiState.calls.find((call) => call.url === "/despensa/envio/fotos")!
@@ -120,6 +154,35 @@ describe("Envio compacto", () => {
         expect((upload.body as FormData).get("envioId")).toBe("s1")
         await act(async () => release())
         await waitFor(() => expect(screen.queryByRole("status", { name: /Enviando/ })).toBeNull())
+        // Foto de nota não passa pelo leitor de código de barras.
+        expect(detectPhotoCodes).not.toHaveBeenCalled()
+    })
+
+    it("lote de 10 fotos de produto: sobem 8 e o aviso diz quantas ficaram de fora; com 8, remover continua", async () => {
+        renderComposer(submissionDto())
+        const files = Array.from({ length: 10 }, (_, index) => jpg(`p${index}.jpg`))
+        fireEvent.change(screen.getAllByTestId("photo-picker-gallery")[0]!, { target: { files } })
+        expect(toast.warning).toHaveBeenCalledWith("2 fotos não entraram: o limite é de 8 fotos por produto.")
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos")).toHaveLength(8))
+        cleanup()
+        const cheio = Array.from({ length: 8 }, (_, index) => ({ ...FOTO, id: `f${index}`, nome: `f${index}.jpg` }))
+        renderComposer(submissionDto({ fotos: cheio }))
+        // Só a seção do produto aparece (envio de produto).
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Galeria/ }).disabled).toBe(true)
+        const remover = screen.getAllByRole<HTMLButtonElement>("button", { name: /^Remover/ })
+        expect(remover).toHaveLength(8)
+        expect(remover.every((button) => !button.disabled)).toBe(true)
+    })
+
+    it("foto de produto passa pelo leitor de código de barras do aparelho e os códigos sobem junto", async () => {
+        renderComposer(submissionDto())
+        fireEvent.change(screen.getAllByTestId("photo-picker-gallery")[0]!, { target: { files: [jpg("codigo.jpg"), jpg("frente.jpg")] } })
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos")).toHaveLength(2))
+        const [first, second] = fakeApiState.calls.filter((call) => call.url === "/despensa/envio/fotos").map((call) => call.body as FormData)
+        expect(first!.get("tipo")).toBe("embalagem")
+        expect(JSON.parse(String(first!.get("codigos")))).toEqual(["7891000100103"])
+        expect(second!.get("codigos")).toBeNull()
+        expect(first!.get("itemNota")).toBeNull()
     })
 
     it("lendo: o envio vira a faixa de leitura", () => {

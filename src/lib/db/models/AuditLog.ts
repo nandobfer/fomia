@@ -29,11 +29,15 @@ export const ACOES_AUDITORIA = [
     "REMOVER_ITEM_DESPENSA",
     "MIGRAR_EMBALAGEM_DESPENSA",
     "MESCLAR_CODIGO_DESPENSA",
-    // Escaneador: embalagens somadas a um item já cadastrado.
+    // Escaneador (até a FOM-10, mantido para os registros antigos): embalagens somadas a um item já cadastrado.
     "ADICIONAR_EMBALAGENS_DESPENSA",
-    // Painel do item: foto nova (capa) e foto removida.
+    // Painel do item: foto nova (capa), foto removida e capa escolhida na galeria.
     "ADICIONAR_FOTO_DESPENSA",
     "REMOVER_FOTO_DESPENSA",
+    "DEFINIR_CAPA_DESPENSA",
+    // "Adicionar produto" gravado direto num produto já cadastrado e depara da nota concluído.
+    "ATUALIZAR_PRODUTO_DESPENSA",
+    "CONCLUIR_NOTA_DESPENSA",
 ] as const
 
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number]

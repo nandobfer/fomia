@@ -52,7 +52,7 @@ describe("movimento da Minha despensa", () => {
         expect(motionPropsOf(expanded)).toMatchObject({ variants: json(collapse), initial: "hidden", animate: "visible", exit: "exit" })
         fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
         await waitFor(() => expect(screen.queryByTestId("composer-expanded")).toBeNull())
-        expect(screen.getByRole("button", { name: "Nota fiscal" })).toBeTruthy()
+        expect(screen.getByRole("button", { name: "Enviar nota" })).toBeTruthy()
         cleanup()
 
         motion.reduced = true

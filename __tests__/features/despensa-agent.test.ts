@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { InvalidAgentAnswerError, readAgentAnswer } from "@/features/despensa/agent/answer"
+import { InvalidAgentAnswerError, readAgentAnswer, readNotaAnswer } from "@/features/despensa/agent/answer"
 import { modelReadsImages } from "@/features/despensa/agent/definition"
 import { buildPantryInstructions, buildPantryPrompt, recentPantryItems } from "@/features/despensa/agent/prompt"
 
@@ -51,11 +51,22 @@ describe("prompt do Agente de Despensa", () => {
         expect(prompt).not.toContain("UM mesmo produto")
     })
 
-    it("junta as fotos do produto escaneado num item só, com o código", () => {
-        const fotos = [{ id: "N1", tipo: "nota" as const }, { id: "F1", tipo: "embalagem" as const, papel: "embalagem" as const }, { id: "R1", tipo: "embalagem" as const, papel: "rotulo" as const }]
-        const prompt = buildPantryPrompt({ texto: "", fotos, despensa: [], codigoEscaneado: "7891000100103" })
-        expect(prompt).toContain("Os arquivos F1, R1 são de UM mesmo produto (embalagem e rótulo), código de barras 7891000100103")
-        expect(buildPantryPrompt({ texto: "", fotos, despensa: [] })).not.toContain("UM mesmo produto")
+    it("instruções por tipo: produto pede UM item com o rótulo e a validade; nota pede a linha impressa; texto, nenhuma das duas", () => {
+        const produto = buildPantryInstructions("", "produto")
+        expect(produto).toContain("Devolva no máximo UM item")
+        expect(produto).toContain("validade")
+        expect(produto).not.toContain("descricaoNota")
+        const nota = buildPantryInstructions("Extra.", "nota")
+        expect(nota).toContain('"descricaoNota"')
+        expect(nota).toContain('"valorTotal"')
+        expect(nota.trim().endsWith("Extra.")).toBe(true)
+        const texto = buildPantryInstructions("")
+        expect(texto).not.toContain("Devolva no máximo UM item")
+        expect(texto).not.toContain('"descricaoNota"')
+    })
+
+    it("produto novo de um item da nota: a linha impressa vai no prompt, o nome vem do rótulo", () => {
+        expect(buildPantryPrompt({ texto: "", fotos: [{ id: "F1", tipo: "embalagem" }], despensa: [], descricaoNota: "LEITE COND MOCA" })).toContain('Este produto aparece na nota fiscal como "LEITE COND MOCA". Use o nome lido no rótulo.')
     })
 
     it("as categorias aparecem do item mais recente primeiro", () => {
@@ -106,6 +117,18 @@ describe("resposta do agente", () => {
         const [semUnidade, semValor] = readAgentAnswer('{"itens":[{"nome":"Arroz","quantidade":1,"embalagem":"pacote","conteudoValor":5},{"nome":"Feijão","quantidade":1,"embalagem":"pacote","conteudoUnidade":"kg","conteudoValor":null}]}', [], key)
         expect(semUnidade).toMatchObject({ conteudoValor: null, conteudoUnidade: null })
         expect(semValor).toMatchObject({ conteudoValor: null, conteudoUnidade: null })
+    })
+
+    it("validade só no formato AAAA-MM-DD e válida; o resto vira null", () => {
+        const [ok, ruim, invalida] = readAgentAnswer('{"itens":[{"nome":"A","quantidade":1,"embalagem":"pacote","validade":"2027-03-31"},{"nome":"B","quantidade":1,"embalagem":"pacote","validade":"31/03/2027"},{"nome":"C","quantidade":1,"embalagem":"pacote","validade":"2027-02-30"}]}', [], key)
+        expect([ok!.validade, ruim!.validade, invalida!.validade]).toEqual(["2027-03-31", null, null])
+    })
+
+    it("nota: cada item traz a linha impressa (descrição, código, quantidade, unidade e valor) e sem fotos", () => {
+        const [linha, semDescricao] = readNotaAnswer('{"itens":[{"nome":"Leite integral","quantidade":2,"embalagem":"caixa","conteudoValor":1,"conteudoUnidade":"l","descricaoNota":"LEITE INT PIRACANJUBA 1L","codigoNota":"7891000100103","quantidadeNota":2,"unidadeNota":"UN","valorTotal":9.98,"fotos":["F1"]},{"nome":"Banana","quantidade":1,"embalagem":"granel","conteudoValor":1.2,"conteudoUnidade":"kg"}]}', key)
+        expect(linha).toMatchObject({ descricao: "LEITE INT PIRACANJUBA 1L", codigo: "7891000100103", quantidadeNota: 2, unidadeNota: "UN", valor: 9.98, item: { nome: "Leite integral", quantidade: 2, fotos: [] } })
+        expect(linha!.chave).toBe(linha!.item.chave)
+        expect(semDescricao).toMatchObject({ descricao: "Banana", codigo: null, quantidadeNota: null, valor: null })
     })
 
     it("lista vazia é 'nenhum item'", () => {

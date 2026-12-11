@@ -35,6 +35,7 @@ vi.mock("@/lib/db/models/LandingVersion", () => ({ LandingVersion: plain("Landin
 vi.mock("@/lib/db/models/AppMigration", () => ({ AppMigration: plain("AppMigration") }))
 vi.mock("@/lib/db/models/PantryItem", () => ({ PantryItem: plain("PantryItem") }))
 vi.mock("@/lib/db/models/PantryStorageTrash", () => ({ PantryStorageTrash: plain("PantryStorageTrash") }))
+vi.mock("@/lib/db/models/PantrySaveReceipt", () => ({ PantrySaveReceipt: plain("PantrySaveReceipt") }))
 vi.mock("@/lib/db/models/PantrySubmission", () => ({ PantrySubmission: plain("PantrySubmission") }))
 vi.mock("@/lib/db/models/PendingAudit", () => ({ PendingAudit: plain("PendingAudit") }))
 vi.mock("@/lib/db/models/AuditLog", () => ({ AuditLog }))

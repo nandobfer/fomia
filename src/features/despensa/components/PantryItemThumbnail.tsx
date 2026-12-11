@@ -4,14 +4,15 @@ import { useState } from "react"
 import { Package } from "lucide-react"
 import { withBasePath } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
+import { coverOf } from "../photos"
 import type { PantryItemDto } from "../types"
 
-const SIZES = { sm: "h-12 w-12", lg: "h-20 w-20" } as const
+const SIZES = { xs: "h-10 w-10", sm: "h-12 w-12", lg: "h-20 w-20" } as const
 
-/** Capa do item salvo (primeira foto, sob demanda); sem foto ou se ela não carrega, o ícone de embalagem. */
+/** Capa do item salvo (a foto marcada como capa, sob demanda); sem foto ou se ela não carrega, o ícone de embalagem. */
 export function PantryItemThumbnail({ item, size = "sm" }: { item: PantryItemDto; size?: keyof typeof SIZES }) {
     const [broken, setBroken] = useState(false)
-    const first = item.fotos[0]
+    const first = coverOf(item.fotos)?.id
     if (!first || broken)
         return (
             <span className={cn("flex shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground", SIZES[size])} data-testid="pantry-thumbnail-icon">

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic"
 
 /**
  * GET /api/despensa/itens?busca=&categorias=a&categorias=b&codigo= — itens da própria pessoa, em ordem alfabética. Com
- * `codigo` (escaneador), só o item com esse código de barras (no máximo um; de outra conta, lista vazia).
+ * `codigo`, só o item com esse código de barras (no máximo um; de outra conta, lista vazia).
  */
 export const GET = withAuthRoute(
     async ({ req, auth }) => {

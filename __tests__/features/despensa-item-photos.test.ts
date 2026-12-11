@@ -61,17 +61,41 @@ describe("foto do item salvo", () => {
         permissions = ["pantry.use"]
     })
 
+    it("o teto vale na escrita: o item completou 12 fotos durante o upload, a 13ª é recusada e apagada", async () => {
+        const item = seed(ana, Array.from({ length: 11 }, (_, index) => photo(`f${index}`)))
+        uploadFile.mockImplementationOnce(async () => {
+            // Outra aba grava a 12ª enquanto esta sobe.
+            items.docs[0]!.fotos = [...(items.docs[0]!.fotos as unknown[]), photo("outra-aba")]
+            items.docs[0]!.versao = ((items.docs[0]!.versao as number | undefined) ?? 0) + 1
+            return undefined
+        })
+        const response = await postPhoto(String(item._id), jpeg())
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({ code: "PHOTO_LIMIT" })
+        expect(items.docs[0]!.fotos).toHaveLength(12)
+        expect(deleteFile).toHaveBeenCalledTimes(1)
+    })
+
+    it("produto com 12 fotos recusa a 13ª (400 PHOTO_LIMIT) sem subir nada", async () => {
+        const item = seed(ana, Array.from({ length: 12 }, (_, index) => photo(`f${index}`)))
+        const response = await postPhoto(String(item._id), jpeg())
+        expect(response.status).toBe(400)
+        expect(await response.json()).toMatchObject({ code: "PHOTO_LIMIT" })
+        expect(uploadFile).not.toHaveBeenCalled()
+    })
+
     it("a foto nova vira a capa, as anteriores ficam, a versão sobe e a auditoria só leva contagens", async () => {
         const item = seed(ana, [photo("antiga")])
         const id = String(item._id)
         const response = await postPhoto(id, jpeg())
         expect(response.status).toBe(200)
-        const body = (await response.json()) as { data: { fotos: string[] } }
+        const body = (await response.json()) as { data: { fotos: { id: string; capa: boolean }[] } }
         expect(body.data.fotos).toHaveLength(2)
-        expect(body.data.fotos[1]).toBe("antiga")
+        expect(body.data.fotos[1]).toEqual({ id: "antiga", capa: false })
+        expect(body.data.fotos[0]!.capa).toBe(true)
         const saved = items.docs[0] as unknown as { fotos: { id: string; key: string }[]; versao: number }
-        expect(saved.fotos[0]!.id).toBe(body.data.fotos[0])
-        expect(saved.fotos[0]!.key).toMatch(new RegExp(`^despensa/${ana}/itens/${id}/${body.data.fotos[0]}-[0-9a-f]{8}\\.jpg$`))
+        expect(saved.fotos[0]!.id).toBe(body.data.fotos[0]!.id)
+        expect(saved.fotos[0]!.key).toMatch(new RegExp(`^despensa/${ana}/itens/${id}/${body.data.fotos[0]!.id}-[0-9a-f]{8}\\.jpg$`))
         expect(saved.versao).toBe(3)
         expect(uploadFile).toHaveBeenCalledWith(saved.fotos[0]!.key, expect.any(Uint8Array), "image/jpeg")
         expect(recordAudit).toHaveBeenCalledWith({ userId: ana, entidade: "ItemDespensa", entidadeId: id, acao: "ADICIONAR_FOTO_DESPENSA", antes: { fotos: 1 }, depois: { fotos: 2 } })
@@ -266,7 +290,7 @@ describe("foto do item salvo", () => {
         const id = String(item._id)
         const response = await deletePhoto(id, "capa")
         expect(response.status).toBe(200)
-        expect(((await response.json()) as { data: { fotos: string[] } }).data.fotos).toEqual(["outra"])
+        expect(((await response.json()) as { data: { fotos: unknown[] } }).data.fotos).toEqual([{ id: "outra", capa: true }])
         expect(deleteFile).toHaveBeenCalledWith(`despensa/${ana}/itens/x/capa.jpg`)
         expect((items.docs[0] as unknown as { versao: number }).versao).toBe(3)
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "REMOVER_FOTO_DESPENSA", antes: { fotos: 2 }, depois: { fotos: 1 } }))

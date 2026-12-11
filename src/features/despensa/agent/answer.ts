@@ -1,4 +1,5 @@
-import { EMPTY_NUTRITION, agentAnswerSchema, reviewItemSchema, type AgentItem, type Nutrition, type ReviewItem } from "../schemas"
+import type { DeparaLineDto } from "../types"
+import { EMPTY_NUTRITION, agentAnswerSchema, reviewItemSchema, validadeSchema, type AgentItem, type Nutrition, type ReviewItem } from "../schemas"
 import { normalizeBarcode, uniqueCategories } from "../normalize"
 import { roundQuantity } from "../units"
 
@@ -45,33 +46,65 @@ function toNutrition(raw: AgentItem["nutricional"]): Nutrition {
     return out
 }
 
-/** Itens da conferência a partir do texto do agente. `embalagens` = ids das fotos de embalagem do envio. */
-export function readAgentAnswer(text: string, embalagens: readonly string[], newKey: () => string): ReviewItem[] {
+/** Validade só no formato `AAAA-MM-DD` e válida; o resto vira `null` (a pessoa completa, nada é inventado). */
+const toValidade = (value: string | null | undefined) => {
+    const parsed = validadeSchema.safeParse(value?.trim())
+    return parsed.success ? parsed.data : null
+}
+
+const parseAnswer = (text: string) => {
     const parsed = agentAnswerSchema.safeParse(parseJsonAnswer(text))
     if (!parsed.success) throw new InvalidAgentAnswerError()
-    const known = new Set(embalagens)
-    return parsed.data.itens.map((item) => {
-        // Conteúdo só com valor E unidade; metade preenchida vira os dois vazios (a pessoa completa na conferência).
-        const valor = item.conteudoValor ?? null
-        const unidade = item.conteudoUnidade ?? null
-        const complete = valor !== null && unidade !== null
-        const review = reviewItemSchema.safeParse({
-            chave: newKey(),
-            nome: item.nome,
-            quantidade: roundQuantity(item.quantidade),
-            embalagem: item.embalagem,
-            conteudoValor: complete ? roundQuantity(valor) : null,
-            conteudoUnidade: complete ? unidade : null,
-            categorias: uniqueCategories(item.categorias ?? []),
-            marca: item.marca?.trim() || null,
-            codigoBarras: normalizeBarcode(item.codigoBarras),
-            nutricional: toNutrition(item.nutricional),
-            nutricionalExtra: item.nutricionalExtra ?? [],
-            // Só fotos de embalagem deste envio, sem repetir.
-            fotos: [...new Set((item.fotos ?? []).filter((id) => known.has(id)))],
-            foraDaNota: item.foraDaNota ?? false,
-        })
-        if (!review.success) throw new InvalidAgentAnswerError()
-        return review.data
+    return parsed.data.itens
+}
+
+/** Itens da conferência a partir do texto do agente. `embalagens` = ids das fotos de embalagem do envio. */
+export function readAgentAnswer(text: string, embalagens: readonly string[], newKey: () => string): ReviewItem[] {
+    return parseAnswer(text).map((item) => toReviewItem(item, new Set(embalagens), newKey))
+}
+
+/**
+ * Itens da nota (depara) a partir do texto do agente: a linha como impressa e o item convertido. Sem descrição impressa,
+ * vale o nome; números fora do formato viram `null`.
+ */
+export function readNotaAnswer(text: string, newKey: () => string): DeparaLineDto[] {
+    return parseAnswer(text).map((raw) => {
+        const item = { ...toReviewItem(raw, new Set(), newKey), fotos: [], foraDaNota: false }
+        const numero = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? value : null)
+        return {
+            chave: item.chave,
+            descricao: (raw.descricaoNota?.trim() || item.nome).slice(0, 200),
+            codigo: normalizeBarcode(raw.codigoNota)?.slice(0, 40) ?? null,
+            quantidadeNota: numero(raw.quantidadeNota),
+            unidadeNota: raw.unidadeNota?.trim().slice(0, 10) || null,
+            valor: numero(raw.valorTotal),
+            item,
+        }
     })
+}
+
+function toReviewItem(item: AgentItem, known: ReadonlySet<string>, newKey: () => string): ReviewItem {
+    // Conteúdo só com valor E unidade; metade preenchida vira os dois vazios (a pessoa completa na conferência).
+    const valor = item.conteudoValor ?? null
+    const unidade = item.conteudoUnidade ?? null
+    const complete = valor !== null && unidade !== null
+    const review = reviewItemSchema.safeParse({
+        chave: newKey(),
+        nome: item.nome,
+        quantidade: roundQuantity(item.quantidade),
+        embalagem: item.embalagem,
+        conteudoValor: complete ? roundQuantity(valor) : null,
+        conteudoUnidade: complete ? unidade : null,
+        categorias: uniqueCategories(item.categorias ?? []),
+        marca: item.marca?.trim() || null,
+        codigoBarras: normalizeBarcode(item.codigoBarras),
+        nutricional: toNutrition(item.nutricional),
+        nutricionalExtra: item.nutricionalExtra ?? [],
+        // Só fotos de embalagem deste envio, sem repetir.
+        fotos: [...new Set((item.fotos ?? []).filter((id) => known.has(id)))],
+        foraDaNota: item.foraDaNota ?? false,
+        validade: toValidade(item.validade),
+    })
+    if (!review.success) throw new InvalidAgentAnswerError()
+    return review.data
 }

@@ -4,9 +4,12 @@ import { NUTRITION_FIELDS } from "../schemas"
 import type { PantryItemDto } from "../types"
 import { formatPackagingUnit, formatQuantity } from "../units"
 
+/** Validade `AAAA-MM-DD` como "31/03/2027". */
+export const formatValidade = (value: string) => value.split("-").reverse().join("/")
+
 /**
- * Detalhes só de leitura do item salvo: embalagem (tipo e conteúdo de uma), marca, categorias, código de barras e as informações nutricionais recolhidas
- * (só quando há algum dado).
+ * Detalhes só de leitura do item salvo: embalagem (tipo e conteúdo de uma), marca, validade, o nome na nota mais recente,
+ * categorias, código de barras e as informações nutricionais recolhidas (só quando há algum dado).
  */
 export function PantryItemDetails({ item }: { item: PantryItemDto }) {
     const rows = [
@@ -26,6 +29,18 @@ export function PantryItemDetails({ item }: { item: PantryItemDto }) {
                     <>
                         <dt className="text-muted-foreground">Marca</dt>
                         <dd className="min-w-0 break-words">{item.marca}</dd>
+                    </>
+                )}
+                {item.validade && (
+                    <>
+                        <dt className="text-muted-foreground">Validade</dt>
+                        <dd className="min-w-0 tabular-nums">{formatValidade(item.validade)}</dd>
+                    </>
+                )}
+                {item.nomesNota.length > 0 && (
+                    <>
+                        <dt className="text-muted-foreground">Nome na nota</dt>
+                        <dd className="min-w-0 break-words">{item.nomesNota[item.nomesNota.length - 1]}</dd>
                     </>
                 )}
                 {item.codigoBarras && (

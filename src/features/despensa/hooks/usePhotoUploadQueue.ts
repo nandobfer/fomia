@@ -2,17 +2,17 @@
 
 import { useEffect, useRef, useState } from "react"
 import axios from "axios"
+import { detectPhotoCodes } from "../barcode/photo-codes"
 import type { PantryPhotoKind } from "../constants"
-import type { ScanPhotoFields } from "../schemas"
 import { useAddPantryPhoto, useOpenPantryDraft } from "./usePantry"
 
-/** Foto na fila (ainda subindo ou esperando a vez). `scan`: foto do produto escaneado (escaneador). */
+/** Foto na fila (ainda subindo ou esperando a vez). `itemNota`: foto do produto novo daquele item da nota (depara). */
 export interface PendingUpload {
     localId: string
     tipo: PantryPhotoKind
     name: string
     previewUrl: string | null
-    scan: ScanPhotoFields | null
+    itemNota: string | null
 }
 
 /** O navegador mostra a miniatura (HEIC/HEIF não). */
@@ -24,7 +24,10 @@ export const browserShows = (mediaType: string) => !mediaType.includes("heic") &
  * `POST /despensa/envio` devolve ANTES do primeiro upload) e toda foto sai com ele. Se a abertura falha, o lote inteiro
  * é encerrado com aviso (nunca repete o POST, que poderia devolver outro rascunho). Se o rascunho preso é substituído por
  * outro (outra aba) ou o servidor responde 409, a `generation` sobe e o que ainda não subiu é abandonado, em vez de ir
- * para outro envio. Ponto único do envio da despensa e do painel do escaneador.
+ * para outro envio. Ponto único do envio da despensa e das fotos do produto novo no depara.
+ *
+ * Fotos de produto (`embalagem`) passam antes pelo leitor de código de barras do aparelho (`detectPhotoCodes`, até ~2 s
+ * por foto, nunca bloqueia): os códigos achados vão junto do upload.
  */
 export function usePhotoUploadQueue(currentId: string | null) {
     const [pending, setPending] = useState<PendingUpload[]>([])
@@ -47,7 +50,7 @@ export function usePhotoUploadQueue(currentId: string | null) {
     const addPhoto = useAddPantryPhoto()
     const openDraft = useOpenPantryDraft()
 
-    const upload = (files: File[], tipo: PantryPhotoKind, scan: ScanPhotoFields | null = null) => {
+    const upload = (files: File[], tipo: PantryPhotoKind, itemNota: string | null = null) => {
         // Lote novo (fila vazia): prende ao envio mostrado AGORA, nunca a um rascunho de um lote anterior (que pode ter
         // sido descartado em outra aba). Com fotos ainda na fila, o lote continua preso ao rascunho dele.
         if (inFlight.current === 0) batch.current = { generation: batch.current.generation + 1, envioId: currentId }
@@ -67,16 +70,18 @@ export function usePhotoUploadQueue(currentId: string | null) {
             })
         }
         for (const file of files) {
-            const item: PendingUpload = { localId: `upload-${++nextLocalId.current}`, tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null, scan }
+            const item: PendingUpload = { localId: `upload-${++nextLocalId.current}`, tipo, name: file.name, previewUrl: browserShows(file.type) ? URL.createObjectURL(file) : null, itemNota }
             setPending((current) => [...current, item])
             inFlight.current += 1
             queue.current = queue.current.then(async () => {
                 try {
                     if (startedIn !== batch.current.generation || !batch.current.envioId) return
-                    await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId, scan, onProgress: (fraction) => setProgress((current) => ({ ...current, [item.localId]: fraction })) })
+                    const codigos = tipo === "embalagem" ? await detectPhotoCodes(file) : []
+                    if (startedIn !== batch.current.generation || !batch.current.envioId) return
+                    await addPhoto.mutateAsync({ file, tipo, envioId: batch.current.envioId, codigos, itemNota, onProgress: (fraction) => setProgress((current) => ({ ...current, [item.localId]: fraction })) })
                 } catch (error) {
-                    // A mensagem já saiu no toast do hook. Só o 409 (rascunho descartado, substituído, fora de edição ou outro
-                    // produto escaneado pendente) invalida a fila; falha pontual (ex.: 503 do Storage) perde só esta foto.
+                    // A mensagem já saiu no toast do hook. Só o 409 (rascunho descartado, substituído, fora de edição ou com
+                    // fotos do outro tipo) invalida a fila; falha pontual (ex.: 503 do Storage) perde só esta foto.
                     if (startedIn === batch.current.generation && axios.isAxiosError(error) && error.response?.status === 409) invalidateQueue()
                 } finally {
                     inFlight.current -= 1
