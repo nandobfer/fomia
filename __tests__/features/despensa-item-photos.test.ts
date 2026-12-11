@@ -55,6 +55,9 @@ describe("foto do item salvo", () => {
         items.reset()
         trash.reset()
         vi.clearAllMocks()
+        // Um caso que troca a implementação do Storage e falha no meio não contamina os seguintes.
+        uploadFile.mockReset().mockImplementation(async () => undefined)
+        deleteFile.mockReset().mockImplementation(async () => undefined)
         permissions = ["pantry.use"]
     })
 
@@ -170,6 +173,53 @@ describe("foto do item salvo", () => {
             stored.add(key)
         })
         await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toMatchObject({ code: "PHOTO_UPLOAD_EXPIRED" })
+        expect(stored.size).toBe(0)
+        expect(trash.docs).toHaveLength(0)
+        deleteFile.mockImplementation(async () => undefined)
+    })
+
+    it("limpeza antiga pausada entre o Storage e o Mongo não tira o novo registro do upload expirado", async () => {
+        const item = seed(ana)
+        const now = new Date("2026-12-11T12:00:00Z")
+        const later = new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS)
+        const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
+        const stored = new Set<string>()
+        let deleted = () => undefined as void
+        const deletedSignal = new Promise<void>((resolve) => (deleted = resolve))
+        let resume = () => undefined as void
+        const paused = new Promise<void>((resolve) => (resume = resolve))
+        let failing = true
+        let calls = 0
+        deleteFile.mockImplementation(async (...args: unknown[]) => {
+            calls += 1
+            const key = String(args[0])
+            if (calls === 1) {
+                // Rotina antiga: o Storage confirma a exclusão e ela pausa antes da baixa no Mongo.
+                stored.delete(key)
+                deleted()
+                await paused
+                return undefined
+            }
+            if (failing) throw new Error("MinIO fora")
+            stored.delete(key)
+            return undefined
+        })
+        let oldCleanup: Promise<unknown> | undefined
+        uploadFile.mockImplementationOnce(async (...args: unknown[]) => {
+            oldCleanup = flushPhotoDeletion(undefined, later)
+            await deletedSignal
+            // O PUT termina depois da exclusão: o objeto passa a existir.
+            stored.add(String(args[0]))
+            return undefined
+        })
+        // O envio perde a reserva, registra a chave de novo e a exclusão imediata falha.
+        await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toMatchObject({ code: "PHOTO_UPLOAD_EXPIRED" })
+        resume()
+        await oldCleanup
+        expect(stored.size).toBe(1)
+        expect(trash.docs.length).toBeGreaterThan(0)
+        failing = false
+        await flushPhotoDeletion(undefined, later)
         expect(stored.size).toBe(0)
         expect(trash.docs).toHaveLength(0)
         deleteFile.mockImplementation(async () => undefined)

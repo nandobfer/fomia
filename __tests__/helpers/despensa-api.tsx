@@ -31,7 +31,7 @@ const ok = (data: unknown) => ({ data: { success: true, data } })
 /** Grava as fotos num objeto NOVO (como o servidor): a cópia que a tela guardou não muda por baixo dela. */
 function replaceItemPhotos(id: string, change: (fotos: string[]) => string[]): PantryItemDto {
     const current = fakeApiState.items.find((row) => row.id === id)!
-    const next = { ...current, fotos: change(current.fotos) }
+    const next = { ...current, fotos: change(current.fotos), versao: current.versao + 1 }
     fakeApiState.items = fakeApiState.items.map((row) => (row.id === id ? next : row))
     return next
 }
@@ -135,6 +135,7 @@ export const pantryItem = (overrides: Partial<PantryItemDto> = {}): PantryItemDt
     nutricional: { ...EMPTY_NUTRITION },
     nutricionalExtra: [],
     fotos: [],
+    versao: 0,
     updatedAt: new Date().toISOString(),
     ...overrides,
 })

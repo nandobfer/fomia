@@ -39,6 +39,7 @@ export function toPantryItemDto(item: IPantryItem): PantryItemDto {
         nutricional: { ...EMPTY_NUTRITION, ...(item.nutricional ?? {}) },
         nutricionalExtra: (item.nutricionalExtra ?? []).map(({ nome, valor, unidade }) => ({ nome, valor, unidade })),
         fotos: (item.fotos ?? []).map((foto) => foto.id),
+        versao: item.versao ?? 0,
         updatedAt: new Date(item.updatedAt ?? Date.now()).toISOString(),
     }
 }

@@ -201,7 +201,7 @@ describe("Foto do item no painel", () => {
         expect(coverSrc()).toMatch(/\/fotos\/nova-/)
     })
 
-    it("resposta atrasada da foto não desfaz na lista um ajuste de quantidade mais novo", async () => {
+    it("resposta atrasada da foto não desfaz na lista um ajuste de quantidade mais novo, mesmo com o mesmo updatedAt (decide a versão)", async () => {
         const T0 = "2026-12-11T12:00:00.000Z"
         fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 2, fotos: ["capa"], updatedAt: T0 })]
         await openItem()
@@ -211,11 +211,11 @@ describe("Foto do item no painel", () => {
         fakeApi.post.mockImplementationOnce(async (url: string) => {
             fakeApiState.calls.push({ method: "post", url })
             await gate
-            return { data: { success: true, data: pantryItem({ id: "a", nome: "Arroz", quantidade: 2, fotos: ["nova-1", "capa"], updatedAt: "2026-12-11T12:00:01.000Z" }) } }
+            return { data: { success: true, data: pantryItem({ id: "a", nome: "Arroz", quantidade: 2, fotos: ["nova-1", "capa"], versao: 1, updatedAt: "2026-12-11T12:00:01.000Z" }) } }
         })
         pick([jpg()])
         await waitFor(() => expect(photoButton().disabled).toBe(true))
-        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 3, fotos: ["nova-1", "capa"], updatedAt: "2026-12-11T12:00:02.000Z" })]
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 3, fotos: ["nova-1", "capa"], versao: 2, updatedAt: "2026-12-11T12:00:01.000Z" })]
         const panel = screen.getByRole("dialog")
         fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
         fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))

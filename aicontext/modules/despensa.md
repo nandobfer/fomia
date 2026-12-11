@@ -618,8 +618,8 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     painel aberto mostra o item devolvido na hora (`onItemChange` no `PantryList`, sem trocar a sessão do painel: a
     quantidade em edição fica) e a lista é relida. Antes de reler, o item devolvido já entra nas listas em cache
     (`setQueriesData`): um painel aberto entre a resposta e a releitura copia a linha com a capa nova. Uma resposta
-    só substitui a cópia em cache (e a do painel aberto) quando o `updatedAt` dela não é mais antigo
-    (`newerPantryItem`): a foto gravada antes de um ajuste de quantidade já relido não desfaz o ajuste. Ao abrir um
+    só substitui a cópia em cache (e a do painel aberto) quando a `versao` dela (exposta no DTO; item antigo sem
+    ela = 0) não é menor (`newerPantryItem`; o `updatedAt` pode empatar no mesmo milissegundo): a foto gravada antes de um ajuste de quantidade já relido não desfaz o ajuste. Ao abrir um
     item, o painel copia a versão mais recente dele entre a linha tocada e todas as listas em cache
     (`latestPantryItem`), porque a linha pode ser provisória (`keepPreviousData` enquanto um filtro novo carrega) e
     não recebe essas atualizações. Avisos "Foto atualizada" e "Foto removida".
@@ -643,7 +643,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
     é apagado; se a rotina reivindicou primeiro (upload além do prazo), a capa não é gravada e o envio responde 409
     `PHOTO_UPLOAD_EXPIRED` ("A foto demorou demais para subir. Tente de novo."). Nesse caso o envio registra a chave
     de novo na lixeira e tenta apagar na hora, porque a rotina pode ter apagado a chave antes de o upload criar o
-    objeto. Falha do Storage na limpeza deixa a linha (já reivindicada) para a próxima rodada. Falha no
+    objeto. Falha do Storage na limpeza deixa a linha (já reivindicada) para a próxima rodada. Depois de o Storage
+    confirmar, a limpeza tira só a linha que processou (pelo `_id`), nunca as outras da mesma chave: o registro novo de
+    um upload expirado continua até a própria exclusão dar certo. Falha no
     upload ou item removido no meio (gravação recusada, 404) apaga a foto na hora. A remoção registra a chave na
     lixeira na mesma transação e depois apaga do Storage. Auditoria `ADICIONAR_FOTO_DESPENSA` e
     `REMOVER_FOTO_DESPENSA` só com a contagem de fotos antes e depois.
@@ -983,7 +985,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     auditoria só com contagens, triagem 400 sem Storage, HEIC recusado, item removido no meio apagando a foto, banco
     falhando depois do upload com a reserva apagada só depois do prazo, a disputa entre a rotina e o envio nos dois
     sentidos (rotina primeiro: 409 sem capa; envio primeiro: nada apagado), o objeto criado só depois de a rotina
-    terminar (apagado pelo novo registro do 409) e o Storage falhando na limpeza, falha no upload, remover pela lixeira, única
+    terminar (apagado pelo novo registro do 409), a limpeza antiga pausada entre o Storage e o Mongo sem tirar esse
+    registro novo e o Storage falhando na limpeza, falha no upload, remover pela lixeira, única
     foto, `PHOTO_NOT_FOUND`, item de outra pessoa 404 e as rotas sem `pantry.use` 403);
   - `despensa-camera-vision-settings.test.ts`: padrão, gravação pela central, desligado, modelo inválido e as
     permissões das duas rotas.
@@ -1026,7 +1029,7 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
     cancelar sem envio, HEIC recusado antes do envio, falha com "Tentar de novo" dentro do painel reenviando o mesmo
     arquivo, painel fechado e reaberto no meio do envio recebendo a capa nova, painel reaberto depois da resposta com a
     releitura da lista pendente já com a capa nova, reaberto pela linha provisória de um filtro ainda carregando,
-    resposta atrasada da foto sem desfazer um ajuste de quantidade mais novo, indicador e bloqueio de segundo envio, remover
+    resposta atrasada da foto sem desfazer um ajuste de quantidade mais novo (mesmo `updatedAt`, decide a `versao`), indicador e bloqueio de segundo envio, remover
     com confirmação até voltar ao ícone, 404 do item fechando o painel e `PHOTO_NOT_FOUND` só avisando);
   - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no
     canto com a área segura), barras que não recebem toques fora dos botões (nem os botões durante a saída), mira,

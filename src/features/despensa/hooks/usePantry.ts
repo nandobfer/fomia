@@ -324,11 +324,12 @@ function setItemInLists(queryClient: QueryClient, item: PantryItemDto) {
 }
 
 /**
- * A cópia mais recente do item (`updatedAt` sobe a cada gravação): uma resposta atrasada (ex.: a foto gravada antes de
- * um ajuste de quantidade já relido) nunca substitui dados mais novos. Empate fica com `incoming`.
+ * A cópia mais recente do item pela `versao` (sobe a cada gravação no servidor; o `updatedAt` pode empatar no mesmo
+ * milissegundo): uma resposta atrasada (ex.: a foto gravada antes de um ajuste de quantidade já relido) nunca
+ * substitui dados mais novos. Versão igual é o mesmo estado gravado: fica `incoming`.
  */
 export function newerPantryItem(current: PantryItemDto, incoming: PantryItemDto): PantryItemDto {
-    return Date.parse(incoming.updatedAt) >= Date.parse(current.updatedAt) ? incoming : current
+    return (incoming.versao ?? 0) >= (current.versao ?? 0) ? incoming : current
 }
 
 /**

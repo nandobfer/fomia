@@ -57,7 +57,9 @@ export async function flushPhotoDeletion(keys?: readonly string[], now = new Dat
         try {
             if (!(await claimRow(row))) continue
             await deleteFile(row.key)
-            await PantryStorageTrash.deleteMany({ key: row.key })
+            // Só a linha processada: outra linha da mesma chave registrada depois (upload expirado, que recriou o objeto)
+            // continua até a própria exclusão dar certo.
+            await PantryStorageTrash.deleteOne({ _id: row._id })
             apagadas += 1
         } catch (error) {
             pendentes += 1
