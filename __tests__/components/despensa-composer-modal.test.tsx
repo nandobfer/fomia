@@ -179,19 +179,21 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         renderScreen()
         const dialog = await openComposer()
         await waitFor(() => expect(pushedByModal(push)).toHaveLength(1))
-        const modalEntry = pushedByModal(push)[0]![0]
         fireEvent.click(within(dialog).getByRole("button", { name: "Descartar envio" }))
         await screen.findByRole("alertdialog")
-        await waitFor(() => expect(pushedByModal(push)).toHaveLength(2))
-        // 1º voltar: o navegador tira a entrada da confirmação e volta à do modal.
+        // A confirmação não empilha entrada própria: o histórico tem uma só, a do modal.
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(pushedByModal(push)).toHaveLength(1)
+        // 1º voltar: o navegador tira a entrada do modal; fecha só a confirmação e a entrada volta.
         act(() => {
-            window.history.replaceState(modalEntry, "", window.location.href)
+            window.history.replaceState({}, "", window.location.href)
             window.dispatchEvent(new PopStateEvent("popstate"))
         })
         await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
         expect(screen.getByRole("dialog")).toBe(dialog)
         expect(field().value).toBe("comprei arroz")
         expect(fakeApiState.calls.some((call) => call.method === "delete")).toBe(false)
+        expect(pushedByModal(push)).toHaveLength(2)
         // 2º voltar: tira a entrada do modal, que fecha (a proteção continuou valendo).
         act(() => {
             window.history.replaceState({}, "", window.location.href)
@@ -201,6 +203,63 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         expect(back).not.toHaveBeenCalled()
         await openComposer()
         expect(field().value).toBe("comprei arroz")
+    })
+
+    it("voltar com o descarte pendente não fecha a confirmação nem o modal; a proteção do voltar continua", async () => {
+        fakeApiState.submission = submissionDto({ texto: "comprei arroz" })
+        let finish: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => {
+            finish = resolve
+        })
+        const del = fakeApi.delete as unknown as { mockImplementationOnce: (impl: (url: string) => Promise<unknown>) => void }
+        del.mockImplementationOnce(async (url) => {
+            fakeApiState.calls.push({ method: "delete", url })
+            await gate
+            fakeApiState.submission = null
+            return { data: { success: true, data: null } }
+        })
+        const push = vi.spyOn(window.history, "pushState")
+        const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
+        renderScreen()
+        const dialog = await openComposer()
+        await waitFor(() => expect(pushedByModal(push)).toHaveLength(1))
+        fireEvent.click(within(dialog).getByRole("button", { name: "Descartar envio" }))
+        const confirm = await screen.findByRole("alertdialog")
+        fireEvent.click(within(confirm).getByRole("button", { name: "Descartar" }))
+        await waitFor(() => expect(fakeApiState.calls.some((call) => call.method === "delete")).toBe(true))
+        act(() => {
+            window.history.replaceState({}, "", window.location.href)
+            window.dispatchEvent(new PopStateEvent("popstate"))
+        })
+        // Pendente: a confirmação (com o progresso) e o modal ficam; a entrada do modal volta ao histórico.
+        expect(screen.getByRole("alertdialog")).toBe(confirm)
+        // O modal fica por baixo (o leitor de tela só vê a confirmação por cima).
+        expect(dialog.isConnected).toBe(true)
+        expect(pushedByModal(push)).toHaveLength(2)
+        await act(async () => finish())
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(screen.getByRole("dialog")).toBe(dialog)
+        expect(back).not.toHaveBeenCalled()
+    })
+
+    it("conferência chegando com o modal e a confirmação abertos: a única entrada do histórico é consumida", async () => {
+        fakeApiState.submission = submissionDto({ texto: "comprei arroz" })
+        const push = vi.spyOn(window.history, "pushState")
+        const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
+        const qc = renderScreen()
+        const dialog = await openComposer()
+        await waitFor(() => expect(pushedByModal(push)).toHaveLength(1))
+        fireEvent.click(within(dialog).getByRole("button", { name: "Descartar envio" }))
+        await screen.findByRole("alertdialog")
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        fakeApiState.submission = submissionDto({ status: "conferencia", propostas: [] })
+        await act(() => qc.refetchQueries({ queryKey: pantryKeys.submission }))
+        expect(await screen.findByText("Conferência")).toBeTruthy()
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(screen.queryByRole("dialog")).toBeNull()
+        // Uma entrada empilhada, uma consumida: o próximo voltar sai da despensa, sem entrada órfã.
+        expect(pushedByModal(push)).toHaveLength(1)
+        expect(back).toHaveBeenCalledTimes(1)
     })
 
     it("fechar sem conteúdo e reabrir mostra o envio compacto", async () => {

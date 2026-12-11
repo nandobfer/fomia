@@ -57,7 +57,9 @@
 - `useCloseOnBack(open, onClose)` (`src/hooks/useCloseOnBack.ts`): fecha um modal pelo voltar do aparelho (gesto ou
   botão). Aberto, empilha uma entrada marcada com o mesmo endereço e o `history.state` do Next preservado; o voltar a
   tira e fecha; fechado por outro caminho, consome a entrada com `history.back()` só se ela ainda for a do topo.
-  Usado pelo modal do envio da despensa (FOM-12).
+  Uma entrada por modal: camadas internas (confirmação) não empilham a própria; o `onClose` devolve `false` quando o
+  voltar só fechou a camada interna (ou nada, com ação pendente) e a entrada é empilhada de novo. Usado pelo modal do
+  envio da despensa (FOM-12).
 - **FAB (botão flutuante) numa tela da casca:** não use `fixed` dentro do conteúdo — o `motion.main` da casca anima
   com `transform`, que prende um `fixed` ao `main`. Faça a tela uma coluna com a altura útil (`min-h-full`) e ponha o
   FAB num dock no fim, `sticky bottom-4 mt-auto` com `pointer-events-none` (só o botão recebe toque), sem somar a

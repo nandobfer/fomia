@@ -17,8 +17,12 @@ const topToken = (): unknown => {
  * `history.state` atual (o do Next continua), marcada com um token; o `popstate` que a tira fecha o modal. Fechado por
  * outro caminho (X, toque fora, Esc ou a tela trocou), a entrada é consumida com `history.back()` — só se ela ainda for
  * a do topo, para nunca desfazer uma navegação que já empilhou outra entrada por cima.
+ *
+ * Uma entrada só por modal: camadas internas (ex.: uma confirmação) não empilham a própria. Quando o voltar deve
+ * fechar só a camada interna (ou nada, durante uma ação pendente), `onClose` devolve `false`: o modal continua aberto
+ * e a entrada é empilhada de novo, mantendo a proteção do próximo voltar.
  */
-export function useCloseOnBack(open: boolean, onClose: () => void) {
+export function useCloseOnBack(open: boolean, onClose: () => boolean | void) {
     const onCloseRef = useRef(onClose)
     useEffect(() => {
         onCloseRef.current = onClose
@@ -31,16 +35,17 @@ export function useCloseOnBack(open: boolean, onClose: () => void) {
         let pending = false
         // Empilha na próxima volta do loop: a montagem dupla do Strict Mode (montar, limpar, montar) cancela a primeira
         // antes de ela empilhar, em vez de empilhar e voltar (o `back()` é assíncrono e tiraria a entrada da segunda).
-        const timer = window.setTimeout(() => {
+        const push = () => {
             const current: unknown = window.history.state
             const base = current && typeof current === "object" ? (current as Record<string, unknown>) : {}
             window.history.pushState({ ...base, [CLOSE_ON_BACK_KEY]: token }, "", window.location.href)
             pending = true
-        }, 0)
+        }
+        const timer = window.setTimeout(push, 0)
         const onPopState = () => {
             if (!pending || topToken() === token) return
             pending = false
-            onCloseRef.current()
+            if (onCloseRef.current() === false) push()
         }
         window.addEventListener("popstate", onPopState)
         return () => {

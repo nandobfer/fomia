@@ -1,13 +1,12 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import { Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
 import { ResponsivePanel } from "@/components/ui/responsive-panel"
-import { useCloseOnBack } from "@/hooks/useCloseOnBack"
 import { withBasePath } from "@/lib/base-path"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_PRODUCT_PHOTOS_MAX, photoRejectionMessage, photosOverLimitMessage, type PantryPhotoKind } from "../constants"
 import { useCancelPantrySubmission, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
@@ -55,6 +54,8 @@ interface SubmissionComposerProps {
     open: boolean
     onOpenChange: (open: boolean) => void
     fabRef?: RefObject<HTMLButtonElement | null>
+    /** O voltar do aparelho pergunta antes aqui: `true` = uma camada interna tratou o voltar e o modal fica. */
+    backInterceptRef?: RefObject<(() => boolean) | null>
 }
 
 /**
@@ -63,7 +64,7 @@ interface SubmissionComposerProps {
  * montado com o modal fechado: o texto, a fila de fotos e os uploads moram aqui e nada se perde ao fechar. Compacto
  * (campo de uma linha e os dois botões, um por linha) até a pessoa tocar no campo, digitar ou adicionar uma foto.
  */
-export function SubmissionComposer({ submission, available, stale = false, onRefresh, open, onOpenChange, fabRef }: SubmissionComposerProps) {
+export function SubmissionComposer({ submission, available, stale = false, onRefresh, open, onOpenChange, fabRef, backInterceptRef }: SubmissionComposerProps) {
     const [texto, setTexto] = useState(submission?.texto ?? "")
     const [expanded, setExpanded] = useState(() => draftHasContent(submission))
     const [confirmDiscard, setConfirmDiscard] = useState(false)
@@ -93,9 +94,19 @@ export function SubmissionComposer({ submission, available, stale = false, onRef
         if (open && closeAfterRead(before, { processing: serverProcessing, submission })) onOpenChange(false)
     }, [serverProcessing, submission, open, onOpenChange])
 
-    // O voltar com a confirmação de descarte aberta fecha só ela (a entrada dela fica por cima da do modal).
-    const closeConfirm = useCallback(() => setConfirmDiscard(false), [])
-    useCloseOnBack(confirmDiscard, closeConfirm)
+    // O voltar com a confirmação de descarte aberta (uma entrada só no histórico, a do modal) fecha só ela; com o
+    // descarte pendente, nada fecha (a mesma trava do `ConfirmDialog`). Nos dois casos o modal fica e a entrada volta.
+    useEffect(() => {
+        if (!backInterceptRef) return
+        backInterceptRef.current = () => {
+            if (!confirmDiscard) return false
+            if (!cancel.isPending) setConfirmDiscard(false)
+            return true
+        }
+        return () => {
+            backInterceptRef.current = null
+        }
+    }, [backInterceptRef, confirmDiscard, cancel.isPending])
 
     // Fechado sem conteúdo (por qualquer caminho: X, fora, Esc ou voltar), a próxima abertura mostra o envio compacto.
     const [seenOpen, setSeenOpen] = useState(open)

@@ -477,9 +477,11 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Voltar (`useCloseOnBack`, `src/hooks/`):** aberto, o modal empilha uma entrada no histórico (mesmo endereço, o
   `history.state` do Next preservado, com uma marca); o voltar a tira e fecha o modal. Fechado por outro caminho, a
   entrada é consumida com `history.back()`, só se ainda for a do topo (nunca desfaz uma navegação). Empilha na volta
-  seguinte do loop, para o Strict Mode (montar, limpar, montar) não empilhar e voltar. A confirmação "Descartar o
-  envio?" empilha a própria entrada por cima: o primeiro voltar fecha só ela (o formulário e o rascunho ficam) e o
-  segundo fecha o modal.
+  seguinte do loop, para o Strict Mode (montar, limpar, montar) não empilhar e voltar. O histórico tem uma
+  entrada só, a do modal: com a confirmação "Descartar o envio?" aberta, o voltar fecha só ela (o formulário e o
+  rascunho ficam) e a entrada volta, então o segundo voltar fecha o modal; com o descarte pendente, o voltar não fecha
+  nada (a mesma trava do `ConfirmDialog`) e a entrada também volta. Se a lista sai (conferência) com os dois abertos,
+  a única entrada é consumida, sem entrada órfã.
 - **Carregando ou falha no primeiro carregamento:** o FAB aparece e o modal mostra o skeleton ou "Não foi possível
   carregar o envio" com "Tentar novamente". O aviso "Não foi possível atualizar o envio. O que você digitou continua
   aqui." (atualização em segundo plano que falhou) fica no topo do modal.

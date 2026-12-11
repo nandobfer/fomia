@@ -39,14 +39,19 @@ export function SubmissionDock({ submission, available }: SubmissionDockProps) {
     const [openState, setOpenState] = useState(false)
     const open = openState && present
     const fabRef = useRef<HTMLButtonElement>(null)
-    const close = useCallback(() => setOpenState(false), [])
+    /** Camada interna do envio (a confirmação de descarte) que trata o voltar antes do modal. */
+    const backInterceptRef = useRef<(() => boolean) | null>(null)
+    const close = useCallback(() => {
+        if (backInterceptRef.current?.()) return false
+        setOpenState(false)
+    }, [])
     useCloseOnBack(open, close)
     const state = submission.isPending ? "carregando" : submission.isError && submission.data === undefined ? "erro" : "envio"
 
     return (
         <div className={SUBMISSION_DOCK_CLASS} data-testid="submission-dock" data-state={state}>
             {state === "envio" ? (
-                <SubmissionComposer submission={submission.data ?? null} available={available} stale={submission.isRefetchError} onRefresh={() => void submission.refetch()} open={open} onOpenChange={setOpenState} fabRef={fabRef} />
+                <SubmissionComposer submission={submission.data ?? null} available={available} stale={submission.isRefetchError} onRefresh={() => void submission.refetch()} open={open} onOpenChange={setOpenState} fabRef={fabRef} backInterceptRef={backInterceptRef} />
             ) : (
                 <>
                     <SubmissionFab ref={fabRef} state={NEUTRAL_FAB_STATE} expanded={open} onOpen={() => setOpenState(true)} />

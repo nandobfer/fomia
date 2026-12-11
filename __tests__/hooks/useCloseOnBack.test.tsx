@@ -49,6 +49,22 @@ describe("useCloseOnBack", () => {
         expect(back).not.toHaveBeenCalled()
     })
 
+    it("onClose que devolve false (camada interna tratou o voltar) mantém o modal e empilha a entrada de novo", async () => {
+        const onClose = vi.fn(() => false)
+        const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
+        const { rerender } = renderHook(({ open }) => useCloseOnBack(open, onClose), { initialProps: { open: true } })
+        await waitFor(() => expect(marked()).toBe(true))
+        act(() => {
+            window.history.replaceState({}, "", window.location.href)
+            window.dispatchEvent(new PopStateEvent("popstate"))
+        })
+        expect(onClose).toHaveBeenCalledTimes(1)
+        expect(marked()).toBe(true)
+        // A entrada empilhada de novo continua sendo consumida ao fechar por outro caminho.
+        rerender({ open: false })
+        expect(back).toHaveBeenCalledTimes(1)
+    })
+
     it("fechado por outro caminho (X, fora, Esc), consome a entrada com history.back()", async () => {
         const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
         const { rerender } = renderHook(({ open }) => useCloseOnBack(open, vi.fn()), { initialProps: { open: true } })
