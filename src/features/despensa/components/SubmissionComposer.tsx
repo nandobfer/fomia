@@ -1,12 +1,13 @@
 "use client"
 
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
 import { ResponsivePanel } from "@/components/ui/responsive-panel"
+import { useCloseOnBack } from "@/hooks/useCloseOnBack"
 import { withBasePath } from "@/lib/base-path"
 import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_PRODUCT_PHOTOS_MAX, photoRejectionMessage, photosOverLimitMessage, type PantryPhotoKind } from "../constants"
 import { useCancelPantrySubmission, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
@@ -28,7 +29,9 @@ export const submissionPhotoKind = (kinds: readonly PantryPhotoKind[]): PantryPh
 
 /**
  * O modal fecha sozinho quando a leitura termina gravando direto: o envio some (o aviso "<nome>: +1 …" já sai). Erro
- * e "nenhum item" mantêm o envio aberto (o modal fica, com o aviso); a conferência troca a etapa da tela.
+ * e "nenhum item" mantêm o envio aberto (o modal fica, com o aviso); a conferência troca a etapa da tela. `processing`
+ * é a leitura ACEITA pelo servidor (o envio em `processando`), nunca o pedido saindo: um POST que falha (sem rede) deixa
+ * o envio nulo e não pode passar por gravação.
  */
 export const closeAfterRead = (before: { processing: boolean }, after: { processing: boolean; submission: PantrySubmissionDto | null }) => before.processing && !after.processing && after.submission === null
 
@@ -81,13 +84,18 @@ export function SubmissionComposer({ submission, available, stale = false, onRef
     const hasContent = texto.trim().length > 0 || photos.length > 0
     const noItems = status === "rascunho" && Boolean(submission?.semItens)
 
-    // Fim da leitura gravando direto: fecha o modal (ver `closeAfterRead`).
-    const wasProcessing = useRef(processing)
+    // Fim da leitura gravando direto: fecha o modal (ver `closeAfterRead`; só a leitura aceita pelo servidor conta).
+    const serverProcessing = status === "processando"
+    const wasProcessing = useRef(serverProcessing)
     useEffect(() => {
         const before = { processing: wasProcessing.current }
-        wasProcessing.current = processing
-        if (open && closeAfterRead(before, { processing, submission })) onOpenChange(false)
-    }, [processing, submission, open, onOpenChange])
+        wasProcessing.current = serverProcessing
+        if (open && closeAfterRead(before, { processing: serverProcessing, submission })) onOpenChange(false)
+    }, [serverProcessing, submission, open, onOpenChange])
+
+    // O voltar com a confirmação de descarte aberta fecha só ela (a entrada dela fica por cima da do modal).
+    const closeConfirm = useCallback(() => setConfirmDiscard(false), [])
+    useCloseOnBack(confirmDiscard, closeConfirm)
 
     // Fechado sem conteúdo (por qualquer caminho: X, fora, Esc ou voltar), a próxima abertura mostra o envio compacto.
     const [seenOpen, setSeenOpen] = useState(open)

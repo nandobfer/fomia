@@ -477,7 +477,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
 - **Voltar (`useCloseOnBack`, `src/hooks/`):** aberto, o modal empilha uma entrada no histórico (mesmo endereço, o
   `history.state` do Next preservado, com uma marca); o voltar a tira e fecha o modal. Fechado por outro caminho, a
   entrada é consumida com `history.back()`, só se ainda for a do topo (nunca desfaz uma navegação). Empilha na volta
-  seguinte do loop, para o Strict Mode (montar, limpar, montar) não empilhar e voltar.
+  seguinte do loop, para o Strict Mode (montar, limpar, montar) não empilhar e voltar. A confirmação "Descartar o
+  envio?" empilha a própria entrada por cima: o primeiro voltar fecha só ela (o formulário e o rascunho ficam) e o
+  segundo fecha o modal.
 - **Carregando ou falha no primeiro carregamento:** o FAB aparece e o modal mostra o skeleton ou "Não foi possível
   carregar o envio" com "Tentar novamente". O aviso "Não foi possível atualizar o envio. O que você digitou continua
   aqui." (atualização em segundo plano que falhou) fica no topo do modal.
@@ -505,7 +507,9 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   pode fechar (a leitura continua e o FAB mostra que está lendo) e a lista continua utilizável.
 - **Fim da leitura com o modal aberto:** conferência ou depara → a tela troca de etapa e o modal fecha junto (o dock lê
   `useIsPresent()` da etapa que sai: o modal não fica por cima da conferência); **gravado direto** (o envio some) → o
-  modal fecha (`closeAfterRead`, puro); erro ou nenhum item → o modal continua com o aviso.
+  modal fecha (`closeAfterRead`, puro); erro ou nenhum item → o modal continua com o aviso. Só conta a leitura
+  **aceita pelo servidor** (o envio em `processando`): um "Ler com IA" cujo pedido falha (sem rede) num envio só de
+  texto deixa o envio nulo, mas o modal continua aberto com o texto pronto para tentar de novo.
 - **Gravado direto:** o envio some, os avisos "<nome>: +1 <embalagem> na despensa" (e o das fotos acima do teto) saem
   e a lista é relida (ver "Adicionar produto").
 - **Erro:** caixa "Não foi possível ler o envio." com "Tentar novamente"; texto e fotos ficam. **Nenhum item** e

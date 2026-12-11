@@ -104,7 +104,7 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         expect(field().getAttribute("rows")).toBe("1")
     })
 
-    it("fechar pelo X, Esc ou toque fora não perde o texto nem a busca da lista; o foco volta ao FAB", async () => {
+    it("fechar pelo X ou Esc não perde o texto nem a busca da lista; o foco volta ao FAB", async () => {
         renderScreen()
         await screen.findByRole("button", { name: "Abrir Arroz" })
         fireEvent.change(screen.getByLabelText("Buscar na despensa"), { target: { value: "arr" } })
@@ -123,6 +123,82 @@ describe("Minha despensa: envio no modal do FAB (FOM-12)", () => {
         fireEvent.keyDown(dialog, { key: "Escape" })
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
 
+        await openComposer()
+        expect(field().value).toBe("comprei arroz")
+    })
+
+    it("toque fora (no overlay do painel real) fecha sem perder o texto nem a busca, com o foco de volta ao FAB", async () => {
+        renderScreen()
+        await screen.findByRole("button", { name: "Abrir Arroz" })
+        fireEvent.change(screen.getByLabelText("Buscar na despensa"), { target: { value: "arr" } })
+        const dialog = await openComposer()
+        fireEvent.change(field(), { target: { value: "comprei feijão" } })
+        const overlay = Array.from(document.body.querySelectorAll<HTMLElement>("[data-state='open']")).find((element) => element.className.includes("bg-black/80"))!
+        expect(overlay.contains(dialog)).toBe(false)
+        // O Radix registra o "fora" numa volta seguinte do loop depois de abrir.
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+        // Um toque de verdade: o Radix adia o "fora" do botão principal até o clique que fecha o gesto.
+        fireEvent.pointerDown(overlay, { button: 0, pointerType: "touch" })
+        fireEvent.pointerUp(overlay, { button: 0, pointerType: "touch" })
+        fireEvent.click(overlay, { button: 0 })
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        await waitFor(() => expect(document.activeElement).toBe(fab()))
+        expect((screen.getByLabelText("Buscar na despensa") as HTMLInputElement).value).toBe("arr")
+        await openComposer()
+        expect(field().value).toBe("comprei feijão")
+    })
+
+    it("Ler com IA que falha no envio (sem rede) não fecha o modal: o texto fica pronto para tentar de novo", async () => {
+        const post = fakeApi.post as unknown as { mockImplementationOnce: (impl: (url: string, body?: unknown) => Promise<unknown>) => void }
+        let fail: () => void = () => undefined
+        const gate = new Promise<void>((resolve) => {
+            fail = resolve
+        })
+        post.mockImplementationOnce(async (url, body) => {
+            fakeApiState.calls.push({ method: "post", url, body })
+            await gate
+            throw new Error("Network Error")
+        })
+        renderScreen()
+        const dialog = await openComposer()
+        fireEvent.change(field(), { target: { value: "comprei arroz" } })
+        fireEvent.click(within(dialog).getByRole("button", { name: /Ler com IA/ }))
+        await waitFor(() => expect(fakeApiState.calls.some((call) => call.url === "/despensa/envio/ler")).toBe(true))
+        // O pedido saindo aparece como leitura ("Lendo o envio…") até a falha.
+        expect(await within(dialog).findByText(/Lendo o envio/)).toBeTruthy()
+        await act(async () => fail())
+        await waitFor(() => expect((within(dialog).getByRole("button", { name: /Ler com IA/ }) as HTMLButtonElement).disabled).toBe(false))
+        expect(screen.getByRole("dialog")).toBe(dialog)
+        expect(field().value).toBe("comprei arroz")
+    })
+
+    it("voltar com a confirmação de descarte aberta fecha só ela; o segundo voltar fecha o modal", async () => {
+        fakeApiState.submission = submissionDto({ texto: "comprei arroz" })
+        const push = vi.spyOn(window.history, "pushState")
+        const back = vi.spyOn(window.history, "back").mockImplementation(() => undefined)
+        renderScreen()
+        const dialog = await openComposer()
+        await waitFor(() => expect(pushedByModal(push)).toHaveLength(1))
+        const modalEntry = pushedByModal(push)[0]![0]
+        fireEvent.click(within(dialog).getByRole("button", { name: "Descartar envio" }))
+        await screen.findByRole("alertdialog")
+        await waitFor(() => expect(pushedByModal(push)).toHaveLength(2))
+        // 1º voltar: o navegador tira a entrada da confirmação e volta à do modal.
+        act(() => {
+            window.history.replaceState(modalEntry, "", window.location.href)
+            window.dispatchEvent(new PopStateEvent("popstate"))
+        })
+        await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+        expect(screen.getByRole("dialog")).toBe(dialog)
+        expect(field().value).toBe("comprei arroz")
+        expect(fakeApiState.calls.some((call) => call.method === "delete")).toBe(false)
+        // 2º voltar: tira a entrada do modal, que fecha (a proteção continuou valendo).
+        act(() => {
+            window.history.replaceState({}, "", window.location.href)
+            window.dispatchEvent(new PopStateEvent("popstate"))
+        })
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        expect(back).not.toHaveBeenCalled()
         await openComposer()
         expect(field().value).toBe("comprei arroz")
     })
