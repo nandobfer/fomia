@@ -44,9 +44,11 @@ describe("migração da capa das fotos", () => {
         expect("codigoEscaneado" in migrado).toBe(false)
         expect(migrado.fotos).toEqual([{ id: "p", key: "k", tipo: "embalagem", mediaType: "image/jpeg", nome: "" }])
 
-        const snapshot = JSON.stringify([items.docs.map(({ updatedAt: _u, ...doc }) => doc), submissions.docs.map(({ updatedAt: _u, ...doc }) => doc)])
+        const writes = vi.spyOn(items, "updateOne")
+        const submissionWrites = vi.spyOn(submissions, "updateOne")
         expect(await migratePantryPhotoCover()).toEqual({ capas: 0, nomesNota: 0, envios: 0 })
-        expect(JSON.stringify([items.docs.map(({ updatedAt: _u, ...doc }) => doc), submissions.docs.map(({ updatedAt: _u, ...doc }) => doc)])).toBe(snapshot)
+        expect(writes).not.toHaveBeenCalled()
+        expect(submissionWrites).not.toHaveBeenCalled()
     })
 
     it("falha na migração sobe até o boot (o inicializador rejeita)", async () => {

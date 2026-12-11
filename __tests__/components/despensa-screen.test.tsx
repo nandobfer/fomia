@@ -26,8 +26,8 @@ describe("Minha despensa", () => {
         expect(await screen.findByText("O cadastro por IA ainda não foi configurado. Fale com o administrador.")).toBeTruthy()
         // Sem rascunho, o envio fica compacto: campo e atalhos de foto desabilitados.
         expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).disabled).toBe(true)
-        expect((screen.getByRole("button", { name: "Nota fiscal" }) as HTMLButtonElement).disabled).toBe(true)
-        expect((screen.getByRole("button", { name: "Embalagem" }) as HTMLButtonElement).disabled).toBe(true)
+        expect((screen.getByRole("button", { name: "Enviar nota" }) as HTMLButtonElement).disabled).toBe(true)
+        expect((screen.getByRole("button", { name: "Adicionar produto" }) as HTMLButtonElement).disabled).toBe(true)
         expect(screen.queryByRole("button", { name: /Ler com IA/ })).toBeNull()
     })
 

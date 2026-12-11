@@ -46,6 +46,18 @@ describe("PhotoPicker", () => {
         expect(camera.getAttribute("capture")).toBe("environment")
     })
 
+    it("a Câmera abre o input nativo do aparelho (traseira), sem câmera própria nem getUserMedia", () => {
+        const getUserMedia = vi.fn()
+        Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } })
+        setup()
+        const camera = screen.getByTestId("photo-picker-camera") as HTMLInputElement
+        const click = vi.spyOn(camera, "click")
+        fireEvent.click(screen.getByRole("button", { name: /Câmera/ }))
+        expect(click).toHaveBeenCalledTimes(1)
+        expect(getUserMedia).not.toHaveBeenCalled()
+        expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
     it("entrega as aceitas (HEIC sem tipo pela extensão) e recusa tipo e tamanho", () => {
         const { onAdd, onReject } = setup()
         const gallery = screen.getByTestId("photo-picker-gallery")

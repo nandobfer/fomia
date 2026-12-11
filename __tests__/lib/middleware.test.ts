@@ -28,9 +28,9 @@ describe("proxy de autenticação", () => {
         for (const path of ["/sw.js/x", "/offline.html.bak", "/manifest.webmanifest/x"]) expect(isPublicRoute(path)).toBe(false)
     })
 
-    it("arquivos de /vendor (MediaPipe e zxing) passam sem sessão, sem 307 que herdaria o cache imutável; parecidos continuam protegidos", async () => {
+    it("arquivos de /vendor (o wasm do zxing) passam sem sessão, sem 307; parecidos continuam protegidos", async () => {
         getToken.mockResolvedValue(null)
-        for (const path of ["/vendor/mediapipe/r2/1.3.0/vision_wasm_module_internal.wasm", "/vendor/mediapipe/r2/1.3.0/vision_wasm_module_internal.js", "/vendor/mediapipe/r2/models/magic_touch-e24338a7.tflite", "/vendor/mediapipe/1.3.0/vision_wasm_module_internal.js", "/vendor/zxing/zxing_reader.wasm"]) {
+        for (const path of ["/vendor/zxing/zxing_reader.wasm"]) {
             expect(isPublicRoute(path)).toBe(true)
             const response = await middleware(request(path))
             expect(response.status).not.toBe(307)
