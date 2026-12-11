@@ -16,7 +16,7 @@ import { PANTRY_MESSAGES, PANTRY_PACKAGE_LABELS, removeItemQuestion } from "../c
 import { pantryKeys, useAdjustPantryQuantity, useRemovePantryItem } from "../hooks/usePantry"
 import type { PantryItemDto } from "../types"
 import { PantryItemDetails } from "./PantryItemDetails"
-import { PantryItemThumbnail } from "./PantryItemThumbnail"
+import { PantryItemPhotoButton } from "./PantryItemPhotoButton"
 import { QuantityStepper } from "./QuantityStepper"
 
 const FOOTER_BUTTON = "h-11 w-full sm:w-auto md:h-9"
@@ -29,13 +29,15 @@ interface PantryItemSheetProps {
     returnFocus?: () => HTMLElement | null
     /** O item saiu da despensa (removido aqui ou em outra aba, 404): chamado antes de fechar. */
     onRemoved?: () => void
+    /** Item devolvido depois de trocar ou remover a foto: quem abriu atualiza o painel na hora. */
+    onItemChange?: (item: PantryItemDto) => void
 }
 
 /**
  * Painel do item salvo: painel inferior no celular, janela a partir de `md`. Quem usa monta um painel novo (`key`) a
  * cada abertura, então fechar sem salvar descarta a mudança; o item continua montado durante a animação de saída.
  */
-export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }: PantryItemSheetProps) {
+export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved, onItemChange }: PantryItemSheetProps) {
     const id = useId()
     const queryClient = useQueryClient()
     const adjust = useAdjustPantryQuantity()
@@ -56,6 +58,10 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }:
             shakeFooter()
             return
         }
+        leaveGone()
+    }
+    /** O item saiu da despensa: fecha o painel e relê a lista e as categorias. */
+    const leaveGone = () => {
         onRemoved?.()
         setConfirmRemove(false)
         onClose()
@@ -89,7 +95,7 @@ export function PantryItemSheet({ item, open, onClose, returnFocus, onRemoved }:
         >
         <div className="flex min-w-0 flex-col gap-5">
             <div className="flex min-w-0 items-center gap-4">
-                <PantryItemThumbnail item={item} size="lg" />
+                <PantryItemPhotoButton item={item} onItemChange={(next) => onItemChange?.(next)} onItemGone={leaveGone} />
                 <AnimatePresence initial={false}>
                     {value === 0 && (
                         <motion.p key="em-falta" className="text-sm font-medium text-destructive" variants={popIn} initial="hidden" animate="visible" exit="exit">

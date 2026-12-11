@@ -84,6 +84,8 @@ interface PhotoInputsOptions {
     cameraLabel?: string
     cameraSubject?: CameraSubject
     cameraVision?: CameraVisionConfig | null
+    /** A Galeria aceita vários arquivos (padrão); `false` = um só (ex.: a foto de um item). */
+    multiple?: boolean
 }
 
 /**
@@ -94,7 +96,7 @@ interface PhotoInputsOptions {
  * não escolhe a lente no Android (o app de câmera reabre na última usada). Sem `getUserMedia` ou fora de HTTPS, e no
  * botão "Usar câmera do aparelho" da câmera própria, o input nativo continua sendo a reserva.
  */
-export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera", cameraSubject = "produto", cameraVision = null }: PhotoInputsOptions): { openGallery: () => void; openCamera: (returnFocus?: () => HTMLElement | null) => void; inputs: ReactNode } {
+export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, galleryLabel = "Galeria", cameraLabel = "Câmera", cameraSubject = "produto", cameraVision = null, multiple = true }: PhotoInputsOptions): { openGallery: () => void; openCamera: (returnFocus?: () => HTMLElement | null) => void; inputs: ReactNode } {
     const gallery = useRef<HTMLInputElement>(null)
     const camera = useRef<HTMLInputElement>(null)
     const [cameraOpen, setCameraOpen] = useState(false)
@@ -132,7 +134,7 @@ export function usePhotoInputs({ label, mimeTypes, maxBytes, onAdd, onReject, ga
         },
         inputs: (
             <>
-                <input ref={gallery} type="file" accept={accept} multiple hidden aria-label={`${label}: ${galleryLabel}`} data-testid="photo-picker-gallery" onChange={handle} />
+                <input ref={gallery} type="file" accept={accept} multiple={multiple} hidden aria-label={`${label}: ${galleryLabel}`} data-testid="photo-picker-gallery" onChange={handle} />
                 <input ref={camera} type="file" accept={accept} capture="environment" hidden aria-label={`${label}: ${cameraLabel}`} data-testid="photo-picker-camera" onChange={handle} />
                 <CameraCapture
                     key={cameraSession}

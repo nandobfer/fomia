@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label"
 import { PhotoPicker, type PhotoPickerItem, type PhotoRejection } from "@/components/ui/photo-picker"
 import { Textarea } from "@/components/ui/textarea"
 import { withBasePath } from "@/lib/base-path"
-import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_TEXT_MAX_LENGTH, type PantryPhotoKind } from "../constants"
+import { PANTRY_MESSAGES, PANTRY_PHOTO_MAX_BYTES, PANTRY_PHOTO_MIME_TYPES, PANTRY_TEXT_MAX_LENGTH, photoRejectionMessage, type PantryPhotoKind } from "../constants"
 import { useCameraVisionSettings } from "../hooks/useCameraVisionSettings"
 import { useCancelPantrySubmission, useReadPantrySubmission, useRemovePantryPhoto } from "../hooks/usePantry"
 import { browserShows, usePhotoUploadQueue } from "../hooks/usePhotoUploadQueue"
@@ -21,8 +21,7 @@ import type { PantrySubmissionDto } from "../types"
 import { ComposerCompact, draftSummary } from "./ComposerCompact"
 import { ComposerNotice, ComposerReadError, ComposerReading } from "./ComposerStatus"
 
-const rejectionMessage = (file: File, reason: PhotoRejection) => `${file.name}: ${reason === "size" ? PANTRY_MESSAGES.photoTooLarge : PANTRY_MESSAGES.photoInvalidType}`
-const rejectPhoto = (file: File, reason: PhotoRejection) => toast.error(rejectionMessage(file, reason))
+const rejectPhoto = (file: File, reason: PhotoRejection) => toast.error(photoRejectionMessage(file, reason))
 /** Botões do envio: 44 px e largura toda no celular. */
 const ACTION_CLASS = "h-11 w-full sm:w-auto md:h-9"
 

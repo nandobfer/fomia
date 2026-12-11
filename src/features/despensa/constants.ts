@@ -101,3 +101,7 @@ export const willMergeMessage = (nome: string, resumo: string) => `Será somado 
 /** Mesmo código de barras com embalagem diferente: vale a já cadastrada. */
 export const divergentPackagingMessage = (nome: string, embalagem: string) => `Mesmo código de barras de ${nome}: vale a embalagem já cadastrada (${embalagem}).`
 export const removeItemQuestion = (nome: string) => `Remover ${nome} da sua despensa?`
+/** Confirmação de remover a capa no painel do item. */
+export const removeItemPhotoQuestion = (nome: string) => `Remover esta foto de ${nome}?`
+/** Aviso da foto recusada na triagem (tipo ou tamanho), no envio e no painel do item. */
+export const photoRejectionMessage = (file: File, reason: "type" | "size") => `${file.name}: ${reason === "size" ? PANTRY_MESSAGES.photoTooLarge : PANTRY_MESSAGES.photoInvalidType}`

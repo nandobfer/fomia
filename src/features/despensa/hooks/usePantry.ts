@@ -315,6 +315,38 @@ export function useDiscardScannedProduct() {
     })
 }
 
+/**
+ * Foto nova do item salvo (vira a capa). Os avisos de erro ficam com quem chama (oferece "Tentar de novo" com o mesmo
+ * arquivo; o 404 fecha o painel). `onProgress`: fração já enviada (0 a 1).
+ */
+export function useAddPantryItemPhoto() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async ({ id, file, onProgress }: { id: string; file: File; onProgress?: (fraction: number) => void }) => {
+            const form = new FormData()
+            form.append("foto", file)
+            const config = onProgress ? { onUploadProgress: (event: AxiosProgressEvent) => onProgress(event.total ? event.loaded / event.total : (event.progress ?? 0)) } : undefined
+            return unwrapApi((await api.post<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/fotos`, form, config)).data)
+        },
+        onSuccess: () => {
+            toast.success("Foto atualizada")
+            void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
+        },
+    })
+}
+
+/** Remove a capa do item salvo (a próxima foto vira a capa). Os avisos de erro ficam com quem chama. */
+export function useRemovePantryItemPhoto() {
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async ({ id, fotoId }: { id: string; fotoId: string }) => unwrapApi((await api.delete<ApiResponse<PantryItemDto>>(`/despensa/itens/${id}/fotos/${fotoId}`)).data),
+        onSuccess: () => {
+            toast.success("Foto removida")
+            void queryClient.invalidateQueries({ queryKey: pantryKeys.itemsRoot })
+        },
+    })
+}
+
 export function useRemovePantryItem() {
     const queryClient = useQueryClient()
     return useMutation({

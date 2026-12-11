@@ -1,14 +1,17 @@
+import { randomUUID } from "node:crypto"
 import { Types } from "mongoose"
+import { uploadFile } from "@nandobfer/integracoes/storage-s3/server"
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
-import { PantryItem, type IPantryItem } from "@/lib/db/models/PantryItem"
+import { PantryItem, type IPantryItem, type IPantryPhoto } from "@/lib/db/models/PantryItem"
 import { withTransaction } from "@/lib/db/transaction"
 import { PANTRY_MESSAGES } from "../constants"
 import { EMPTY_NUTRITION, type AddPackagesInput, type AdjustQuantityInput, type PantryListFilters } from "../schemas"
 import { escapeRegex, normalizeBarcode, normalizeName, uniqueCategories } from "../normalize"
 import { addQuantity, isStorableQuantity } from "../units"
 import type { PantryItemDto } from "../types"
+import { itemPhotoKey, validatePhoto } from "./photo-keys"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
 
 /**
@@ -144,6 +147,57 @@ export async function removePantryItem(userId: string, id: string): Promise<void
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_ITEM_DESPENSA", antes: { quantidade: removed.quantidade, ...packagingOf(removed), fotos: removed.fotos?.length ?? 0 } })
 }
 
+/** Foto que não está (mais) no item: 404 com código próprio, para a tela não tratar como item removido. */
+const photoNotFound = () => new DomainError(404, "Foto não encontrada", "PHOTO_NOT_FOUND")
+
+/**
+ * Foto nova do item salvo (painel do item): entra NA FRENTE (`fotos[0]`, a capa) e as anteriores ficam guardadas. Mesma
+ * triagem e mesmo Storage do envio; sobe a `versao`, então um salvamento da conferência que somava sobre a versão lida
+ * refaz o plano e não perde a foto. Item de outra pessoa ou removido no meio do envio: 404 (a foto enviada vai para a
+ * lixeira).
+ */
+export async function addPantryItemPhoto(userId: string, id: string, file: File): Promise<PantryItemDto> {
+    validatePhoto(file)
+    const _id = toObjectId(id)
+    if (!_id) throw notFound()
+    await dbConnect()
+    const owner = new Types.ObjectId(userId)
+    const before = await PantryItem.findOne({ _id, userId: owner }, { fotos: 1 }).lean<Pick<IPantryItem, "fotos">>()
+    if (!before) throw notFound()
+    const fotoId = randomUUID()
+    const foto: IPantryPhoto = { id: fotoId, key: itemPhotoKey(userId, id, fotoId, file.type, randomUUID().slice(0, 8)), mediaType: file.type }
+    await uploadFile(foto.key, new Uint8Array(await file.arrayBuffer()), file.type)
+    const after = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $push: { fotos: { $each: [foto], $position: 0 } }, $inc: { versao: 1 } }, { new: true }).lean<IPantryItem>()
+    if (!after) {
+        await queuePhotoDeletion(userId, [foto.key])
+        await flushPhotoDeletionQuietly([foto.key])
+        throw notFound()
+    }
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "ADICIONAR_FOTO_DESPENSA", antes: { fotos: before.fotos?.length ?? 0 }, depois: { fotos: after.fotos?.length ?? 0 } })
+    return toPantryItemDto(after)
+}
+
+/** Remove uma foto do item e registra a chave para exclusão na mesma transação; a próxima foto vira a capa. */
+export async function removePantryItemPhoto(userId: string, id: string, fotoId: string): Promise<PantryItemDto> {
+    const _id = toObjectId(id)
+    if (!_id) throw notFound()
+    await dbConnect()
+    const owner = new Types.ObjectId(userId)
+    const result = await withTransaction(async (session) => {
+        const before = await PantryItem.findOne({ _id, userId: owner }, null, { session }).lean<IPantryItem>()
+        if (!before) throw notFound()
+        const foto = before.fotos?.find((row) => row.id === fotoId)
+        if (!foto) throw photoNotFound()
+        const after = await PantryItem.findOneAndUpdate({ _id, userId: owner }, { $pull: { fotos: { id: fotoId } }, $inc: { versao: 1 } }, { new: true, session }).lean<IPantryItem>()
+        if (!after) throw notFound()
+        await queuePhotoDeletion(userId, [foto.key], session)
+        return { before, after, key: foto.key }
+    })
+    await flushPhotoDeletionQuietly([result.key])
+    await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "REMOVER_FOTO_DESPENSA", antes: { fotos: result.before.fotos?.length ?? 0 }, depois: { fotos: result.after.fotos?.length ?? 0 } })
+    return toPantryItemDto(result.after)
+}
+
 /** Foto de um item da própria pessoa (404 para item ou foto de outra). */
 export async function pantryItemPhoto(userId: string, itemId: string, fotoId: string): Promise<{ key: string; mediaType: string }> {
     const _id = toObjectId(itemId)
@@ -151,6 +205,6 @@ export async function pantryItemPhoto(userId: string, itemId: string, fotoId: st
     await dbConnect()
     const item = await PantryItem.findOne({ _id, userId: new Types.ObjectId(userId) }, { fotos: 1 }).lean<Pick<IPantryItem, "fotos">>()
     const foto = item?.fotos?.find((row) => row.id === fotoId)
-    if (!foto) throw new DomainError(404, "Foto não encontrada", "NOT_FOUND")
+    if (!foto) throw photoNotFound()
     return { key: foto.key, mediaType: foto.mediaType }
 }

@@ -139,7 +139,7 @@ export function PantryList() {
                     )}
                 </div>
             </PresenceSwap>
-            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocus={returnFocus} onRemoved={() => (focusAfterPanel.current = { ...focusAfterPanel.current, removed: true })} onClose={() => setPanel((current) => current && { ...current, open: false })} />}
+            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocus={returnFocus} onRemoved={() => (focusAfterPanel.current = { ...focusAfterPanel.current, removed: true })} onClose={() => setPanel((current) => current && { ...current, open: false })} onItemChange={(next) => setPanel((current) => (current && current.item.id === next.id ? { ...current, item: next } : current))} />}
         </section>
     )
 }

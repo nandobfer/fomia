@@ -246,7 +246,9 @@ dentro do `dbConnect()`.
     gravar nada: 90 g nunca vira 90 embalagens; corrigir a embalagem ou o conteúdo é remover e fazer um
     envio novo (D3 da FOM-3); com a confirmação "Remover <nome> da sua despensa?", apagando as fotos (auditoria
     `REMOVER_ITEM_DESPENSA`);
-  - com quantidade 0, o item aparece como "Em falta".
+  - com quantidade 0, o item aparece como "Em falta";
+  - trocar, inserir ou remover a foto da capa pelo painel (FOM-11; auditoria `ADICIONAR_FOTO_DESPENSA` e
+    `REMOVER_FOTO_DESPENSA`), ver "Foto do item no painel" na seção "Lista".
 - **Tela (FOM-2, mobile first: celular de 360 a 430 px primeiro, depois tablet e desktop):** ver a seção "Tela".
 - **Rotina diária `despensa-limpar-envios` (03:30):** descarta envios em `rascunho`, `conferencia` ou `erro` sem
   mudança há mais de 7 dias e apaga as fotos registradas para exclusão (inclusive as que o Storage recusou antes).
@@ -600,6 +602,27 @@ Toda entrada, saída e troca de conteúdo anima com o vocabulário e os helpers 
   em edição. O passo nunca inverte o sentido (como `addQuantity`: se o arredondamento levaria o + a um valor menor ou
   igual, fica o resultado exato). Fechar devolve o foco à linha tocada (guardada no clique); se o item saiu (removido
   ou 404), ao título "Itens", mesmo que a linha ainda esteja na página até a lista ser relida.
+- **Foto do item no painel** (`PantryItemPhotoButton`, FOM-11): a capa (ou o ícone de embalagem, sem foto) é um
+  botão de 80 px com um selo de câmera no canto, rótulo "Trocar foto do produto" (com foto) ou "Adicionar foto do
+  produto" (sem foto). Tocar abre o menu Galeria / Câmera — o mesmo `usePhotoInputs` do envio (câmera própria na
+  traseira com o reconhecimento configurado; o `<input capture="environment">` como reserva), com a Galeria limitada
+  a **uma** foto (`multiple: false`) e a mesma triagem de tipo e tamanho. Com foto, o menu tem também "Remover foto",
+  que pede "Remover esta foto de <nome>?".
+  - A foto escolhida vai para `POST /api/despensa/itens/{id}/fotos` e entra **na frente** (`fotos[0]`, a capa); as
+    anteriores continuam guardadas. Remover apaga a capa (a próxima vira a capa; sem nenhuma, volta o ícone). O
+    painel aberto mostra o item devolvido na hora (`onItemChange` no `PantryList`, sem trocar a sessão do painel: a
+    quantidade em edição fica) e a lista é relida. Avisos "Foto atualizada" e "Foto removida".
+  - Enquanto envia, a capa atual continua, com o percentual (ou o giro, parado com movimento reduzido) por cima, e o
+    botão fica desativado (`aria-busy`); um segundo arquivo entregue no mesmo toque é ignorado. Falha mantém a capa e
+    avisa com a ação "Tentar de novo" (reenvia o mesmo arquivo). Cancelar a Galeria ou a Câmera não envia nem avisa.
+  - 404 do item (removido em outra aba) fecha o painel e relê a lista, como no ajuste; 404 `PHOTO_NOT_FOUND` (a foto
+    já tinha saído) só avisa.
+  - No servidor, a foto nova e a remoção sobem a `versao` do item (um salvamento da conferência que somava sobre a
+    versão lida refaz o plano e não perde a foto); a chave segue `itemPhotoKey` (`…/itens/<itemId>/<fotoId>-<token>.<ext>`);
+    a remoção registra a chave na lixeira na mesma transação e depois apaga do Storage; item removido entre o envio
+    ao Storage e a gravação manda a foto para a lixeira e responde 404. Auditoria `ADICIONAR_FOTO_DESPENSA` e
+    `REMOVER_FOTO_DESPENSA` só com a contagem de fotos antes e depois.
+  - A capa do `ScannedItemSheet` (escaneador) continua só leitura.
 - Estados: skeleton com o formato de grupos e linhas, "Não foi possível carregar a sua despensa" com tentar de novo,
   "Sua despensa está vazia" e "Nenhum item encontrado" (com busca ou filtro).
 
@@ -653,6 +676,12 @@ O ambiente de testes não mede layout. Ficam **abertas** até serem conferidas n
   margem; nota destacada, capturada e endireitada; tabela nutricional de perto; fruta/granel pelo botão manual;
   limiares de nitidez e exposição com luz real; modelo sem suporte (WebView, iOS antigo) caindo na câmera da FOM-7;
   um envio real com as fotos recortadas lido pelo Agente de Despensa; a aba "Câmera da foto" nos modos Claro e Escuro.
+- (FOM-11, foto do item) o selo de câmera no canto da capa (sem ser cortado pelo painel) e a camada de envio com o
+  percentual sobre a capa de 80 px, em 360, 390 e ≥ 1024 px, nos modos Claro e Escuro; o menu Galeria / Câmera /
+  Remover foto ancorado na capa; o anel de foco do botão ao abrir o painel pelo teclado (o botão passou a ser o
+  primeiro controlável do painel); a troca da capa e a volta ao ícone com e sem movimento reduzido; a Galeria do
+  iOS/Safari e a câmera abertas pelo menu; uma foto HEIC da galeria (gravada, mas o navegador não a mostra e a capa
+  cai no ícone).
 
 ## Escaneador (FOM-5)
 
@@ -890,7 +919,8 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
 | `GET` | `/api/despensa/itens?busca=&categorias=&codigo=` | Lista da pessoa (`codigo`: o item com esse código de barras, no máximo um) |
 | `POST` | `/api/despensa/itens/{id}/adicionar` | Somar embalagens (`{ embalagens > 0, codigo }`, escaneador) |
 | `PATCH`, `DELETE` | `/api/despensa/itens/{id}` | Ajustar a quantidade de embalagens (`{ quantidadeEmbalagens ≥ 0 }`; `{ quantidade }` antigo: 409), remover |
-| `GET` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Foto do item |
+| `POST` | `/api/despensa/itens/{id}/fotos` | Foto nova do item (multipart `foto`), vira a capa (FOM-11) |
+| `GET`, `DELETE` | `/api/despensa/itens/{id}/fotos/{fotoId}` | Ver, remover a foto do item (remover: a próxima vira a capa; foto que não está no item: 404 `PHOTO_NOT_FOUND`) |
 | `GET` | `/api/despensa/categorias` | Categorias já usadas |
 | `GET`, `POST`, `DELETE` | `/api/despensa/envio` | Envio aberto (`null` sem envio); obter ou criar o rascunho da fila de fotos; cancelar (`?id=&revisao=`) |
 | `POST` | `/api/despensa/envio/fotos` | Adicionar uma foto |
@@ -924,6 +954,9 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `despensa-scanner.test.ts`: códigos lidos e digitados, bloqueio de repetição, situação e etapa do envio e o
     hash do `.wasm`;
   - `despensa-permission.test.ts`: migração única e seed;
+  - `despensa-item-photos.test.ts`: foto do item (capa nova na frente, `versao`, chave, auditoria só com contagens,
+    triagem 400 sem Storage, item removido no meio indo para a lixeira, remover pela lixeira, única foto,
+    `PHOTO_NOT_FOUND`, item de outra pessoa 404 e as rotas sem `pantry.use` 403);
   - `despensa-camera-vision-settings.test.ts`: padrão, gravação pela central, desligado, modelo inválido e as
     permissões das duas rotas.
 - `__tests__/lib/`:
@@ -960,7 +993,10 @@ A soma é de **embalagens**; o conteúdo é atributo da embalagem e não é soma
   - `camera-vision-crop.test.ts`: margem, conversão para o quadro, recorte por modo, homografia e warp, escolha do
     delegado, o hash do WASM e dos modelos e nenhuma URL pedida repetindo as da r1.
 - `__tests__/components/`:
-  - `photo-picker.test.tsx` (inclui `usePhotoInputs` e o percentual);
+  - `photo-picker.test.tsx` (inclui `usePhotoInputs`, a Galeria de um arquivo só com `multiple: false` e o percentual);
+  - `despensa-item-photo.test.tsx`: foto do item no painel (menu com e sem foto, capa nova na hora saindo do ícone,
+    cancelar sem envio, falha com "Tentar de novo" do mesmo arquivo, indicador e bloqueio de segundo envio, remover
+    com confirmação até voltar ao ícone, 404 do item fechando o painel e `PHOTO_NOT_FOUND` só avisando);
   - `camera-capture.test.tsx`: câmera própria sempre na traseira e sem botão de lente, tela cheia (cover e fechar no
     canto com a área segura), barras que não recebem toques fora dos botões (nem os botões durante a saída), mira,
     foto com o recorte da tela (cover, zoom digital e do sensor), pedido do zoom na abertura (e a abertura sem ele,
