@@ -72,13 +72,11 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
 - Navegação sem rede: a página offline.
 - Ação sem rede (salvar, enviar foto, ajustar quantidade...): `apiErrorMessage` (`src/lib/api.ts`) reconhece o erro do
   axios sem resposta (e não cancelado) e devolve "Sem conexão com a internet. Confira sua rede e tente de novo."
-  (`navigator.onLine === false`) ou "Não foi possível falar com o FomIA. Confira sua internet e tente de novo."; a
-  busca do escaneador usa o mesmo `networkErrorMessage`. Erro com resposta da API continua com a mensagem dela.
+  (`navigator.onLine === false`) ou "Não foi possível falar com o FomIA. Confira sua internet e tente de novo."
+  (`networkErrorMessage`). Erro com resposta da API continua com a mensagem dela.
 - As mutações usam `networkMode: "always"` (`createAppQueryClient`, `src/lib/react-query/QueryProvider.tsx`): sem rede
   a escrita roda e falha na hora com o aviso, em vez de ficar pausada sem aviso (modo `online` do TanStack) e ser gravada
   sozinha quando a rede voltar. As consultas continuam no modo padrão.
-- Escaneador: com o aparelho offline, o código lido mostra o aviso de conexão e a câmera continua lendo, sem abrir o
-  "buscando"; a busca por código também usa `networkMode: "always"`.
 - O `RealtimeStatusBanner` continua avisando quando o tempo real cai.
 
 ## Instalar app
@@ -122,7 +120,7 @@ Exige build de produção e HTTPS (domínio publicado); ainda não feita:
   substituto do critério "Lighthouse sem erros de instalação");
 - Android: instalar, ícone maskable sem corte, splash no fundo do Escuro, abre sem barra de URL;
 - iPhone: "Adicionar à Tela de Início" com o `apple-touch-icon` e tela cheia;
-- notch e barra de gestos na casca, na despensa, no escaneador, na câmera, na entrada, nos termos e na landing;
+- notch e barra de gestos na casca, na despensa (inclusive o depara da nota), na entrada, nos termos e na landing;
 - sem rede: a página offline; com a rede de volta, a recarga sozinha;
 - depois de um deploy, o app instalado abre a versão nova;
 - trocar o ícone ou a primária no Tema e conferir o ícone novo (aba anônima ou cache limpo);

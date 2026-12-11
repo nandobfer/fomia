@@ -99,6 +99,13 @@ describe("depara da nota", () => {
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "CONCLUIR_NOTA_DESPENSA", depois: expect.objectContaining({ vinculados: 1, somados: [String(leite._id)] }) }))
     })
 
+    it("vínculo só soma: código, marca e categorias da linha da nota não entram no cadastro", async () => {
+        const leite = seedItem({ nome: "Leite integral", codigoBarras: null, marca: null })
+        const open = await openDepara([line("l1", "LEITE INT 1L", { nome: "Leite integral", codigoBarras: "7891000100103", marca: "Italac", categorias: ["Laticínios"] })])
+        await depara.concludeDepara(userId, { id: open.id, revisao: open.revisao, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(leite._id), quantidade: 1 } }] })
+        expect(items.docs[0]).toMatchObject({ codigoBarras: null, marca: null, categorias: [], quantidade: 3 })
+    })
+
     it("produto novo: exige foto; criado com o nome do rótulo, a capa e o nome da nota", async () => {
         const open = await openDepara([line("l1", "BISC RECH NEGRESCO", { nome: "Biscoito recheado" })])
         const novo = review({ chave: "l1", nome: "Biscoito Negresco 140 g", marca: "Nestlé" })

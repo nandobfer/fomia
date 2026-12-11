@@ -15,7 +15,7 @@ import { applyProductReading, combineProductReading } from "../product-reading"
 import type { ConcludeDeparaInput, DeparaReadInput } from "../schemas"
 import type { PantryDeparaResultDto, PantrySubmissionDto } from "../types"
 import { loadPantryAgentSettings, pantryAgentAvailability } from "./agent-settings"
-import { PantryChangedError, SAVE_ATTEMPTS, assertStorable, capPhotos, discardCopies, existingToMergeable, isDuplicateKey, oid, pantryChanged, persistable, reviewToMergeable, settlePhotos, submissionPhotosOf, versionFilter, type ExistingMergeable, type MergePhoto } from "./item-persist"
+import { PantryChangedError, SAVE_ATTEMPTS, assertStorable, capPhotos, discardCopies, existingToMergeable, isDuplicateKey, oid, pantryChanged, persistable, quantityOnly, reviewToMergeable, settlePhotos, submissionPhotosOf, versionFilter, type ExistingMergeable, type MergePhoto } from "./item-persist"
 import { PANTRY_AUDIT_ENTITY, loadAllPantryItems } from "./items"
 import { readPantrySubmission } from "./reader"
 import { flushPhotoDeletionQuietly, queuePhotoDeletion } from "./storage-trash"
@@ -148,7 +148,7 @@ export async function concludeDepara(userId: string, input: ConcludeDeparaInput)
                 if (destino.tipo === "existente") {
                     const target = byId.get(destino.id)
                     if (!target) throw new DomainError(404, PANTRY_MESSAGES.deparaProductGone, "PRODUCT_NOT_FOUND")
-                    applyTo(target, { entrada: { ...reviewToMergeable(linha.item, photos), quantidade: destino.quantidade, fotos: [] }, rotulo: null, fotos: [], nomeNota: linha.descricao })
+                    applyTo(target, { entrada: quantityOnly(linha.item, destino.quantidade), rotulo: null, fotos: [], nomeNota: linha.descricao })
                     vinculados += 1
                     continue
                 }

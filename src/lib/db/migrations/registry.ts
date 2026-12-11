@@ -23,5 +23,12 @@ registerMigrations(
     // Permissão da despensa em todos os perfis existentes, uma única vez (`app_migrations`).
     { name: "grant-pantry-permission", run: () => grantPantryPermission() },
     // Envios da despensa parados em `processando` (o processo caiu no meio da leitura) viram `erro`.
-    { name: "reconcile-pantry-submissions", run: async () => void (await (await import("@/features/despensa/server/reconcile")).reconcileStalePantrySubmissions()) },
+    {
+        name: "reconcile-pantry-submissions",
+        run: async () => {
+            const { reconcileStaleDeparaReadings, reconcileStalePantrySubmissions } = await import("@/features/despensa/server/reconcile")
+            await reconcileStalePantrySubmissions()
+            await reconcileStaleDeparaReadings()
+        },
+    },
 )

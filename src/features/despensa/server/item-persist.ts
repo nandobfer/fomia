@@ -81,6 +81,14 @@ export function reviewToMergeable(item: ReviewItem, photos: ReadonlyMap<string, 
     }
 }
 
+/**
+ * Só a quantidade (e a embalagem, para o granel somar o conteúdo) de um item lido: o vínculo do depara soma no produto
+ * escolhido sem trazer código, marca, categorias nem nutrição da linha da nota para o cadastro.
+ */
+export function quantityOnly(item: ReviewItem, quantidade: number): MergeableItem<MergePhoto> {
+    return { nome: item.nome.trim(), quantidade, embalagem: item.embalagem, conteudoValor: item.conteudoValor, conteudoUnidade: item.conteudoUnidade, categorias: [], marca: null, codigoBarras: null, nutricional: { ...EMPTY_NUTRITION }, nutricionalExtra: [], validade: null, nomesNota: [], fotos: [] }
+}
+
 /** Fotos acima do teto ficam de fora (as do item vêm primeiro, então as atuais nunca saem), com exatamente uma capa. */
 export function capPhotos<F extends { id: string; capa?: boolean }>(fotos: readonly F[], max = PANTRY_ITEM_PHOTOS_MAX): { fotos: F[]; descartadas: number } {
     return { fotos: withCover(fotos.slice(0, max)), descartadas: Math.max(0, fotos.length - max) }

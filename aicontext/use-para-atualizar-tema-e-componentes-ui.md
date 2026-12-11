@@ -39,10 +39,10 @@
 - Base: Shadcn/Radix em `src/components/ui`, mais `list`, `motion`, `feedback`, `form-page` e `wizard`; crie
   wrappers por composição.
 - Casca com rail lateral em `src/features/layout`; itens do menu em `src/features/layout/navigation.ts` (`APP_NAV`).
-- Telas cheias sem a casca (ex.: o escaneador da despensa) ficam no grupo de rotas `src/app/(tela-cheia)`. As guardas da
-  área logada (sessão, aceite dos termos, permissões e tempo real) ficam em `AppAreaGate`
-  (`src/features/layout/components/AppAreaGate.tsx`), usado pelos layouts `(app)` e `(tela-cheia)`: toda guarda nova
-  entra nele, senão a tela cheia fica sem ela. Cada tela cheia compensa a área segura no próprio elemento.
+- As guardas da área logada (sessão, aceite dos termos, permissões e tempo real) ficam em `AppAreaGate`
+  (`src/features/layout/components/AppAreaGate.tsx`), usado pelo layout `(app)`: toda guarda nova entra nele. Uma tela
+  cheia sem a casca (o grupo `(tela-cheia)` saiu com o escaneador na FOM-10) volta a usar o mesmo `AppAreaGate` no
+  layout dela e compensa a área segura no próprio elemento.
 - Componentes com responsabilidade única, até ~200 linhas. Ícones só de lucide-react; toasts só de sonner.
 - Componente de lib sem `"use client"` entra por um wrapper cliente, nunca direto num Server Component.
 - Controle deslizante (planejado para a geração de receitas): use o `@radix-ui/react-slider` já instalado.
