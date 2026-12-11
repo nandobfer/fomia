@@ -320,7 +320,26 @@ export function useDiscardScannedProduct() {
  * linha já com a capa nova (o painel guarda uma cópia do item e não acompanha a lista).
  */
 function setItemInLists(queryClient: QueryClient, item: PantryItemDto) {
-    queryClient.setQueriesData<PantryItemDto[]>({ queryKey: pantryKeys.itemsRoot }, (rows) => (Array.isArray(rows) ? rows.map((row) => (row.id === item.id ? item : row)) : rows))
+    queryClient.setQueriesData<PantryItemDto[]>({ queryKey: pantryKeys.itemsRoot }, (rows) => (Array.isArray(rows) ? rows.map((row) => (row.id === item.id ? newerPantryItem(row, item) : row)) : rows))
+}
+
+/**
+ * A cópia mais recente do item (`updatedAt` sobe a cada gravação): uma resposta atrasada (ex.: a foto gravada antes de
+ * um ajuste de quantidade já relido) nunca substitui dados mais novos. Empate fica com `incoming`.
+ */
+export function newerPantryItem(current: PantryItemDto, incoming: PantryItemDto): PantryItemDto {
+    return Date.parse(incoming.updatedAt) >= Date.parse(current.updatedAt) ? incoming : current
+}
+
+/**
+ * O item mais recente entre a linha tocada e todas as listas em cache (pelo id): a linha pode ser de um resultado
+ * provisório (`keepPreviousData` enquanto o filtro novo carrega), que não recebe as atualizações do cache.
+ */
+export function latestPantryItem(queryClient: QueryClient, item: PantryItemDto): PantryItemDto {
+    return queryClient
+        .getQueriesData<PantryItemDto[]>({ queryKey: pantryKeys.itemsRoot })
+        .flatMap(([, rows]) => (Array.isArray(rows) ? rows.filter((row) => row.id === item.id) : []))
+        .reduce(newerPantryItem, item)
 }
 
 /** Chave das mutations de foto do item: um painel reaberto acha o envio ainda em andamento do mesmo item. */

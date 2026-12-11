@@ -12,8 +12,8 @@ import { EMPTY_NUTRITION } from "@/features/despensa/schemas"
 
 const items = memoryModel()
 const trash = memoryModel()
-const uploadFile = vi.fn(async () => undefined)
-const deleteFile = vi.fn(async () => undefined)
+const uploadFile = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
+const deleteFile = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
 const recordAudit = vi.fn(async () => undefined)
 const ana = new Types.ObjectId().toHexString()
 const bia = new Types.ObjectId().toHexString()
@@ -145,13 +145,34 @@ describe("foto do item salvo", () => {
         const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
         const later = new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS)
         uploadFile.mockImplementationOnce(async () => {
-            deleteFile.mockRejectedValueOnce(new Error("MinIO fora"))
+            // O Storage continua fora também na tentativa feita logo depois do 409.
+            deleteFile.mockRejectedValue(new Error("MinIO fora"))
             await flushPhotoDeletion(undefined, later)
         })
         await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toMatchObject({ status: 409 })
-        expect(trash.docs).toHaveLength(1)
-        expect(await flushPhotoDeletion(undefined, later)).toEqual({ apagadas: 1, pendentes: 0 })
+        expect(trash.docs.length).toBeGreaterThan(0)
+        deleteFile.mockImplementation(async () => undefined)
+        expect((await flushPhotoDeletion(undefined, later)).pendentes).toBe(0)
         expect(trash.docs).toHaveLength(0)
+    })
+
+    it("rotina apaga a chave ANTES de o upload criar o objeto: o 409 registra a chave de novo e o objeto criado depois é apagado", async () => {
+        const item = seed(ana)
+        const now = new Date("2026-12-11T12:00:00Z")
+        const { flushPhotoDeletion } = await import("@/features/despensa/server/storage-trash")
+        // Storage simulado: o objeto só passa a existir quando o PUT termina, depois de a rotina terminar.
+        const stored = new Set<string>()
+        deleteFile.mockImplementation(async (...args: unknown[]) => void stored.delete(String(args[0])))
+        uploadFile.mockImplementationOnce(async (...args: unknown[]) => {
+            const key = String(args[0])
+            await flushPhotoDeletion(undefined, new Date(now.getTime() + service.ITEM_PHOTO_RESERVATION_MS))
+            expect(trash.docs).toHaveLength(0)
+            stored.add(key)
+        })
+        await expect(service.addPantryItemPhoto(ana, String(item._id), jpeg(), now)).rejects.toMatchObject({ code: "PHOTO_UPLOAD_EXPIRED" })
+        expect(stored.size).toBe(0)
+        expect(trash.docs).toHaveLength(0)
+        deleteFile.mockImplementation(async () => undefined)
     })
 
     it("falha no envio ao Storage: nada fica no item nem na lixeira", async () => {

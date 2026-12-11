@@ -178,6 +178,59 @@ describe("Foto do item no painel", () => {
         expect(coverSrc()).toMatch(/\/fotos\/nova-/)
     })
 
+    it("reabrir pela linha provisória de um filtro ainda carregando, depois da resposta do envio, mostra a capa nova", async () => {
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa"], categorias: ["Grãos"] })]
+        fakeApiState.categories = ["Grãos"]
+        let releasePost = () => undefined as void
+        fakeApiState.uploadGate = new Promise<void>((resolve) => (releasePost = resolve))
+        await openItem()
+        pick([jpg()])
+        await waitFor(() => expect(photoButton().disabled).toBe(true))
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fechar" }))
+        await waitFor(() => expect(screen.queryByTestId("pantry-item-photo")).toBeNull())
+        // Filtro novo: o primeiro GET dele fica pendente e a lista mostra o resultado anterior (provisório).
+        let releaseList = () => undefined as void
+        fakeApiState.listGate = new Promise<void>((resolve) => (releaseList = resolve))
+        fireEvent.click(screen.getByRole("button", { name: "Grãos" }))
+        await act(async () => releasePost())
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Foto atualizada"))
+        fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
+        await screen.findByTestId("pantry-item-photo")
+        expect(coverSrc()).toMatch(/\/fotos\/nova-/)
+        await act(async () => releaseList())
+        expect(coverSrc()).toMatch(/\/fotos\/nova-/)
+    })
+
+    it("resposta atrasada da foto não desfaz na lista um ajuste de quantidade mais novo", async () => {
+        const T0 = "2026-12-11T12:00:00.000Z"
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 2, fotos: ["capa"], updatedAt: T0 })]
+        await openItem()
+        let releasePost = () => undefined as void
+        const gate = new Promise<void>((resolve) => (releasePost = resolve))
+        // O servidor gravou a capa com 2 embalagens (T1), mas a resposta só chega depois do ajuste para 3 (T2).
+        fakeApi.post.mockImplementationOnce(async (url: string) => {
+            fakeApiState.calls.push({ method: "post", url })
+            await gate
+            return { data: { success: true, data: pantryItem({ id: "a", nome: "Arroz", quantidade: 2, fotos: ["nova-1", "capa"], updatedAt: "2026-12-11T12:00:01.000Z" }) } }
+        })
+        pick([jpg()])
+        await waitFor(() => expect(photoButton().disabled).toBe(true))
+        fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", quantidade: 3, fotos: ["nova-1", "capa"], updatedAt: "2026-12-11T12:00:02.000Z" })]
+        const panel = screen.getByRole("dialog")
+        fireEvent.click(within(panel).getByRole("button", { name: "Aumentar (pacotes)" }))
+        fireEvent.click(within(panel).getByRole("button", { name: "Salvar" }))
+        await waitFor(() => expect(screen.queryByTestId("pantry-item-photo")).toBeNull())
+        await screen.findByText("3 pacotes de 5 kg")
+        // A próxima releitura fica pendente: só o cache decide o que o painel reaberto copia.
+        fakeApiState.listGate = new Promise<void>(() => undefined)
+        await act(async () => releasePost())
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Foto atualizada"))
+        expect(screen.getByText("3 pacotes de 5 kg")).toBeTruthy()
+        fireEvent.click(screen.getByRole("button", { name: "Abrir Arroz" }))
+        await screen.findByTestId("pantry-item-photo")
+        expect((within(screen.getByRole("dialog")).getByLabelText("Quantidade (pacotes)") as HTMLInputElement).value).toBe("3")
+    })
+
     it("Remover foto pede confirmação e a próxima foto vira a capa", async () => {
         fakeApiState.items = [pantryItem({ id: "a", nome: "Arroz", fotos: ["capa", "outra"] })]
         await openItem()

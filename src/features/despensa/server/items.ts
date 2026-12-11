@@ -195,6 +195,12 @@ export async function addPantryItemPhoto(userId: string, id: string, file: File,
     } catch (error) {
         // Item sumiu: a gravação foi recusada, apaga agora. Outra falha (resultado incerto): a reserva fica para a rotina.
         if (error instanceof DomainError && error.status === 404) await flushPhotoDeletionQuietly([foto.key])
+        // Reserva perdida para a rotina: ela pode ter apagado a chave ANTES de o upload criar o objeto (e já tirou a
+        // linha). Registra de novo para exclusão e tenta agora; o que falhar fica para a próxima rodada.
+        if (error instanceof DomainError && error.code === "PHOTO_UPLOAD_EXPIRED") {
+            await queuePhotoDeletion(userId, [foto.key])
+            await flushPhotoDeletionQuietly([foto.key])
+        }
         throw error
     }
     await recordAudit({ userId, entidade: PANTRY_AUDIT_ENTITY, entidadeId: id, acao: "ADICIONAR_FOTO_DESPENSA", antes: { fotos: before.fotos?.length ?? 0 }, depois: { fotos: after.fotos?.length ?? 0 } })

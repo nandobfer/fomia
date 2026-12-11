@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react"
 import { Package, Refrigerator } from "lucide-react"
 import { AnimatePresence } from "framer-motion"
+import { useQueryClient } from "@tanstack/react-query"
 import { CollapseItem } from "@/components/motion/Collapse"
 import { PresenceSwap, TextSwap } from "@/components/motion/PresenceSwap"
 import { Accordion } from "@/components/ui/accordion"
@@ -14,7 +15,7 @@ import { CONTENT_BLEED_X } from "@/features/layout/content-padding"
 import { useDebouncedSearch } from "@/hooks/useDebouncedSearch"
 import { cn } from "@/lib/utils"
 import { groupPantryItems } from "../grouping"
-import { usePantryCategories, usePantryItems } from "../hooks/usePantry"
+import { latestPantryItem, newerPantryItem, usePantryCategories, usePantryItems } from "../hooks/usePantry"
 import type { PantryItemDto } from "../types"
 import { CategoryChips } from "./CategoryChips"
 import { PantryGroup } from "./PantryGroup"
@@ -73,9 +74,12 @@ export function PantryList() {
     }
     /** Item do painel; `session` sobe a cada abertura (painel novo: fechar sem salvar descarta a mudança). */
     const [panel, setPanel] = useState<{ item: PantryItemDto; open: boolean; session: number } | null>(null)
+    const queryClient = useQueryClient()
+    /** A linha pode ser provisória (filtro novo carregando): o painel abre com a cópia mais recente do item no cache. */
     const openItem = (item: PantryItemDto, trigger: HTMLElement) => {
         focusAfterPanel.current = { opener: trigger, removed: false }
-        setPanel((current) => ({ item, open: true, session: (current?.session ?? 0) + 1 }))
+        const latest = latestPantryItem(queryClient, item)
+        setPanel((current) => ({ item: latest, open: true, session: (current?.session ?? 0) + 1 }))
     }
     const total = all.data?.length
     const listState = items.isPending ? "carregando" : items.isError ? "erro" : items.data.length === 0 ? (filtered ? "vazio-filtro" : "vazio") : "lista"
@@ -139,7 +143,7 @@ export function PantryList() {
                     )}
                 </div>
             </PresenceSwap>
-            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocus={returnFocus} onRemoved={() => (focusAfterPanel.current = { ...focusAfterPanel.current, removed: true })} onClose={() => setPanel((current) => current && { ...current, open: false })} onItemChange={(next) => setPanel((current) => (current && current.item.id === next.id ? { ...current, item: next } : current))} />}
+            {panel && <PantryItemSheet key={panel.session} item={panel.item} open={panel.open} returnFocus={returnFocus} onRemoved={() => (focusAfterPanel.current = { ...focusAfterPanel.current, removed: true })} onClose={() => setPanel((current) => current && { ...current, open: false })} onItemChange={(next) => setPanel((current) => (current && current.item.id === next.id ? { ...current, item: newerPantryItem(current.item, next) } : current))} />}
         </section>
     )
 }
