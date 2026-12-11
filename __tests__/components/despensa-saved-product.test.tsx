@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { cleanup, renderHook, waitFor } from "@testing-library/react"
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import { QueryClient } from "@tanstack/react-query"
 import { fakeApi, fakeApiState, pantryItem, resetFakeApi, submissionDto, withQuery } from "../helpers/despensa-api"
 
@@ -11,7 +11,7 @@ vi.mock("sonner", () => ({ toast, Toaster: () => null }))
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: fakeApi }))
 vi.mock("@/lib/pusher/client", () => ({ isPusherClientAvailable: () => false, acquireChannel: vi.fn(), releaseChannel: vi.fn() }))
 
-const { announceSavedProduct, pantryKeys, usePantrySubmission } = await import("@/features/despensa/hooks/usePantry")
+const { announceSavedProduct, pantryKeys, useAddPantryPhoto, usePantrySubmission } = await import("@/features/despensa/hooks/usePantry")
 
 /** "Adicionar produto" gravado direto: o aviso com o nome e a embalagem, e o aviso das fotos que passaram do teto. */
 describe("produto gravado direto", () => {
@@ -102,6 +102,38 @@ describe("produto gravado direto", () => {
         await result.current.refetch()
         expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(2)
         expect(toast.success).toHaveBeenCalledTimes(1)
+    })
+
+    it("confirmação demorando não atrasa o envio: uma foto gravada nesse meio continua na tela depois que ela chega", async () => {
+        const arroz = pantryItem({ id: "arroz", nome: "Arroz Tio João", embalagem: "pacote" })
+        fakeApiState.items = [arroz]
+        fakeApiState.submission = submissionDto({ id: "s10", status: "processando", modo: "produto" })
+        fakeApiState.saveReceipt = { id: "s10", status: "gravado", itemId: "arroz", embalagens: 1, fotosDescartadas: 1 }
+        fakeApiState.saveReceiptFailures = 1
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        client.setQueryData(pantryKeys.items({ busca: "", categorias: [] }), [arroz])
+        const { result } = renderHook(() => ({ envio: usePantrySubmission("u1"), foto: useAddPantryPhoto() }), { wrapper: ({ children }) => withQuery(children, client) })
+        await waitFor(() => expect(result.current.envio.data?.status).toBe("processando"))
+        // Outra aba abriu o rascunho s11; a primeira consulta da confirmação falha.
+        fakeApiState.submission = submissionDto({ id: "s11", status: "rascunho", revisao: 0 })
+        await result.current.envio.refetch()
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(1))
+        // A segunda consulta da confirmação fica presa; o envio (revisão 0) é publicado sem esperar por ela.
+        let release!: () => void
+        fakeApiState.saveReceiptGate = new Promise((resolve) => (release = resolve))
+        await act(async () => void (await result.current.envio.refetch()))
+        await waitFor(() => expect(fakeApiState.calls.filter((call) => call.url === "/despensa/envio/gravado")).toHaveLength(2))
+        expect(result.current.envio.data).toMatchObject({ id: "s11", revisao: 0 })
+        // Nesse meio, a pessoa grava uma foto: o rascunho vai para a revisão 1.
+        const foto = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", codigos: [], itemNota: null }
+        fakeApiState.submission = submissionDto({ id: "s11", status: "rascunho", revisao: 1, fotos: [foto] })
+        await act(async () => void (await result.current.foto.mutateAsync({ file: new File([new Uint8Array(4)], "frente.jpg", { type: "image/jpeg" }), tipo: "embalagem", envioId: "s11" })))
+        await waitFor(() => expect(result.current.envio.data).toMatchObject({ id: "s11", revisao: 1 }))
+        // A confirmação chega: avisa, e a foto e a revisão mais nova continuam na tela.
+        await act(async () => release())
+        await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas."))
+        expect(result.current.envio.data).toMatchObject({ id: "s11", revisao: 1, fotos: [expect.objectContaining({ id: "f1" })] })
+        expect(client.getQueryData(pantryKeys.submission)).toMatchObject({ revisao: 1 })
     })
 
     it("envio de produto que some sem confirmação (cancelado em outra aba): nada é anunciado", async () => {

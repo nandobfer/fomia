@@ -28,9 +28,11 @@ export interface FakeApiState {
     saveReceipt: PantrySubmissionEventDto | null
     /** Quantas consultas seguidas da confirmação falham (503) antes de responder. */
     saveReceiptFailures: number
+    /** Segura a resposta da confirmação até ser resolvida. */
+    saveReceiptGate: Promise<void>
 }
 
-export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null, saveReceiptFailures: 0 }
+export const fakeApiState: FakeApiState = { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null, saveReceiptFailures: 0, saveReceiptGate: Promise.resolve() }
 
 const ok = (data: unknown) => ({ data: { success: true, data } })
 
@@ -53,6 +55,7 @@ export const fakeApi = {
     get: vi.fn(async (url: string, config?: { params?: Record<string, unknown> }) => {
         fakeApiState.calls.push({ method: "get", url, ...(config?.params ? { body: config.params } : {}) })
         if (url === "/despensa/envio/gravado") {
+            await fakeApiState.saveReceiptGate
             if (fakeApiState.saveReceiptFailures > 0) {
                 fakeApiState.saveReceiptFailures -= 1
                 throw Object.assign(new Error("503"), { isAxiosError: true, response: { status: 503, data: { success: false, error: "Indisponível" } } })
@@ -128,7 +131,7 @@ export const fakeApi = {
 }
 
 export function resetFakeApi() {
-    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null, saveReceiptFailures: 0 })
+    Object.assign(fakeApiState, { submission: null, available: true, items: [], categories: [], calls: [], failSubmission: false, uploadGate: Promise.resolve(), itemPhotoError: null, listGate: Promise.resolve(), deparaError: null, deparaReadResponse: null, saveReceipt: null, saveReceiptFailures: 0, saveReceiptGate: Promise.resolve() })
 }
 
 export function withQuery(children: ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {

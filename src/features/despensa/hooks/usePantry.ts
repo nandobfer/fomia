@@ -111,23 +111,33 @@ const pendingOf = (queryClient: QueryClient) => {
     return pending
 }
 
+/** Confirmações sendo consultadas agora (uma consulta por envio de cada vez). */
+const inFlightReceipts = new Set<string>()
+
 /**
- * Consulta a confirmação de cada envio pendente. Com confirmação: avisa (e relê a lista). Resposta sem confirmação
- * (cancelado, descartado): sai da espera em silêncio. Falha da consulta: continua pendente para a próxima.
+ * Consulta a confirmação de cada envio pendente, POR FORA da consulta do envio (que publica o rascunho na hora, sem
+ * esperar a confirmação: um rascunho mais novo gravado enquanto ela demora nunca é sobrescrito por uma leitura antiga).
+ * Com confirmação: avisa (e relê a lista). Resposta sem confirmação (cancelado, descartado): sai da espera em
+ * silêncio. Falha da consulta: continua pendente para a próxima.
  */
-async function settlePendingReceipts(queryClient: QueryClient): Promise<void> {
+function settlePendingReceipts(queryClient: QueryClient): void {
     const pending = pendingOf(queryClient)
     for (const id of [...pending]) {
         if (announced.has(id)) {
             pending.delete(id)
             continue
         }
-        const result = await fetchSaveReceipt(id)
-        if (!result.ok) continue
-        pending.delete(id)
-        if (!result.receipt || announced.has(id)) continue
-        announced.add(id)
-        void announceSavedProduct(queryClient, result.receipt)
+        if (inFlightReceipts.has(id)) continue
+        inFlightReceipts.add(id)
+        void fetchSaveReceipt(id)
+            .then((result) => {
+                if (!result.ok) return
+                pending.delete(id)
+                if (!result.receipt || announced.has(id)) return
+                announced.add(id)
+                void announceSavedProduct(queryClient, result.receipt)
+            })
+            .finally(() => inFlightReceipts.delete(id))
     }
 }
 /** Leitura em andamento: o envio inteiro ou o produto novo de um item da nota. */
@@ -168,7 +178,7 @@ export function usePantrySubmission(userId: string) {
             // e fotos que não entraram) dispara o aviso; sem ela (cancelado, descartado), nada é anunciado. Se a
             // consulta falha, o envio fica pendente e a consulta periódica tenta de novo.
             if (before?.status === "processando" && before.modo === "produto" && data?.id !== before.id && !announced.has(before.id)) pendingOf(queryClient).add(before.id)
-            await settlePendingReceipts(queryClient)
+            settlePendingReceipts(queryClient)
             return data
         },
         refetchInterval: (query) => (isReading(query.state.data) || pendingOf(queryClient).size > 0 ? (realtime ? SUBMISSION_POLL_MS * 5 : SUBMISSION_POLL_MS) : false),
