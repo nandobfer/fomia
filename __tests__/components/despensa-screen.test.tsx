@@ -15,6 +15,11 @@ const { MinhaDespensaScreen } = await import("@/features/despensa/components/Min
 const { pantryKeys } = await import("@/features/despensa/hooks/usePantry")
 
 const renderScreen = () => render(withQuery(<MinhaDespensaScreen userId="u1" />))
+/** O envio mora no modal aberto pelo FAB (FOM-12). */
+const openComposer = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: /^Adicionar à despensa/ }))
+    return screen.findByRole("dialog")
+}
 
 describe("Minha despensa", () => {
     beforeEach(resetFakeApi)
@@ -23,6 +28,7 @@ describe("Minha despensa", () => {
     it("sem o agente configurado, o envio fica desabilitado com a mensagem", async () => {
         fakeApiState.available = false
         renderScreen()
+        await openComposer()
         expect(await screen.findByText("O cadastro por IA ainda não foi configurado. Fale com o administrador.")).toBeTruthy()
         // Sem rascunho, o envio fica compacto: campo e atalhos de foto desabilitados.
         expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).disabled).toBe(true)
@@ -34,6 +40,7 @@ describe("Minha despensa", () => {
     it("falha de leitura: mensagem e Tentar novamente, sem perder o texto", async () => {
         fakeApiState.submission = submissionDto({ status: "erro", texto: "comprei arroz", erro: "Não foi possível ler o envio." })
         renderScreen()
+        await openComposer()
         expect(await screen.findByText("Não foi possível ler o envio.")).toBeTruthy()
         expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).value).toBe("comprei arroz")
         await waitFor(() => expect((screen.getByRole("button", { name: /Tentar novamente/ }) as HTMLButtonElement).disabled).toBe(false))
@@ -44,6 +51,7 @@ describe("Minha despensa", () => {
     it("nenhum item identificado mantém o envio para ajuste", async () => {
         fakeApiState.submission = submissionDto({ semItens: true, texto: "um gato" })
         renderScreen()
+        await openComposer()
         expect(await screen.findByText("Nenhum item identificado. Tente outra foto ou descreva o item.")).toBeTruthy()
         expect((screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement).value).toBe("um gato")
     })
@@ -51,6 +59,7 @@ describe("Minha despensa", () => {
     it("lendo: estado de carregamento", async () => {
         fakeApiState.submission = submissionDto({ status: "processando", texto: "x" })
         renderScreen()
+        await openComposer()
         expect(await screen.findByText(/Lendo o envio/)).toBeTruthy()
     })
 
@@ -63,6 +72,7 @@ describe("Minha despensa", () => {
         expect(screen.queryByLabelText("O que você comprou?")).toBeNull()
         expect(screen.queryByText("Minha despensa")).toBeNull()
         expect(screen.queryByLabelText("Buscar na despensa")).toBeNull()
+        expect(screen.queryByTestId("submission-fab")).toBeNull()
         expect(screen.getByText("Nenhum item na conferência. Cancele para fazer um novo envio.")).toBeTruthy()
         expect((screen.getByRole("button", { name: "Salvar na despensa" }) as HTMLButtonElement).disabled).toBe(true)
         // A conferência preenche a altura útil da área que rola (a barra vai à base mesmo sem itens).
@@ -84,6 +94,7 @@ describe("Minha despensa", () => {
             release = resolve
         })
         renderScreen()
+        await openComposer()
         await screen.findByRole("button", { name: "Descartar envio" })
         const gallery = screen.getAllByTestId("photo-picker-gallery")[1]!
         fireEvent.change(gallery, { target: { files: [new File([new Uint8Array(4)], "a.jpg", { type: "image/jpeg" }), new File([new Uint8Array(4)], "b.jpg", { type: "image/jpeg" })] } })
@@ -106,6 +117,7 @@ describe("Minha despensa", () => {
         fakeApiState.submission = submissionDto({ texto: "" })
         const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
         render(withQuery(<MinhaDespensaScreen userId="u1" />, qc))
+        await openComposer()
         const texto = (await screen.findByLabelText("O que você comprou?")) as HTMLTextAreaElement
         fireEvent.change(texto, { target: { value: "comprei 2 kg de arroz" } })
         fakeApiState.failSubmission = true
@@ -126,6 +138,7 @@ describe("Minha despensa", () => {
     it("estado vazio convida ao primeiro envio", async () => {
         renderScreen()
         expect(await screen.findByText("Sua despensa está vazia")).toBeTruthy()
+        expect(screen.getByText("Toque no botão + para fazer o primeiro envio: descreva os itens ou fotografe um produto ou a nota fiscal.")).toBeTruthy()
     })
 
     it("lista com Em falta, ajuste e remoção com confirmação", async () => {

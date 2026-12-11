@@ -16,6 +16,9 @@ export function draftSummary({ photos, hasText, uploading }: { photos: number; h
     return parts.length ? `Rascunho: ${parts.join(" · ")}` : null
 }
 
+/** Os dois botões do envio fechado, um por linha e na largura toda (FOM-12, dentro do modal). */
+export const COMPOSER_PHOTO_ACTIONS_CLASS = "flex flex-col gap-2"
+
 /** Os dois botões de foto do envio: rótulo, seção do envio expandido e o tipo da foto. */
 export const PHOTO_ACTIONS = [
     { tipo: "embalagem", label: "Adicionar produto", section: "Produto", icon: Package },
@@ -32,7 +35,7 @@ interface ComposerCompactProps {
 }
 
 /**
- * Parte de baixo do envio fechado: "Adicionar produto" e "Enviar nota", lado a lado com a mesma largura e 44 px, cada um
+ * Parte de baixo do envio fechado: "Adicionar produto" e "Enviar nota", um por linha na largura toda e com 44 px, cada um
  * com Galeria e Câmera, e o resumo do rascunho. Um envio é de um produto ou de uma nota: com fotos de um tipo, o outro
  * botão fica desabilitado e o aviso explica como trocar.
  */
@@ -40,7 +43,7 @@ export function ComposerCompact({ summary, disabled, kind, onAdd, onReject }: Co
     const hintId = useId()
     return (
         <div className="flex flex-col gap-2">
-            <div className="flex gap-2">
+            <div className={COMPOSER_PHOTO_ACTIONS_CLASS} data-testid="composer-photo-actions">
                 {PHOTO_ACTIONS.map(({ tipo, label, section, icon: Icon }) => {
                     const blocked = kind !== null && kind !== tipo
                     return <PhotoSourceMenu key={tipo} label={label} section={section} icon={<Icon className="h-4 w-4" aria-hidden />} disabled={disabled || blocked} describedBy={blocked ? hintId : undefined} onAdd={(files) => onAdd(files, tipo)} onReject={onReject} />

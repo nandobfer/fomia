@@ -14,6 +14,7 @@ import { ErrorState } from "@/components/feedback/ErrorState"
 import { CONTENT_BLEED_X } from "@/features/layout/content-padding"
 import { useDebouncedSearch } from "@/hooks/useDebouncedSearch"
 import { cn } from "@/lib/utils"
+import { PANTRY_MESSAGES } from "../constants"
 import { groupPantryItems } from "../grouping"
 import { latestPantryItem, newerPantryItem, usePantryCategories, usePantryItems } from "../hooks/usePantry"
 import type { PantryItemDto } from "../types"
@@ -128,7 +129,7 @@ export function PantryList() {
                         filtered ? (
                             <EmptyState icon={Package} title="Nenhum item encontrado" description="Mude a busca ou as categorias escolhidas." />
                         ) : (
-                            <EmptyState icon={Refrigerator} title="Sua despensa está vazia" description="Faça o primeiro envio acima: descreva os itens ou fotografe as embalagens e a nota fiscal." />
+                            <EmptyState icon={Refrigerator} title="Sua despensa está vazia" description={PANTRY_MESSAGES.emptyPantry} />
                         )
                     ) : (
                         <Accordion type="multiple" value={openGroups} onValueChange={setOpenGroups} className="flex flex-col">

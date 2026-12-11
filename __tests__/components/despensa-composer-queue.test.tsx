@@ -92,7 +92,7 @@ function RemovalHarness() {
 /** A tela real: o envio mostrado vem da consulta do envio. */
 function Harness() {
     const query = usePantrySubmission("u1")
-    return <SubmissionComposer submission={query.data ?? null} available />
+    return <SubmissionComposer submission={query.data ?? null} available open onOpenChange={() => undefined} />
 }
 
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -115,7 +115,7 @@ describe("fila de fotos do envio", () => {
         const qc = client()
         const view = render(
             <QueryClientProvider client={qc}>
-                <SubmissionComposer submission={submissionDto({ id: "A" })} available />
+                <SubmissionComposer submission={submissionDto({ id: "A" })} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         // O upload em andamento ainda conclui em A; o que está na fila não pode ir para B.
@@ -125,7 +125,7 @@ describe("fila de fotos do envio", () => {
         // A outra aba descartou A e criou B; esta aba passa a mostrar B com o primeiro upload ainda em andamento.
         view.rerender(
             <QueryClientProvider client={qc}>
-                <SubmissionComposer submission={submissionDto({ id: "B" })} available />
+                <SubmissionComposer submission={submissionDto({ id: "B" })} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         gates.shift()!()
@@ -136,7 +136,7 @@ describe("fila de fotos do envio", () => {
     it("o servidor recusa o rascunho (409): o resto da fila não sobe", async () => {
         render(
             <QueryClientProvider client={client()}>
-                <SubmissionComposer submission={submissionDto({ id: "A" })} available />
+                <SubmissionComposer submission={submissionDto({ id: "A" })} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         outcomes.push("conflict")
@@ -150,7 +150,7 @@ describe("fila de fotos do envio", () => {
     it("falha pontual (503) perde só aquela foto: as seguintes continuam no mesmo rascunho", async () => {
         render(
             <QueryClientProvider client={client()}>
-                <SubmissionComposer submission={submissionDto({ id: "A" })} available />
+                <SubmissionComposer submission={submissionDto({ id: "A" })} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         outcomes.push("unavailable", "ok")
@@ -165,7 +165,7 @@ describe("fila de fotos do envio", () => {
     it("sem rascunho, a fila obtém e prende o rascunho antes do primeiro upload; toda foto sai com ele", async () => {
         render(
             <QueryClientProvider client={client()}>
-                <SubmissionComposer submission={null} available />
+                <SubmissionComposer submission={null} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         outcomes.push("ok", "ok")
@@ -183,7 +183,7 @@ describe("fila de fotos do envio", () => {
         const qc = client()
         const view = render(
             <QueryClientProvider client={qc}>
-                <SubmissionComposer submission={null} available />
+                <SubmissionComposer submission={null} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         outcomes.push("unavailable", "ok")
@@ -193,7 +193,7 @@ describe("fila de fotos do envio", () => {
         draftId.current = "B"
         view.rerender(
             <QueryClientProvider client={qc}>
-                <SubmissionComposer submission={submissionDto({ id: "B" })} available />
+                <SubmissionComposer submission={submissionDto({ id: "B" })} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         gates.shift()!()
@@ -204,7 +204,7 @@ describe("fila de fotos do envio", () => {
     it("sem rascunho, falha no primeiro upload não solta a fila: a seguinte vai com o mesmo rascunho, nunca sem id", async () => {
         render(
             <QueryClientProvider client={client()}>
-                <SubmissionComposer submission={null} available />
+                <SubmissionComposer submission={null} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         outcomes.push("unavailable", "ok")
@@ -220,7 +220,7 @@ describe("fila de fotos do envio", () => {
         const qc = client()
         const view = render(
             <QueryClientProvider client={qc}>
-                <SubmissionComposer submission={submissionDto({ id: "A" })} available />
+                <SubmissionComposer submission={submissionDto({ id: "A" })} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         outcomes.push("ok", "ok")
@@ -233,7 +233,7 @@ describe("fila de fotos do envio", () => {
         // Outra aba descartou A; a consulta confirma que não há envio aberto.
         view.rerender(
             <QueryClientProvider client={qc}>
-                <SubmissionComposer submission={null} available />
+                <SubmissionComposer submission={null} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         draftId.current = "B"
@@ -250,7 +250,7 @@ describe("fila de fotos do envio", () => {
     it("a abertura do rascunho cria A mas a resposta se perde e outra aba troca A por B: nenhuma foto vai para B", async () => {
         render(
             <QueryClientProvider client={client()}>
-                <SubmissionComposer submission={null} available />
+                <SubmissionComposer submission={null} available open onOpenChange={() => undefined} />
             </QueryClientProvider>,
         )
         draftId.lostResponse = true

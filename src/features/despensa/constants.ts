@@ -118,6 +118,11 @@ export const PANTRY_MESSAGES = {
     deparaProductGone: "Um produto escolhido não está mais na despensa. Escolha de novo.",
     invalidBarcode: "Código inválido",
     itemGone: "Este item não está mais na despensa.",
+    composerTitle: "Adicionar à despensa",
+    fabLabel: "Adicionar à despensa",
+    fabReading: "Adicionar à despensa (lendo o envio)",
+    fabInProgress: "Adicionar à despensa (envio em andamento)",
+    emptyPantry: "Toque no botão + para fazer o primeiro envio: descreva os itens ou fotografe um produto ou a nota fiscal.",
 } as const
 
 /** Fotos além do teto do produto não foram guardadas. */

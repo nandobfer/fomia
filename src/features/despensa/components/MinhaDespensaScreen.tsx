@@ -2,16 +2,14 @@
 
 import { CadastroHeader } from "@/components/list/CadastroHeader"
 import { ErrorState } from "@/components/feedback/ErrorState"
-import { Collapse } from "@/components/motion/Collapse"
 import { PresenceSwap } from "@/components/motion/PresenceSwap"
 import { tabSwap } from "@/components/motion/presets"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePantryAgentAvailability, usePantryCategories, usePantryItems, usePantrySubmission } from "../hooks/usePantry"
 import { DeparaPanel } from "./depara/DeparaPanel"
 import { PantryList } from "./PantryList"
 import { ReviewPanel } from "./ReviewPanel"
-import { SubmissionComposer } from "./SubmissionComposer"
+import { SubmissionDock } from "./SubmissionDock"
 
 const ALL = { busca: "", categorias: [] }
 
@@ -22,15 +20,23 @@ export const DESPENSA_CONTAINER_CLASS = "mx-auto flex w-full min-w-0 max-w-3xl f
  * (`mt-auto` + `sticky bottom-0`) ficar na base também com poucos itens; com muitos, ela acompanha a rolagem.
  */
 export const REVIEW_CONTAINER_CLASS = `${DESPENSA_CONTAINER_CLASS} min-h-full`
+/**
+ * Lista: a mesma coluna com a altura útil, para o FAB (`SubmissionDock`, `mt-auto` + `sticky bottom-4`) ficar na base da
+ * tela também com a lista curta; com a lista longa, ele acompanha a rolagem.
+ */
+export const LIST_CONTAINER_CLASS = `${DESPENSA_CONTAINER_CLASS} min-h-full flex-1`
+/** Etapa (lista ou conferência): coluna com a altura útil, onde o contêiner cresce (`flex-1`). */
+export const STEP_CLASS = "flex min-h-full flex-col"
 
 /**
- * Minha despensa (mobile first): Envio → Conferência (ou depara da nota) → Lista. O envio compacto fica no topo, com a
- * lista logo abaixo; com o envio em `conferencia`, a conferência (tipo produto ou texto) ou o depara (tipo nota) ocupa a
- * tela (sem cabeçalho, envio nem lista) até salvar ou descartar.
+ * Minha despensa (mobile first): Lista → (FAB) Envio → Conferência (ou depara da nota). A tela começa pelo cabeçalho e
+ * pela lista (busca e categorias); o envio fica num modal aberto pelo FAB no canto inferior direito (FOM-12). Com o
+ * envio em `conferencia`, a conferência (tipo produto ou texto) ou o depara (tipo nota) ocupa a tela (sem cabeçalho,
+ * FAB nem lista) até salvar ou descartar.
  * A troca de etapa anima (`tabSwap`, a etapa que sai fica `inert`); dentro de cada etapa, os estados (carregando, erro,
- * conteúdo) trocam com `fadeUp`. A etapa da conferência é uma coluna com a altura útil (`min-h-full`) e o contêiner
- * cresce nela (`flex-1`), para a barra de ações continuar na base. O envio mantém a mesma chave enquanto aparece: nenhuma animação o desmonta (o texto e
- * a fila de fotos vivem nele).
+ * conteúdo) trocam com `fadeUp`. As duas etapas são colunas com a altura útil (`min-h-full`) e o contêiner cresce nelas
+ * (`flex-1`): a barra da conferência e o FAB ficam na base. O envio (texto, fila de fotos) vive no `SubmissionDock`,
+ * montado enquanto a lista aparece: fechar o modal não perde nada.
  */
 export function MinhaDespensaScreen({ userId }: { userId: string }) {
     const submission = usePantrySubmission(userId)
@@ -39,10 +45,9 @@ export function MinhaDespensaScreen({ userId }: { userId: string }) {
     const existing = usePantryItems(ALL)
     const categories = usePantryCategories()
     const reviewState = existing.isPending ? "carregando" : existing.isError ? "erro" : "conferencia"
-    const composerState = submission.isPending ? "carregando" : submission.isError && submission.data === undefined ? "erro" : "envio"
 
     return (
-        <PresenceSwap swapKey={reviewing ? "conferencia" : "lista"} variants={tabSwap} className={reviewing ? "flex min-h-full flex-col" : undefined} testId={reviewing ? "step-review" : "step-list"}>
+        <PresenceSwap swapKey={reviewing ? "conferencia" : "lista"} variants={tabSwap} className={STEP_CLASS} testId={reviewing ? "step-review" : "step-list"}>
             {reviewing && submission.data ? (
                 <div className={`${REVIEW_CONTAINER_CLASS} flex-1`} data-testid="review-screen">
                     <PresenceSwap swapKey={reviewState} className="flex flex-1 flex-col">
@@ -58,27 +63,10 @@ export function MinhaDespensaScreen({ userId }: { userId: string }) {
                     </PresenceSwap>
                 </div>
             ) : (
-                <div className={DESPENSA_CONTAINER_CLASS}>
+                <div className={LIST_CONTAINER_CLASS} data-testid="list-screen">
                     <CadastroHeader title="Minha despensa" description="O que você tem em casa. Os itens entram por um envio lido pela IA e conferido por você." />
-                    {/* Atualização em segundo plano que falhou não desmonta o envio (o texto digitado só existe nele): só avisa. */}
-                    <Collapse show={submission.isRefetchError && submission.data !== undefined} className="-mt-5 pt-5">
-                        <div role="status" className="flex flex-col gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between">
-                            <span>Não foi possível atualizar o envio. O que você digitou continua aqui.</span>
-                            <Button type="button" size="sm" variant="outline" className="h-11 md:h-8" onClick={() => void submission.refetch()}>
-                                Tentar novamente
-                            </Button>
-                        </div>
-                    </Collapse>
-                    <PresenceSwap swapKey={composerState}>
-                        {composerState === "carregando" ? (
-                            <Skeleton className="h-36 w-full" aria-label="Carregando o envio" />
-                        ) : composerState === "erro" ? (
-                            <ErrorState title="Não foi possível carregar o envio" onRetry={() => void submission.refetch()} />
-                        ) : (
-                            <SubmissionComposer submission={submission.data ?? null} available={availability.data ? availability.data.disponivel : null} stale={submission.isRefetchError} />
-                        )}
-                    </PresenceSwap>
                     <PantryList />
+                    <SubmissionDock submission={submission} available={availability.data ? availability.data.disponivel : null} />
                 </div>
             )}
         </PresenceSwap>

@@ -2,6 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useState } from "react"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { framerMotionMock } from "../helpers/framer-motion"
 import { fakeApi, fakeApiState, resetFakeApi, submissionDto, withQuery } from "../helpers/despensa-api"
@@ -16,11 +17,16 @@ const detectPhotoCodes = vi.fn(async (file: File) => (file.name === "codigo.jpg"
 vi.mock("@/features/despensa/barcode/photo-codes", () => ({ detectPhotoCodes: (file: File) => detectPhotoCodes(file) }))
 
 const { SubmissionComposer, draftHasContent } = await import("@/features/despensa/components/SubmissionComposer")
-const { draftSummary } = await import("@/features/despensa/components/ComposerCompact")
+const { ComposerCompact, COMPOSER_PHOTO_ACTIONS_CLASS, draftSummary } = await import("@/features/despensa/components/ComposerCompact")
 
 const FOTO = { id: "f1", tipo: "embalagem" as const, nome: "frente.jpg", mediaType: "image/jpeg", codigos: [], itemNota: null }
 const jpg = (name: string) => new File([new Uint8Array(4)], name, { type: "image/jpeg" })
-const renderComposer = (submission: PantrySubmissionDto | null) => render(withQuery(<SubmissionComposer submission={submission} available />))
+/** O envio com o modal aberto (o estado do modal mora no dock; aqui, um `useState`). */
+function OpenComposer({ submission }: { submission: PantrySubmissionDto | null }) {
+    const [open, setOpen] = useState(true)
+    return <SubmissionComposer submission={submission} available open={open} onOpenChange={setOpen} />
+}
+const renderComposer = (submission: PantrySubmissionDto | null) => render(withQuery(<OpenComposer submission={submission} />))
 const field = () => screen.getByLabelText("O que você comprou?") as HTMLTextAreaElement
 const readButton = () => screen.queryByRole("button", { name: /Ler com IA/ })
 
@@ -28,16 +34,20 @@ describe("Envio compacto", () => {
     beforeEach(resetFakeApi)
     afterEach(cleanup)
 
-    it("sem rascunho começa fechado: o campo de uma linha e só os botões Adicionar produto e Enviar nota, lado a lado com 44 px", () => {
+    it("sem rascunho começa fechado: o campo de uma linha e só os botões Adicionar produto e Enviar nota, um por linha na largura toda com 44 px", () => {
         renderComposer(null)
         expect(field().getAttribute("rows")).toBe("1")
         expect(readButton()).toBeNull()
         const produto = screen.getByRole("button", { name: "Adicionar produto" })
         const nota = screen.getByRole("button", { name: "Enviar nota" })
+        // Um embaixo do outro: o contêiner é uma coluna (FOM-12).
+        expect(COMPOSER_PHOTO_ACTIONS_CLASS.split(/\s+/)).toEqual(expect.arrayContaining(["flex", "flex-col"]))
+        expect(screen.getByTestId("composer-photo-actions").className).toBe(COMPOSER_PHOTO_ACTIONS_CLASS)
         for (const button of [produto, nota]) {
             expect(button.className).toContain("h-11")
             expect(button.className).toContain("w-full")
-            expect(button.parentElement!.className).toContain("flex-1")
+            expect(button.parentElement!.className.split(/\s+/)).toContain("w-full")
+            expect(button.parentElement!.parentElement).toBe(screen.getByTestId("composer-photo-actions"))
         }
         for (const old of ["Nota fiscal", "Embalagem", "Escaneador"]) expect(screen.queryByRole("button", { name: old })).toBeNull()
         expect(screen.queryByRole("link", { name: "Escaneador" })).toBeNull()
@@ -59,12 +69,12 @@ describe("Envio compacto", () => {
             await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Galeria" })).toBeNull())
         }
         expect(getUserMedia).not.toHaveBeenCalled()
-        expect(screen.queryByRole("dialog")).toBeNull()
+        // Nenhuma câmera própria: o único diálogo é o modal do envio.
+        expect(screen.getAllByRole("dialog").map((dialog) => dialog.getAttribute("aria-labelledby") && document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent)).toEqual(["Adicionar à despensa"])
     })
 
     it("um envio é de um produto ou de uma nota: com foto de produto, Enviar nota fica desabilitado com o aviso", () => {
-        renderComposer(submissionDto({ fotos: [FOTO] }))
-        fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
+        render(<ComposerCompact summary={null} disabled={false} kind="embalagem" onAdd={vi.fn()} onReject={vi.fn()} />)
         const nota = screen.getByRole("button", { name: "Enviar nota" }) as HTMLButtonElement
         expect(nota.disabled).toBe(true)
         expect((screen.getByRole("button", { name: "Adicionar produto" }) as HTMLButtonElement).disabled).toBe(false)
@@ -105,11 +115,21 @@ describe("Envio compacto", () => {
         expect(draftHasContent(submissionDto({ texto: "  " }))).toBe(false)
     })
 
-    it("Fechar recolhe sem apagar e o compacto mostra o resumo do rascunho", () => {
+    it("sem o botão Fechar interno (o X do modal fecha); as ações ficam no rodapé do painel; o compacto mostra o resumo do rascunho", () => {
         renderComposer(submissionDto({ texto: "comprei arroz", fotos: [FOTO] }))
-        fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
-        expect(readButton()).toBeNull()
-        expect(field().value).toBe("comprei arroz")
+        const dialog = screen.getByRole("dialog")
+        expect(screen.getAllByRole("button", { name: "Fechar" })).toHaveLength(1)
+        // O único "Fechar" é o X do cabeçalho do painel, fora do formulário.
+        expect(screen.getByRole("region", { name: "Adicionar à despensa" }).contains(screen.getByRole("button", { name: "Fechar" }))).toBe(false)
+        const body = screen.getByRole("region", { name: "Adicionar à despensa" }).parentElement!
+        expect(body.className).toContain("overflow-y-auto")
+        for (const name of [/Ler com IA/, "Descartar envio"]) {
+            const button = screen.getByRole("button", { name })
+            expect(dialog.contains(button)).toBe(true)
+            expect(body.contains(button)).toBe(false)
+        }
+        cleanup()
+        render(<ComposerCompact summary="Rascunho: 1 foto · texto" disabled={false} kind={null} onAdd={vi.fn()} onReject={vi.fn()} />)
         expect(screen.getByText("Rascunho: 1 foto · texto")).toBeTruthy()
         expect(draftSummary({ photos: 2, hasText: false, uploading: 1 })).toBe("Rascunho: 2 fotos · 1 foto enviando")
         expect(draftSummary({ photos: 0, hasText: false, uploading: 0 })).toBeNull()

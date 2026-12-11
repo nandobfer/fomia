@@ -28,7 +28,7 @@ interface PhotoSourceMenuProps {
 export function PhotoSourceMenu({ label, section, icon, disabled, describedBy, onAdd, onReject }: PhotoSourceMenuProps) {
     const { openGallery, openCamera, inputs } = usePhotoInputs({ label: section, mimeTypes: PANTRY_PHOTO_MIME_TYPES, maxBytes: PANTRY_PHOTO_MAX_BYTES, onAdd, onReject })
     return (
-        <div className="min-w-0 flex-1">
+        <div className="w-full min-w-0">
             <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild disabled={disabled}>
                     <Button type="button" variant="outline" className="h-11 w-full md:h-9" aria-describedby={describedBy}>

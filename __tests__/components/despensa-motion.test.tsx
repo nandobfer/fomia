@@ -45,22 +45,26 @@ describe("movimento da Minha despensa", () => {
         expect(motionPropsOf(screen.getByText("1 item"))).toMatchObject({ variants: json(textSwap) })
     })
 
-    it("envio: expandir e recolher abrem e fecham a altura (`collapse`); com movimento reduzido, trocam na hora", async () => {
+    it("envio: expandir abre a altura (`collapse`); fechar o modal sem conteúdo recolhe; com movimento reduzido, troca na hora; o FAB entra com popIn", async () => {
         renderScreen()
+        const fab = await screen.findByTestId("submission-fab")
+        expect(motionPropsOf(fab.parentElement!)).toMatchObject({ variants: json(popIn), initial: "hidden", animate: "visible" })
+        fireEvent.click(fab)
         fireEvent.focus(await screen.findByLabelText("O que você comprou?"))
         const expanded = await screen.findByTestId("composer-expanded")
         expect(motionPropsOf(expanded)).toMatchObject({ variants: json(collapse), initial: "hidden", animate: "visible", exit: "exit" })
         fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
-        await waitFor(() => expect(screen.queryByTestId("composer-expanded")).toBeNull())
-        expect(screen.getByRole("button", { name: "Enviar nota" })).toBeTruthy()
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+        fireEvent.click(screen.getByTestId("submission-fab"))
+        expect(await screen.findByRole("button", { name: "Enviar nota" })).toBeTruthy()
+        expect(screen.queryByTestId("composer-expanded")).toBeNull()
         cleanup()
 
         motion.reduced = true
         renderScreen()
+        fireEvent.click(await screen.findByTestId("submission-fab"))
         fireEvent.focus(await screen.findByLabelText("O que você comprou?"))
         expect(motionPropsOf(await screen.findByTestId("composer-expanded"))).toEqual({ initial: false })
-        fireEvent.click(screen.getByRole("button", { name: "Fechar" }))
-        expect(screen.queryByTestId("composer-expanded")).toBeNull()
     })
 
     it("etapa da conferência: tabSwap na coluna que preenche a altura", async () => {
