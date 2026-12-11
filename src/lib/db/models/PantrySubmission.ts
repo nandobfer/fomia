@@ -41,6 +41,11 @@ export interface IPantryDeparaReading {
     existenteId: string | null
     /** Ids das fotos do item lidas nesta leitura: se as fotos mudarem, o resultado deixa de valer. */
     fotos?: string[]
+    /**
+     * Identidade da leitura (a tentativa que a produziu; fica depois de ela terminar): o produto lido e o vínculo vindo
+     * dela levam este id, e uma leitura nova (mesmo das mesmas fotos) invalida os anteriores.
+     */
+    id?: string | null
 }
 
 export interface IPantrySubmission {

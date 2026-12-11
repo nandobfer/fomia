@@ -68,6 +68,9 @@ async function openDepara(linhas: DeparaLineDto[]) {
 /** Foto do produto novo do item `chave` (com os códigos lidos no aparelho). */
 const addNewProductPhoto = (chave: string, codigos: string[] = []) => submissionsService.addSubmissionPhoto(userId, photo(`${chave}.jpg`), "embalagem", ref().id, { codigos, itemNota: chave })
 
+/** Id da leitura atual do item `chave` (a que a tela conferiu). */
+const leituraOf = (chave: string) => ((submissions.docs[0]!.deparaLeituras as { chave: string; id?: string }[] | undefined) ?? []).find((row) => row.chave === chave)?.id ?? "sem-leitura"
+
 /** "Ler com IA" do produto novo do item `chave`, com a IA devolvendo `itens` (ou nada). */
 async function readNewProduct(chave: string, itens: ReviewItem[] = [review({ chave })]) {
     readPantrySubmission.mockResolvedValueOnce(itens.length ? { kind: "itens", itens } : { kind: "vazio" })
@@ -116,12 +119,12 @@ describe("depara da nota", () => {
     it("produto novo: exige foto; criado com o nome do rótulo, a capa e o nome da nota", async () => {
         const open = await openDepara([line("l1", "BISC RECH NEGRESCO", { nome: "Biscoito recheado" })])
         const novo = review({ chave: "l1", nome: "Biscoito Negresco 140 g", marca: "Nestlé" })
-        await expect(depara.concludeDepara(userId, { id: open.id, revisao: open.revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: novo } }] })).rejects.toMatchObject({ status: 400, code: "DEPARA_PHOTO_REQUIRED" })
+        await expect(depara.concludeDepara(userId, { id: open.id, revisao: open.revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: novo, leituraId: "sem-leitura" } }] })).rejects.toMatchObject({ status: 400, code: "DEPARA_PHOTO_REQUIRED" })
         await addNewProductPhoto("l1")
         await addNewProductPhoto("l1")
         await readNewProduct("l1", [novo])
         const fotos = (submissions.docs[0]!.fotos as { id: string; itemNota: string | null }[]).filter((foto) => foto.itemNota === "l1")
-        const result = await depara.concludeDepara(userId, { ...ref(), linhas: [{ chave: "l1", destino: { tipo: "novo", item: { ...novo, fotos: [fotos[1]!.id] } } }] })
+        const result = await depara.concludeDepara(userId, { ...ref(), linhas: [{ chave: "l1", destino: { tipo: "novo", item: { ...novo, fotos: [fotos[1]!.id] }, leituraId: leituraOf("l1") } }] })
         expect(result).toMatchObject({ criados: 1, vinculados: 0 })
         const created = items.docs[0]!
         expect(created).toMatchObject({ nome: "Biscoito Negresco 140 g", marca: "Nestlé", nomesNota: ["BISC RECH NEGRESCO"], quantidade: 1 })
@@ -158,9 +161,9 @@ describe("depara da nota", () => {
             await readNewProduct(chave)
         }
         const linhas = [
-            { chave: "l1", destino: { tipo: "novo" as const, item: review({ chave: "l1", codigoBarras: ARROZ }) } },
-            { chave: "l2", destino: { tipo: "novo" as const, item: review({ chave: "l2", nome: "Café Pilão", codigoBarras: "7896024900012" }) } },
-            { chave: "l3", destino: { tipo: "novo" as const, item: review({ chave: "l3", nome: "Café Pilão", codigoBarras: "7896024900012", quantidade: 2 }) } },
+            { chave: "l1", destino: { tipo: "novo" as const, item: review({ chave: "l1", codigoBarras: ARROZ }), leituraId: leituraOf("l1") } },
+            { chave: "l2", destino: { tipo: "novo" as const, item: review({ chave: "l2", nome: "Café Pilão", codigoBarras: "7896024900012" }), leituraId: leituraOf("l2") } },
+            { chave: "l3", destino: { tipo: "novo" as const, item: review({ chave: "l3", nome: "Café Pilão", codigoBarras: "7896024900012", quantidade: 2 }), leituraId: leituraOf("l3") } },
         ]
         const result = await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas })
         expect(result).toMatchObject({ vinculados: 1, criados: 1 })
@@ -190,7 +193,7 @@ describe("depara da nota", () => {
                 },
             }
         }
-        const result = await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: review({ chave: "l1", codigoBarras: ARROZ }) } }] })
+        const result = await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: review({ chave: "l1", codigoBarras: ARROZ }), leituraId: leituraOf("l1") } }] })
         items.find = find
         expect(result).toMatchObject({ vinculados: 1, criados: 0 })
         expect(items.docs).toHaveLength(1)
@@ -216,7 +219,7 @@ describe("depara da nota", () => {
         await readNewProduct("l1", [review({ chave: "l1", nome: "Arroz Tio João", marca: "Tio João", validade: "2027-05-31" })])
         expect((await submissionsService.getOpenSubmission(userId))!.deparaLeituras[0]).toMatchObject({ existenteId: String(arroz._id) })
         const foto = (submissions.docs[0]!.fotos as { id: string; key: string; itemNota: string | null }[]).find((row) => row.itemNota === "l1")!
-        await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(arroz._id), quantidade: 1, leitura: true } }] })
+        await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(arroz._id), quantidade: 1, leituraId: leituraOf("l1") } }] })
         const saved = items.docs[0]!
         expect(saved).toMatchObject({ nome: "Arroz Tio João", marca: "Tio João", validade: "2027-05-31", quantidade: 3, codigoBarras: ARROZ, nomesNota: ["ARROZ TJ 5KG"] })
         const fotos = saved.fotos as { id: string; key: string; capa: boolean }[]
@@ -232,16 +235,45 @@ describe("depara da nota", () => {
         await addNewProductPhoto("l1")
         await readNewProduct("l1", [review({ chave: "l1", nome: "Café Pilão" })])
         expect((await submissionsService.getOpenSubmission(userId))!.deparaLeituras[0]).toMatchObject({ status: "pronto" })
+        const antiga = leituraOf("l1")
         const errada = (submissions.docs[0]!.fotos as { id: string; itemNota: string | null }[]).find((row) => row.itemNota === "l1")!
         await submissionsService.removeSubmissionPhoto(userId, errada.id)
         await addNewProductPhoto("l1")
         expect((await submissionsService.getOpenSubmission(userId))!.deparaLeituras).toEqual([])
         const item = review({ chave: "l1", nome: "Café Pilão" })
-        await expect(depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item } }] })).rejects.toMatchObject({ status: 409, code: "DEPARA_READING_STALE" })
+        await expect(depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item, leituraId: antiga } }] })).rejects.toMatchObject({ status: 409, code: "DEPARA_READING_STALE" })
         expect(items.docs).toHaveLength(0)
         await readNewProduct("l1", [review({ chave: "l1", nome: "Chá Matte" })])
-        await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: review({ chave: "l1", nome: "Chá Matte" }) } }] })
+        await depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: review({ chave: "l1", nome: "Chá Matte" }), leituraId: leituraOf("l1") } }] })
         expect(items.docs[0]).toMatchObject({ nome: "Chá Matte" })
+    })
+
+    it("leitura refeita (mesmas fotos, outra aba): o produto conferido da leitura antiga é recusado (409)", async () => {
+        const open = await openDepara([line("l1", "CAFE")])
+        await addNewProductPhoto("l1")
+        await readNewProduct("l1", [review({ chave: "l1", nome: "Café Pilão" })])
+        const antiga = leituraOf("l1")
+        await readNewProduct("l1", [review({ chave: "l1", nome: "Chá Matte" })])
+        expect(leituraOf("l1")).not.toBe(antiga)
+        await expect(depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "novo", item: review({ chave: "l1", nome: "Café Pilão" }), leituraId: antiga } }] })).rejects.toMatchObject({ status: 409, code: "DEPARA_READING_STALE" })
+        expect(items.docs).toHaveLength(0)
+    })
+
+    it("vínculo da leitura só vai para o produto que ela identificou, e só se ele ainda tiver o código lido", async () => {
+        const cafe = seedItem({ nome: "Café", nomeNormalizado: "cafe", codigoBarras: "7896024900012" })
+        const arroz = seedItem({ codigoBarras: ARROZ })
+        const open = await openDepara([line("l1", "CAFE PILAO")])
+        await addNewProductPhoto("l1", ["7896024900012"])
+        await readNewProduct("l1", [review({ chave: "l1", nome: "Café Pilão" })])
+        const leituraId = leituraOf("l1")
+        await expect(depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(arroz._id), quantidade: 1, leituraId } }] })).rejects.toMatchObject({ status: 409, code: "DEPARA_READING_MISMATCH" })
+        // O café trocou de código no meio: o rótulo lido não é mais dele.
+        items.docs.find((doc) => String(doc._id) === String(cafe._id))!.codigoBarras = "7891000100110"
+        await expect(depara.concludeDepara(userId, { id: open.id, revisao: ref().revisao, linhas: [{ chave: "l1", destino: { tipo: "existente", id: String(cafe._id), quantidade: 1, leituraId } }] })).rejects.toMatchObject({ status: 409, code: "DEPARA_READING_MISMATCH" })
+        expect(items.docs.map((doc) => [doc.nome, doc.quantidade])).toEqual([
+            ["Café", 2],
+            ["Arroz", 2],
+        ])
     })
 
     it("o teto de 8 fotos do item vale também na escrita: foto que chega com o item já cheio é recusada e apagada", async () => {
@@ -268,11 +300,11 @@ describe("depara da nota", () => {
             await addNewProductPhoto("l1")
             readPantrySubmission.mockResolvedValueOnce({ kind: "itens", itens: [review({ nome: "Leite Condensado Moça 395 g", quantidade: 1, embalagem: "lata" })] })
             const dto = await depara.startDeparaReading(userId, { ...ref(), chave: "l1" })
-            expect(dto.deparaLeituras).toEqual([{ chave: "l1", status: "processando", item: null, existenteId: null, fotos: [] }])
+            expect(dto.deparaLeituras).toEqual([{ chave: "l1", status: "processando", item: null, existenteId: null, fotos: [], id: expect.any(String) }])
             await runTasks()
             expect(readPantrySubmission).toHaveBeenCalledWith(expect.objectContaining({ modo: "produto", descricaoNota: "LEITE COND MOCA", fotos: [expect.objectContaining({ tipo: "embalagem" })] }))
             const open = (await submissionsService.getOpenSubmission(userId))!
-            expect(open.deparaLeituras).toEqual([{ chave: "l1", status: "pronto", existenteId: null, fotos: [open.fotos.find((foto) => foto.itemNota === "l1")!.id], item: expect.objectContaining({ chave: "l1", nome: "Leite Condensado Moça 395 g", quantidade: 3 }) }])
+            expect(open.deparaLeituras).toEqual([{ chave: "l1", status: "pronto", existenteId: null, id: dto.deparaLeituras[0]!.id, fotos: [open.fotos.find((foto) => foto.itemNota === "l1")!.id], item: expect.objectContaining({ chave: "l1", nome: "Leite Condensado Moça 395 g", quantidade: 3 }) }])
             expect(publishUserEvent).toHaveBeenCalledWith(userId, "despensa-envio-atualizado", { id: open.id, status: "conferencia" })
         })
 

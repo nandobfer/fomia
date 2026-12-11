@@ -128,12 +128,12 @@ describe("Depara da nota", () => {
         const upload = fakeApiState.calls.find((call) => call.url === "/despensa/envio/fotos")!.body as FormData
         expect([upload.get("tipo"), upload.get("envioId"), upload.get("itemNota")]).toEqual(["embalagem", "s1", "l2"])
 
-        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null, fotos: [] }] }
+        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null, fotos: [], id: "r-nova" }] }
         fireEvent.click(within(novo).getByRole("button", { name: /Ler com IA/ }))
         expect(await within(novo).findByText("Lendo o produto…")).toBeTruthy()
         expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/ler")!.body).toEqual({ id: "s1", revisao: 4, chave: "l2" })
 
-        fakeApiState.submission = { ...comFoto, revisao: 6, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], item: reviewItem({ chave: "l2", nome: "Sabonete Líquido Ypê 500 ml", embalagem: "frasco", conteudoValor: 500, conteudoUnidade: "ml", fotos: ["p1"] }) }] }
+        fakeApiState.submission = { ...comFoto, revisao: 6, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], id: "r-nova", item: reviewItem({ chave: "l2", nome: "Sabonete Líquido Ypê 500 ml", embalagem: "frasco", conteudoValor: 500, conteudoUnidade: "ml", fotos: ["p1"] }) }] }
         await refreshSubmission()
         const edit = await within(novo).findByRole("button", { name: /Conferir produto/ })
         expect(within(novo).getByText("Sabonete Líquido Ypê 500 ml")).toBeTruthy()
@@ -148,7 +148,7 @@ describe("Depara da nota", () => {
         fireEvent.click(concluir())
         await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/concluir")).toBeTruthy())
         const body = fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/concluir")!.body as { linhas: { chave: string; destino: { tipo: string; item?: { nome: string } } }[] }
-        expect(body.linhas[1]).toMatchObject({ chave: "l2", destino: { tipo: "novo", item: { nome: "Sabonete Líquido Ypê 500 ml", embalagem: "frasco" } } })
+        expect(body.linhas[1]).toMatchObject({ chave: "l2", destino: { tipo: "novo", leituraId: "r-nova", item: { nome: "Sabonete Líquido Ypê 500 ml", embalagem: "frasco" } } })
     })
 
     it("o código lido de um produto já cadastrado vira vínculo, com o aviso", async () => {
@@ -158,10 +158,10 @@ describe("Depara da nota", () => {
         renderScreen()
         await screen.findByTestId("depara-panel")
         fireEvent.click(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: "Criar produto novo" }))
-        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 4, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null, fotos: [] }] }
+        fakeApiState.deparaReadResponse = { ...comFoto, revisao: 4, deparaLeituras: [{ chave: "l2", status: "processando", item: null, existenteId: null, fotos: [], id: "r-nova" }] }
         fireEvent.click(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: /Ler com IA/ }))
         await within(card("SAB LIQ YPE 500ML")).findByText("Lendo o produto…")
-        fakeApiState.submission = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: "cafe", fotos: ["p1"], item: reviewItem({ chave: "l2", nome: "Café" }) }] }
+        fakeApiState.submission = { ...comFoto, revisao: 5, deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: "cafe", fotos: ["p1"], id: "r-nova", item: reviewItem({ chave: "l2", nome: "Café" }) }] }
         await refreshSubmission()
         expect(await within(card("SAB LIQ YPE 500ML")).findByText("Já está na despensa: vinculado a Café Pilão")).toBeTruthy()
         expect(within(card("SAB LIQ YPE 500ML")).getByRole("button", { name: "Produto de SAB LIQ YPE 500ML: Café Pilão" })).toBeTruthy()
@@ -171,13 +171,13 @@ describe("Depara da nota", () => {
         fireEvent.click(concluir())
         await waitFor(() => expect(fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/concluir")).toBeTruthy())
         const body = fakeApiState.calls.find((call) => call.url === "/despensa/envio/depara/concluir")!.body as { linhas: { chave: string; destino: unknown }[] }
-        expect(body.linhas[1]).toEqual({ chave: "l2", destino: { tipo: "existente", id: "cafe", quantidade: 1, leitura: true } })
+        expect(body.linhas[1]).toEqual({ chave: "l2", destino: { tipo: "existente", id: "cafe", quantidade: 1, leituraId: "r-nova" } })
     })
 
     it("fotos trocadas depois da leitura: o resultado deixa de valer, volta o Ler com IA e Concluir bloqueia", async () => {
         const foto = { id: "p1", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg", codigos: [], itemNota: "l2" }
-        const lido = deparaSubmission({ fotos: [...deparaSubmission().fotos, foto], deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], item: reviewItem({ chave: "l2", nome: "Café Pilão", fotos: ["p1"] }) }] })
-        window.localStorage.setItem("fomia:despensa:depara:s1", JSON.stringify({ l2: { tipo: "novo", aguardando: false, draft: reviewItem({ chave: "l2", nome: "Café Pilão" }) } }))
+        const lido = deparaSubmission({ fotos: [...deparaSubmission().fotos, foto], deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], id: "r-cafe", item: reviewItem({ chave: "l2", nome: "Café Pilão", fotos: ["p1"] }) }] })
+        window.localStorage.setItem("fomia:despensa:depara:s1", JSON.stringify({ l2: { tipo: "novo", aguardando: false, draft: reviewItem({ chave: "l2", nome: "Café Pilão" }), leituraId: "r-cafe" } }))
         fakeApiState.submission = lido
         renderScreen()
         await screen.findByTestId("depara-panel")
@@ -188,7 +188,24 @@ describe("Depara da nota", () => {
         const novo = within(card("SAB LIQ YPE 500ML")).getByTestId("depara-new-product")
         expect(await within(novo).findByRole("button", { name: /Ler com IA/ })).toBeTruthy()
         expect(within(novo).queryByText("Café Pilão")).toBeNull()
-        expect(within(card("SAB LIQ YPE 500ML")).getByText("As fotos deste produto mudaram. Leia com IA de novo antes de concluir.")).toBeTruthy()
+        expect(within(card("SAB LIQ YPE 500ML")).getByText("A leitura deste produto mudou (fotos trocadas ou lida de novo). Leia com IA de novo antes de concluir.")).toBeTruthy()
+        expect(concluir().disabled).toBe(true)
+    })
+
+    it("leitura refeita em outra aba (mesmas fotos), vista direto no estado final: o rascunho antigo deixa de valer", async () => {
+        const foto = { id: "p1", tipo: "embalagem" as const, nome: "cafe.jpg", mediaType: "image/jpeg", codigos: [], itemNota: "l2" }
+        const antigo = deparaSubmission({ fotos: [...deparaSubmission().fotos, foto], deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], id: "r-cafe", item: reviewItem({ chave: "l2", nome: "Café Pilão", fotos: ["p1"] }) }] })
+        window.localStorage.setItem("fomia:despensa:depara:s1", JSON.stringify({ l2: { tipo: "novo", aguardando: false, draft: reviewItem({ chave: "l2", nome: "Café Pilão" }), leituraId: "r-cafe" } }))
+        fakeApiState.submission = antigo
+        renderScreen()
+        await screen.findByTestId("depara-panel")
+        expect(within(card("SAB LIQ YPE 500ML")).getByText("Café Pilão")).toBeTruthy()
+        // A outra aba trocou a foto e já leu o produto certo: as fotos "atuais" batem com a leitura nova, mas o id não.
+        fakeApiState.submission = { ...antigo, revisao: 9, fotos: [...deparaSubmission().fotos, { ...foto, id: "p1" }], deparaLeituras: [{ chave: "l2", status: "pronto", existenteId: null, fotos: ["p1"], id: "r-cha", item: reviewItem({ chave: "l2", nome: "Chá Matte", fotos: ["p1"] }) }] }
+        await refreshSubmission()
+        const novo = within(card("SAB LIQ YPE 500ML")).getByTestId("depara-new-product")
+        expect(await within(novo).findByRole("button", { name: /Ler com IA/ })).toBeTruthy()
+        expect(within(novo).queryByText("Café Pilão")).toBeNull()
         expect(concluir().disabled).toBe(true)
     })
 

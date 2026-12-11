@@ -168,7 +168,7 @@ export function DeparaPanel({ submission, existing, categories }: DeparaPanelPro
                 nomeNota={editingLine?.descricao ?? null}
                 removeLabel="Desfazer produto novo"
                 disabled={busy}
-                onChange={(next) => editing && change(editing, { tipo: "novo", aguardando: false, draft: next })}
+                onChange={(next) => editing && change(editing, { tipo: "novo", aguardando: false, draft: next, leituraId: editingChoice?.tipo === "novo" ? (editingChoice.leituraId ?? null) : null })}
                 onRemove={() => {
                     if (editing) change(editing, { tipo: "vazio" })
                     setEditing(null)

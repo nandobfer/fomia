@@ -32,8 +32,9 @@ describe("produto gravado direto", () => {
         expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas.")
     })
 
-    it("sem Pusher, a leitura do produto que some sem salvar nem cancelar vira 'Envio concluído na despensa.'", async () => {
+    it("sem Pusher, a leitura do produto que some com a confirmação (produto fora da lista) vira 'Envio concluído na despensa.'", async () => {
         fakeApiState.submission = submissionDto({ status: "processando", modo: "produto" })
+        fakeApiState.saveReceipt = { id: "s1", status: "gravado", itemId: "fora-da-lista", embalagens: 1, fotosDescartadas: 0 }
         const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
         const { result } = renderHook(() => usePantrySubmission("u1"), { wrapper: ({ children }) => withQuery(children, client) })
         await waitFor(() => expect(result.current.data?.status).toBe("processando"))
@@ -57,6 +58,32 @@ describe("produto gravado direto", () => {
         await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Arroz Tio João: +1 pacote na despensa"))
         expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas.")
         expect(fakeApiState.calls).toContainEqual({ method: "get", url: "/despensa/envio/gravado", body: { id: "s3" } })
+    })
+
+    it("outra aba abre um rascunho antes da próxima consulta: a confirmação do envio gravado ainda é lida e avisa", async () => {
+        const arroz = pantryItem({ id: "arroz", nome: "Arroz Tio João", embalagem: "pacote" })
+        fakeApiState.items = [arroz]
+        fakeApiState.submission = submissionDto({ id: "s5", status: "processando", modo: "produto" })
+        fakeApiState.saveReceipt = { id: "s5", status: "gravado", itemId: "arroz", embalagens: 1, fotosDescartadas: 1 }
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        client.setQueryData(pantryKeys.items({ busca: "", categorias: [] }), [arroz])
+        const { result } = renderHook(() => usePantrySubmission("u1"), { wrapper: ({ children }) => withQuery(children, client) })
+        await waitFor(() => expect(result.current.data?.status).toBe("processando"))
+        fakeApiState.submission = submissionDto({ id: "s6", status: "rascunho", revisao: 0 })
+        await result.current.refetch()
+        await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Arroz Tio João já tem 12 fotos; as novas não foram guardadas."))
+        expect(fakeApiState.calls).toContainEqual({ method: "get", url: "/despensa/envio/gravado", body: { id: "s5" } })
+    })
+
+    it("envio de produto que some sem confirmação (cancelado em outra aba): nada é anunciado", async () => {
+        fakeApiState.submission = submissionDto({ id: "s7", status: "processando", modo: "produto" })
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        const { result } = renderHook(() => usePantrySubmission("u1"), { wrapper: ({ children }) => withQuery(children, client) })
+        await waitFor(() => expect(result.current.data?.status).toBe("processando"))
+        fakeApiState.submission = null
+        await result.current.refetch()
+        await waitFor(() => expect(fakeApiState.calls.some((call) => call.url === "/despensa/envio/gravado")).toBe(true))
+        expect(toast.success).not.toHaveBeenCalled()
     })
 
     it("sem o produto na lista, o aviso das fotos de fora sai genérico", async () => {

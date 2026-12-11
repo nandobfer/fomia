@@ -68,6 +68,8 @@ export interface DeparaReadingDto {
     existenteId: string | null
     /** Ids das fotos lidas: o resultado só vale enquanto as fotos do item forem essas. */
     fotos: string[]
+    /** Identidade desta leitura: o produto lido (ou o vínculo vindo dela) só vale com este mesmo id. */
+    id: string | null
 }
 
 export interface PantrySubmissionDto {

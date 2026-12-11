@@ -159,10 +159,11 @@ export type DeparaReadInput = z.infer<typeof deparaReadSchema>
 
 /** Decisão de um item da nota ao concluir o depara. */
 export const deparaDestinationSchema = z.discriminatedUnion("tipo", [
-    // `leitura`: o vínculo veio da leitura das fotos do produto (código já cadastrado): o servidor aplica o rótulo lido e
-    // guarda as fotos, como faria no produto novo.
-    z.object({ tipo: z.literal("existente"), id: z.string().min(1).max(64), quantidade: z.number().finite().positive("Informe uma quantidade maior que zero"), leitura: z.boolean().optional() }),
-    z.object({ tipo: z.literal("novo"), item: reviewItemSchema }),
+    // `leituraId`: o vínculo veio da leitura das fotos do produto (código já cadastrado), identificada pelo id: o servidor
+    // aplica o rótulo lido e guarda as fotos, como faria no produto novo, só se essa leitura ainda for a atual.
+    z.object({ tipo: z.literal("existente"), id: z.string().min(1).max(64), quantidade: z.number().finite().positive("Informe uma quantidade maior que zero"), leituraId: z.string().min(1).max(64).optional() }),
+    // `leituraId`: a leitura de que o produto conferido saiu; só vale se ainda for a leitura atual do item.
+    z.object({ tipo: z.literal("novo"), item: reviewItemSchema, leituraId: z.string().min(1).max(64) }),
     z.object({ tipo: z.literal("ignorar") }),
 ])
 export type DeparaDestination = z.infer<typeof deparaDestinationSchema>

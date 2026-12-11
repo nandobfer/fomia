@@ -45,15 +45,19 @@ async function loadShown(userId: string, ref: { id: string; revisao: number }): 
 
 const photosOfLine = (doc: IPantrySubmission, chave: string) => doc.fotos.filter((foto) => foto.itemNota === chave)
 
-/** A leitura pronta do item, só se foi feita sobre as fotos atuais dele (outra foto ou uma removida a invalidam). */
-function currentReading(dto: PantrySubmissionDto, doc: IPantrySubmission, chave: string): DeparaReadingDto | null {
+/**
+ * A leitura pronta do item, só se for a leitura `leituraId` (a que a tela conferiu; outra leitura, mesmo das mesmas
+ * fotos, a invalida) e se foi feita sobre as fotos atuais dele (outra foto ou uma removida a invalidam).
+ */
+function currentReading(dto: PantrySubmissionDto, doc: IPantrySubmission, chave: string, leituraId: string | undefined): DeparaReadingDto | null {
     const reading = dto.deparaLeituras.find((row) => row.chave === chave && row.status === "pronto")
-    if (!reading?.item) return null
+    if (!reading?.item || !leituraId || reading.id !== leituraId) return null
     const ids = photosOfLine(doc, chave).map((foto) => foto.id)
     const lidas = new Set(reading.fotos)
     return lidas.size === ids.length && ids.every((id) => lidas.has(id)) ? reading : null
 }
 const readingStale = () => new DomainError(409, PANTRY_MESSAGES.deparaReadingStale, "DEPARA_READING_STALE")
+const readingMismatch = () => new DomainError(409, PANTRY_MESSAGES.deparaReadingMismatch, "DEPARA_READING_MISMATCH")
 const withReading = (doc: IPantrySubmission, reading: IPantryDeparaReading) => [...(doc.deparaLeituras ?? []).filter((row) => row.chave !== reading.chave), reading]
 
 /** Pede a leitura do produto novo de um item da nota (202): precisa de ao menos uma foto do item. */
@@ -66,7 +70,7 @@ export async function startDeparaReading(userId: string, input: DeparaReadInput,
     const { settings } = await loadPantryAgentSettings()
     if (!(await pantryAgentAvailability(settings)).available) throw new DomainError(409, PANTRY_MESSAGES.agentUnavailable, "PANTRY_AGENT_UNAVAILABLE")
     const tentativa = randomUUID()
-    const reading: IPantryDeparaReading = { chave: input.chave, status: "processando", tentativa, processandoDesde: now, item: null, existenteId: null, fotos: [] }
+    const reading: IPantryDeparaReading = { chave: input.chave, status: "processando", tentativa, processandoDesde: now, item: null, existenteId: null, fotos: [], id: tentativa }
     const updated = await PantrySubmission.findOneAndUpdate({ _id: doc._id, userId: oid(userId), revisao: input.revisao, status: "conferencia" }, { $set: { deparaLeituras: withReading(doc, reading) }, $inc: { revisao: 1 } }, { new: true }).lean<IPantrySubmission>()
     if (!updated) throw submissionChanged()
     runAfterResponse("despensa-ler-produto-da-nota", () => processDeparaReading(userId, String(doc._id), input.chave, tentativa))
@@ -92,7 +96,7 @@ export async function processDeparaReading(userId: string, submissionId: string,
         : { kind: "erro", motivo: "Agente indisponível" }
     // As fotos lidas ficam na leitura: se as fotos do item mudarem depois, o resultado deixa de valer (concluir recusa).
     const fotosLidas = fotos.map((foto) => foto.id)
-    const closed = { chave, tentativa: null, processandoDesde: null, fotos: fotosLidas }
+    const closed = { chave, tentativa: null, processandoDesde: null, fotos: fotosLidas, id: tentativa }
     let next: IPantryDeparaReading
     const reading = linha ? combineProductReading({ codigosDasFotos: fotos.map((foto) => foto.codigos ?? []), itens: result.kind === "itens" ? result.itens : [], fotos: fotosLidas, newKey: () => randomUUID() }) : null
     // Nenhuma leitura bloqueia a outra: com a IA falhando, o código lido no aparelho ainda vale; sem código, erro.
@@ -133,10 +137,13 @@ export async function concludeDepara(userId: string, input: ConcludeDeparaInput)
     if (decisions.size !== linhas.length) throw new DomainError(400, PANTRY_MESSAGES.deparaIncomplete, "DEPARA_INCOMPLETE")
     for (const linha of linhas) {
         const destino = decisions.get(linha.chave)
-        const fromReading = destino?.tipo === "novo" || (destino?.tipo === "existente" && destino.leitura === true)
         if (destino?.tipo === "novo" && !photosOfLine(doc, linha.chave).length) throw new DomainError(400, PANTRY_MESSAGES.deparaPhotoRequired, "DEPARA_PHOTO_REQUIRED")
-        // O produto novo (ou o vínculo vindo da leitura) só vale lido das fotos atuais: senão o rótulo é de outra foto.
-        if (fromReading && !currentReading(dto, doc, linha.chave)) throw readingStale()
+        // O produto novo (ou o vínculo vindo da leitura) só vale da leitura atual, feita das fotos atuais: senão o rótulo
+        // é de outra foto ou de uma leitura substituída (por exemplo, em outra aba).
+        const leituraId = destino?.tipo === "novo" || destino?.tipo === "existente" ? destino.leituraId : undefined
+        if ((destino?.tipo === "novo" || leituraId) && !currentReading(dto, doc, linha.chave, leituraId)) throw readingStale()
+        // O vínculo da leitura só vai para o produto que ela identificou pelo código (nunca para outro escolhido).
+        if (destino?.tipo === "existente" && leituraId && currentReading(dto, doc, linha.chave, leituraId)?.existenteId !== destino.id) throw readingMismatch()
     }
     const photos = new Map(doc.fotos.filter((foto) => foto.itemNota).map((foto) => [foto.id, foto]))
     const envioKeys = doc.fotos.map((foto) => foto.key)
@@ -168,7 +175,9 @@ export async function concludeDepara(userId: string, input: ConcludeDeparaInput)
                     if (!target) throw new DomainError(404, PANTRY_MESSAGES.deparaProductGone, "PRODUCT_NOT_FOUND")
                     // Vínculo vindo da leitura das fotos (código já cadastrado): o rótulo lido e as fotos entram, pela mesma
                     // regra do produto novo cujo código já existe. Escolhido no seletor: só soma e guarda o nome da nota.
-                    const leitura = destino.leitura ? currentReading(dto, doc, linha.chave)?.item : null
+                    const leitura = destino.leituraId ? currentReading(dto, doc, linha.chave, destino.leituraId)?.item : null
+                    // O produto precisa continuar com o código lido (trocado no meio: o rótulo seria de outro produto).
+                    if (leitura && (!normalizeBarcode(target.codigoBarras) || normalizeBarcode(target.codigoBarras) !== normalizeBarcode(leitura.codigoBarras))) throw readingMismatch()
                     const lineIds = photosOfLine(doc, linha.chave).map((foto) => foto.id)
                     const novas = leitura ? submissionPhotosOf([...new Set([...leitura.fotos.filter((id) => lineIds.includes(id)), ...lineIds])], photos) : []
                     applyTo(target, { entrada: quantityOnly(linha.item, destino.quantidade), rotulo: leitura ?? null, fotos: novas, nomeNota: linha.descricao })

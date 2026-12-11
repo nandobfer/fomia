@@ -14,11 +14,14 @@ export type DeparaDraft = Omit<ReviewItem, "quantidade"> & { quantidade: number 
 
 export type DeparaChoice =
     | { tipo: "vazio" }
-    /** `leitura`: vinculado pela leitura das fotos (código já cadastrado); o rótulo e as fotos lidos vão junto. */
-    | { tipo: "existente"; id: string; quantidade: number | null; leitura?: boolean }
+    /** `leituraId`: vinculado pela leitura das fotos (código já cadastrado); o rótulo e as fotos dessa leitura vão junto. */
+    | { tipo: "existente"; id: string; quantidade: number | null; leituraId?: string }
     | { tipo: "ignorar"; antes: DeparaChoice | null }
-    /** `aguardando`: pediu "Ler com IA" e espera o resultado; `draft`: o produto lido, conferido pela pessoa. */
-    | { tipo: "novo"; aguardando: boolean; draft: DeparaDraft | null }
+    /**
+     * `aguardando`: pediu "Ler com IA" e espera o resultado; `draft`: o produto lido, conferido pela pessoa;
+     * `leituraId`: a leitura de que o `draft` saiu (outra leitura do item o invalida).
+     */
+    | { tipo: "novo"; aguardando: boolean; draft: DeparaDraft | null; leituraId?: string | null }
 
 export type DeparaChoices = Record<string, DeparaChoice>
 
@@ -57,7 +60,7 @@ export function isDecided(choice: DeparaChoice | undefined, existentes: Readonly
     if (!choice) return false
     if (choice.tipo === "ignorar") return true
     if (choice.tipo === "existente") return existentes.has(choice.id) && choice.quantidade !== null && choice.quantidade > 0
-    if (choice.tipo === "novo") return temFoto && draftItem(choice.draft) !== null
+    if (choice.tipo === "novo") return temFoto && Boolean(choice.leituraId) && draftItem(choice.draft) !== null
     return false
 }
 
@@ -73,8 +76,8 @@ export function deparaPayload(linhas: readonly DeparaLineDto[], choices: DeparaC
         const choice = choices[linha.chave]
         if (!isDecided(choice, existentes, (fotosPorItem.get(linha.chave) ?? 0) > 0)) return null
         if (choice!.tipo === "ignorar") out.push({ chave: linha.chave, destino: { tipo: "ignorar" } })
-        else if (choice!.tipo === "existente") out.push({ chave: linha.chave, destino: { tipo: "existente", id: choice!.id, quantidade: choice!.quantidade!, ...(choice!.leitura ? { leitura: true } : {}) } })
-        else if (choice!.tipo === "novo") out.push({ chave: linha.chave, destino: { tipo: "novo", item: draftItem(choice!.draft)! } })
+        else if (choice!.tipo === "existente") out.push({ chave: linha.chave, destino: { tipo: "existente", id: choice!.id, quantidade: choice!.quantidade!, ...(choice!.leituraId ? { leituraId: choice!.leituraId } : {}) } })
+        else if (choice!.tipo === "novo") out.push({ chave: linha.chave, destino: { tipo: "novo", item: draftItem(choice!.draft)!, leituraId: choice!.leituraId! } })
     }
     return out
 }
@@ -103,9 +106,10 @@ export function readingMatchesPhotos(reading: Pick<DeparaReadingDto, "fotos"> | 
 
 /**
  * Leituras pedidas que terminaram: o produto lido vira o produto novo (para conferir) e um código que já é de um
- * produto da despensa vira vínculo (com o rótulo e as fotos lidos), com o aviso. Resultado de uma leitura cujas fotos
- * mudaram depois (outra foto, uma removida) deixa de valer: o item volta a "Ler com IA". `null` quando nada mudou (a
- * tela aplica durante o render, sem efeito).
+ * produto da despensa vira vínculo (com o rótulo e as fotos lidos), com o aviso. O produto lido e o vínculo guardam o
+ * id da leitura: se a leitura atual do item for outra (lida de novo, inclusive em outra aba, mesmo das mesmas fotos) ou
+ * as fotos mudaram depois, o resultado deixa de valer e o item volta a "Ler com IA". `null` quando nada mudou (a tela
+ * aplica durante o render, sem efeito).
  */
 export function resolveDeparaReadings(linhas: readonly DeparaLineDto[], choices: DeparaChoices, leituras: readonly DeparaReadingDto[], produtos: readonly Pick<PantryItemDto, "id" | "nome">[], fotosPorItem: ReadonlyMap<string, readonly string[]> = new Map()): { choices: DeparaChoices; notices: Record<string, string>; cleared: string[] } | null {
     const updates: DeparaChoices = {}
@@ -114,9 +118,9 @@ export function resolveDeparaReadings(linhas: readonly DeparaLineDto[], choices:
     for (const linha of linhas) {
         const choice = choices[linha.chave]
         const reading = leituras.find((row) => row.chave === linha.chave)
-        const fromReading = (choice?.tipo === "novo" && !choice.aguardando && choice.draft !== null) || (choice?.tipo === "existente" && choice.leitura === true)
-        if (fromReading) {
-            if (reading?.status !== "pronto" || !readingMatchesPhotos(reading, fotosPorItem.get(linha.chave) ?? [])) {
+        const leituraId = choice?.tipo === "novo" && !choice.aguardando && choice.draft !== null ? (choice.leituraId ?? null) : choice?.tipo === "existente" && choice.leituraId ? choice.leituraId : undefined
+        if (leituraId !== undefined) {
+            if (reading?.status !== "pronto" || !leituraId || reading.id !== leituraId || !readingMatchesPhotos(reading, fotosPorItem.get(linha.chave) ?? [])) {
                 updates[linha.chave] = { tipo: "novo", aguardando: false, draft: null }
                 cleared.push(linha.chave)
             }
@@ -126,9 +130,9 @@ export function resolveDeparaReadings(linhas: readonly DeparaLineDto[], choices:
         if (!reading || reading.status === "processando") continue
         const existente = reading.existenteId ? produtos.find((item) => item.id === reading.existenteId) : undefined
         if (reading.status === "pronto" && existente) {
-            updates[linha.chave] = { tipo: "existente", id: existente.id, quantidade: linha.item.quantidade, leitura: true }
+            updates[linha.chave] = { tipo: "existente", id: existente.id, quantidade: linha.item.quantidade, ...(reading.id ? { leituraId: reading.id } : {}) }
             notices[linha.chave] = `Já está na despensa: vinculado a ${existente.nome}`
-        } else updates[linha.chave] = { tipo: "novo", aguardando: false, draft: reading.status === "pronto" && reading.item ? { ...reading.item } : null }
+        } else updates[linha.chave] = { tipo: "novo", aguardando: false, draft: reading.status === "pronto" && reading.item ? { ...reading.item } : null, leituraId: reading.status === "pronto" ? reading.id : null }
     }
     return Object.keys(updates).length ? { choices: { ...choices, ...updates }, notices, cleared } : null
 }

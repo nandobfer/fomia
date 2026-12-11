@@ -314,9 +314,10 @@ código novo ou códigos divergentes) → **conferência** de 1 produto novo.
 - a tela avisa "<nome>: +1 <embalagem> na despensa" (com o item relido) e, com fotos de fora, "<nome> já tem 12 fotos;
   as novas não foram guardadas." (sem o produto na lista, o genérico "N fotos não foram guardadas: o produto já tem 12
   fotos."). A gravação também deixa uma **confirmação consultável** (`pantry_save_receipts`, na mesma transação, some
-  em 1 dia pelo índice TTL): sem Pusher, a consulta vê que o envio de produto em leitura sumiu, lê
-  `GET /api/despensa/envio/gravado?id=<envio>` e dá os mesmos avisos; sem a confirmação, "Envio concluído na
-  despensa.".
+  em 1 dia pelo índice TTL): sem Pusher, quando a consulta deixa de devolver o envio de produto em leitura (nenhum
+  envio, ou outro rascunho aberto por outra aba), lê `GET /api/despensa/envio/gravado?id=<envio>` e dá os mesmos
+  avisos ("Envio concluído na despensa." quando o produto não está na lista). Sem confirmação (cancelado ou
+  descartado), nada é anunciado.
 
 ## Depara da nota (FOM-10)
 
@@ -326,10 +327,13 @@ embalagens, conteúdo). O resultado vai para `linhasNota[]` (`{ chave, descricao
 valor, item }`) com o envio em `conferencia` e `modo: nota`. A nota continua a **fonte de verdade** da quantidade.
 
 - **Sugestão** (`suggestDeparaTarget`, pura), o PRIMEIRO produto mais parecido, nesta ordem:
-  1. **código igual** (o da linha ou o que a IA leu) ao `codigoBarras` do produto. **GTIN divergente afasta**: com um
-     GTIN confiável na linha (dígito verificador certo) e outro GTIN no produto, ele não é sugerido nem pelo nome da
-     nota nem pelo nome (o mesmo leite em 500 ml e 1 L). Código interno do varejista (sem formato de GTIN) não conta;
-     a escolha manual no seletor continua livre;
+  1. **código igual** ao `codigoBarras` do produto. Os códigos da linha (o impresso na nota e o que a IA leu) são
+     separados em GTIN confiável (dígito verificador certo) e código interno. Se os dois campos trazem **GTINs válidos
+     e diferentes** (ex.: o GTIN e um código interno de 13 dígitos que fecha o verificador), não há fonte inequívoca e
+     **nada é sugerido**. Com um GTIN só: igual ao do produto vence tudo; **diferente do GTIN do produto afasta** o
+     produto, que não é sugerido nem pelo nome da nota nem pelo nome (o mesmo leite em 500 ml e 1 L). Código interno
+     (sem formato de GTIN) só casa por igualdade com um código também não-GTIN e não é evidência contra. A escolha
+     manual no seletor continua livre;
   2. **nome da nota já visto**: a descrição normalizada é igual a um dos `nomesNota` do produto;
   3. **nome do produto**: TODAS as palavras do nome do produto (sem acento nem caixa, sem medidas, números e
      conectivos) aparecem na descrição ou no nome que a IA deu à linha; abreviações de nota valem por um dicionário
@@ -351,22 +355,29 @@ valor, item }`) com o envio em `conferencia` e `modo: nota`. A nota continua a *
   plano, com tentativa própria em `deparaLeituras[]` (`processando` / `pronto` / `vazio` / `erro`; parada há 15 min
   vira `erro`). A leitura usa a mesma `combineProductReading`, com a linha impressa no prompt: o **nome vem do
   rótulo**, a **quantidade vem da nota**. Código lido de um produto já cadastrado → o item vira vínculo ("Já está na
-  despensa: vinculado a <nome>"), e esse vínculo **leva o rótulo e as fotos lidos** (`leitura: true`). O produto lido
+  despensa: vinculado a <nome>"), e esse vínculo **leva o rótulo e as fotos lidos** (`leituraId`). O produto lido
   abre no editor da conferência ("Conferir produto"), com o "Nome na nota" só de leitura; ele só é criado ao concluir.
   "Desfazer produto novo" / "Escolher da despensa" voltam ao seletor. Até 8 fotos por item: no teto, Galeria e Câmera
   ficam desabilitadas e **remover continua**; um lote maior sobe só o que cabe e avisa "N fotos não entraram: o limite
   é de 8 fotos por produto." (o envio de "Adicionar produto" faz o mesmo).
-- **A leitura vale para as fotos lidas:** cada leitura guarda os ids das fotos (`deparaLeituras[].fotos`). Acrescentar
-  ou remover uma foto do item tira a leitura dele (na mesma gravação); a tela descarta o produto lido (ou o vínculo
-  vindo dele), mostra "As fotos deste produto mudaram. Leia com IA de novo antes de concluir." e volta o "Ler com IA".
+- **A leitura vale para as fotos lidas e é identificada:** cada leitura guarda os ids das fotos
+  (`deparaLeituras[].fotos`) e o próprio id (`deparaLeituras[].id`, a tentativa que a produziu). O produto lido e o
+  vínculo vindo dela guardam esse `leituraId`. Acrescentar ou remover uma foto do item tira a leitura dele (na mesma
+  gravação); uma leitura nova (mesmo das mesmas fotos, em outra aba) troca o id. Em qualquer dos dois, a tela descarta o
+  produto lido (ou o vínculo), mostra "A leitura deste produto mudou (fotos trocadas ou lida de novo). Leia com IA de
+  novo antes de concluir." e volta o "Ler com IA" — inclusive quando só o estado final chega, sem o intermediário.
 - **Concluir** (`POST /api/despensa/envio/depara/concluir`, `{ id, revisao, linhas: [{ chave, destino }] }`;
-  `destino`: `{ tipo: "existente", id, quantidade, leitura? }`, `{ tipo: "novo", item }` ou `{ tipo: "ignorar" }`):
+  `destino`: `{ tipo: "existente", id, quantidade, leituraId? }`, `{ tipo: "novo", item, leituraId }` ou
+  `{ tipo: "ignorar" }`):
   - cada item da nota exatamente uma vez (400 `DEPARA_ITEM_UNKNOWN`) e todos decididos (400 `DEPARA_INCOMPLETE`);
     produto novo sem foto: 400 `DEPARA_PHOTO_REQUIRED`; produto escolhido que não está na despensa: 404; produto novo
-    (ou vínculo com `leitura`) sem uma leitura `pronto` das fotos atuais do item: 409 `DEPARA_READING_STALE`;
+    (ou vínculo com `leituraId`) cujo `leituraId` não é a leitura `pronto` atual do item, feita das fotos atuais: 409
+    `DEPARA_READING_STALE`; vínculo com `leituraId` para um produto que não é o que a leitura identificou
+    (`existenteId`), ou cujo código não é mais o lido: 409 `DEPARA_READING_MISMATCH` ("O produto lido não é o escolhido.
+    Escolha o produto de novo ou leia com IA de novo.");
   - vínculo escolhido no seletor: `applyProductReading` sem rótulo, somando a quantidade escolhida e acrescentando o
     nome da nota; nada da linha (código, marca, categorias, nutrição) entra no cadastro (`quantityOnly`);
-  - vínculo vindo da leitura (`leitura: true`): a mesma soma, mais o **rótulo lido** (a leitura guardada no servidor,
+  - vínculo vindo da leitura (`leituraId`): a mesma soma, mais o **rótulo lido** (a leitura guardada no servidor,
     não o que a tela manda) e as **fotos do item** acrescentadas sem trocar a capa — a mesma regra do produto novo cujo
     código já existe;
   - produto novo: criado com o item conferido, todas as fotos do item (as escolhidas primeiro; a primeira é a capa) e
@@ -740,7 +751,8 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
   - `despensa-depara.test.ts`: similaridade com descrições reais de nota (LEITE INT → Leite integral, LEITE DESN ≠
     integral, LEITE COND, FEIJAO CARIOCA, ARROZ pelo nome da IA, SAB LIQ vazio, "SAL" ≠ "salsicha", código vence nome,
     nome da nota vence nome, empate alfabético, marca desempata, GTIN divergente afastando o mesmo nome em outro tamanho
-    e código interno do varejista sem efeito) e o filtro do seletor (inclusive o Code-128 com letras);
+    e código interno do varejista sem efeito, os dois campos com GTINs conflitantes deixando em branco e com o mesmo
+    GTIN casando) e o filtro do seletor (inclusive o Code-128 com letras);
   - `despensa-submissions.test.ts`: fotos, leitura, parada, cancelar e salvar (inclusive o mesmo código em dois
     salvamentos e o E11000 que refaz o plano) e a FOM-10: tipo misturado 409, teto de 8 fotos, códigos guardados e
     validados, gravar direto (+1, rótulo, foto acrescentada com a capa, envio apagado, auditoria, evento "gravado"),
@@ -753,7 +765,9 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
     cadastrado e dois novos com o mesmo código, E11000 refeito, produto que saiu (404), outra revisão (409) e a leitura
     por item (nome do rótulo e quantidade da nota, código cadastrado → vínculo, a IA falhando com e sem código, parada
     vira erro e tentativa vencida não grava), o vínculo vindo da leitura levando rótulo e fotos até a gravação, fotos
-    trocadas depois da leitura (409 `DEPARA_READING_STALE` até ler de novo) e o teto de 8 na escrita;
+    trocadas depois da leitura (409 `DEPARA_READING_STALE` até ler de novo), leitura refeita das mesmas fotos recusando
+    o produto da leitura antiga, o vínculo da leitura recusado para outro produto ou para um produto que trocou de
+    código (409 `DEPARA_READING_MISMATCH`) e o teto de 8 na escrita;
   - `despensa-ownership.test.ts`: isolamento entre contas, 404, 403, auditoria e o payload antigo do ajuste (409),
     inclusive a busca por código, a capa e o depara de outra pessoa (404) e a troca de capa da dona;
   - `despensa-permission.test.ts`: migração única e seed;
@@ -784,12 +798,14 @@ Saíram na FOM-10: `POST /api/despensa/itens/{id}/adicionar`, `DELETE /api/despe
   - `despensa-composer-queue.test.tsx`: fila de fotos presa ao rascunho;
   - `despensa-saved-product.test.tsx`: aviso "<nome>: +1 <embalagem> na despensa", o das fotos de fora e, sem Pusher,
     "Envio concluído na despensa." só para o envio de produto, a confirmação consultável com o produto e as fotos de
-    fora e o aviso genérico sem o produto na lista;
+    fora, o aviso genérico sem o produto na lista, a confirmação lida mesmo quando outra aba já abriu outro rascunho e
+    nada anunciado sem confirmação;
   - `despensa-depara.test.tsx`: depara aberto já preenchido, seletor com capa e nome filtrando por nome e código,
     Concluir bloqueado até tudo decidido, Ignorar/Desfazer, escolhas que sobrevivem a recarregar, produto novo (foto,
     `itemNota` no upload, lendo → pronto, "Nome na nota" no editor, concluir com o item novo), o código já cadastrado
-    virando vínculo com o aviso (e `leitura: true` no Concluir), fotos trocadas depois da leitura voltando ao "Ler com
-    IA", e o teto de 8 (remover habilitado, lote maior avisando);
+    virando vínculo com o aviso (e `leituraId` no Concluir), fotos trocadas depois da leitura e leitura refeita em outra
+    aba (vista direto no estado final) voltando ao "Ler com IA", e o teto de 8 (remover habilitado, lote maior
+    avisando);
   - `despensa-review.test.tsx`: cartões, resumo, ordem calculada uma vez, painel de edição, barra, a tremida quando
     salvar falha e o produto novo só com o código ("Informe o nome", validade);
   - `despensa-list.test.tsx`: grupos, chips, painel do item (− / +, salvar, remover, 404), resultado anterior

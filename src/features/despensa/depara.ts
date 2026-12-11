@@ -113,21 +113,28 @@ interface Score {
 }
 
 /**
- * GTIN confiável da linha e do produto (dígito verificador certo) diferentes: são embalagens diferentes (ex.: o mesmo
- * leite de 500 ml e de 1 L), então o produto não é sugerido nem pelo nome. Código interno do varejista (sem formato de
- * GTIN) não conta como evidência.
+ * Códigos da linha separados: os GTIN confiáveis (dígito verificador certo, de qualquer campo, sem repetir) e os outros
+ * (código interno do varejista, Code-128). `ambiguo`: os campos trazem GTINs válidos e DIFERENTES (ex.: o GTIN impresso
+ * e um código interno de 13 dígitos que por acaso fecha o verificador) — sem fonte inequívoca, nada é sugerido.
  */
-function gtinConflict(productCode: string | null, lineCodes: readonly string[]): boolean {
-    if (!productCode || !validGtin(productCode)) return false
-    const gtins = lineCodes.filter((code) => validGtin(code))
-    return gtins.length > 0 && !gtins.includes(productCode)
+function lineCodes(line: DeparaLineInput): { gtin: string | null; outros: string[]; ambiguo: boolean } {
+    const codes = [normalizeBarcode(line.codigo), normalizeBarcode(line.codigoBarras)].filter((code): code is string => Boolean(code))
+    const gtins = [...new Set(codes.filter((code) => validGtin(code)))]
+    return { gtin: gtins.length === 1 ? gtins[0]! : null, outros: codes.filter((code) => !validGtin(code)), ambiguo: gtins.length > 1 }
 }
 
-function scoreProduct(product: DeparaProduct, line: DeparaLineInput, descricaoNorm: string, lineSources: readonly (readonly string[])[], descricaoTokens: readonly string[]): Score | null {
-    const codes = [normalizeBarcode(line.codigo), normalizeBarcode(line.codigoBarras)].filter((code): code is string => Boolean(code))
+/**
+ * - GTIN da linha igual ao do produto: o mesmo produto (vence tudo).
+ * - GTIN da linha e GTIN do produto diferentes: embalagens diferentes (o mesmo leite de 500 ml e de 1 L), então o
+ *   produto não é sugerido nem pelo nome da nota nem pelo nome.
+ * - Código que não é GTIN só casa por igualdade com um código que também não é GTIN; não é evidência contra.
+ */
+function scoreProduct(product: DeparaProduct, codes: ReturnType<typeof lineCodes>, descricaoNorm: string, lineSources: readonly (readonly string[])[], descricaoTokens: readonly string[]): Score | null {
     const productCode = normalizeBarcode(product.codigoBarras)
-    if (productCode && codes.includes(productCode)) return { tier: 3, score: 0 }
-    if (gtinConflict(productCode, codes)) return null
+    if (productCode && validGtin(productCode)) {
+        if (codes.gtin === productCode) return { tier: 3, score: 0 }
+        if (codes.gtin) return null
+    } else if (productCode && codes.outros.includes(productCode)) return { tier: 3, score: 0 }
     if (descricaoNorm && product.nomesNota.some((nome) => normalizeName(nome).trim() === descricaoNorm)) return { tier: 2, score: 0 }
     const productTokens = deparaTokens(product.nome)
     let best: number | null = null
@@ -141,15 +148,17 @@ function scoreProduct(product: DeparaProduct, line: DeparaLineInput, descricaoNo
     return { tier: 1, score: best + marcaBonus }
 }
 
-/** O primeiro produto mais parecido com o item da nota (id), ou `null` sem candidato. */
+/** O primeiro produto mais parecido com o item da nota (id), ou `null` sem candidato (ou com GTINs conflitantes na linha). */
 export function suggestDeparaTarget(line: DeparaLineInput, products: readonly DeparaProduct[]): string | null {
+    const codes = lineCodes(line)
+    if (codes.ambiguo) return null
     const descricaoNorm = normalizeName(line.descricao).trim()
     const descricaoTokens = deparaTokens(line.descricao)
     const sources = [descricaoTokens, deparaTokens(line.nome)].filter((tokens) => tokens.length > 0)
     const ordered = [...products].sort((a, b) => normalizeName(a.nome).localeCompare(normalizeName(b.nome), "pt-BR") || a.id.localeCompare(b.id))
     let winner: { id: string; score: Score } | null = null
     for (const product of ordered) {
-        const score = scoreProduct(product, line, descricaoNorm, sources, descricaoTokens)
+        const score = scoreProduct(product, codes, descricaoNorm, sources, descricaoTokens)
         if (!score) continue
         if (!winner || score.tier > winner.score.tier || (score.tier === winner.score.tier && score.score > winner.score.score)) winner = { id: product.id, score }
     }

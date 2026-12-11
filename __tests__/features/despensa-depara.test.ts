@@ -67,6 +67,14 @@ describe("suggestDeparaTarget", () => {
         expect(suggest("LEITE INT PIRACANJUBA 500ML", "", { codigo: "7896024900012" }, comAlias)).toBeNull()
         // Código interno (sem formato de GTIN) não é evidência: o nome continua valendo.
         expect(suggest("LEITE INT PIRACANJUBA 1L", "", { codigo: "004512" }, umLitro)).toBe("leite-1l")
+        // Os dois campos preenchidos: GTIN em `codigoBarras` e um código interno de 13 dígitos em `codigo` que fecha o
+        // verificador e coincide com o GTIN do leite de 1 L. GTINs conflitantes, sem fonte inequívoca: nada sugerido.
+        expect(suggest("LEITE INT PIRACANJUBA 500ML", "Leite integral", { codigo: "7891000100103", codigoBarras: "7896024900012" }, umLitro)).toBeNull()
+        expect(suggest("LEITE INT PIRACANJUBA 500ML", "Leite integral", { codigo: "7891000100103", codigoBarras: "7896024900012" }, [product("leite", "Leite integral")])).toBeNull()
+        // Os dois campos com o mesmo GTIN: fonte inequívoca.
+        expect(suggest("LEITE INT 1L", "", { codigo: "7891000100103", codigoBarras: "7891000100103" }, umLitro)).toBe("leite-1l")
+        // Código interno não-GTIN igual ao código (não-GTIN) do produto ainda casa; GTIN da linha decide sobre ele.
+        expect(suggest("QUEIJO", "", { codigo: "ABC12" }, [product("q", "Queijo minas", { codigoBarras: "ABC12" })])).toBe("q")
         // Produto sem código (ou com código que não é GTIN) segue pelo nome.
         expect(suggest("LEITE INT PIRACANJUBA 1L", "", { codigo: "7896024900012" }, [product("leite", "Leite integral")])).toBe("leite")
     })

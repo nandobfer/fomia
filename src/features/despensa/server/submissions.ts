@@ -58,7 +58,7 @@ function readingDto(raw: IPantryDeparaReading): DeparaReadingDto | null {
     if (typeof raw?.chave !== "string" || !["processando", "pronto", "vazio", "erro"].includes(raw.status)) return null
     const item = raw.item ? reviewProposalSchema.safeParse(raw.item) : null
     const fotos = Array.isArray(raw.fotos) ? raw.fotos.filter((id): id is string => typeof id === "string") : []
-    return { chave: raw.chave, status: raw.status, item: item?.success ? item.data : null, existenteId: textOrNull(raw.existenteId), fotos }
+    return { chave: raw.chave, status: raw.status, item: item?.success ? item.data : null, existenteId: textOrNull(raw.existenteId), fotos, id: textOrNull(raw.id) }
 }
 
 export function toSubmissionDto(doc: IPantrySubmission): PantrySubmissionDto {

@@ -102,8 +102,8 @@ const isReading = (data: PantrySubmissionDto | null | undefined) => data?.status
 
 /**
  * Envio aberto. O fim da leitura chega pelo Pusher (`private-user-{id}`); sem Pusher, consulta a cada 3 s enquanto há
- * leitura em andamento. Gravado direto (o envio some): avisa e relê a despensa; sem Pusher, o envio de produto em
- * leitura que some vira "Envio concluído na despensa.".
+ * leitura em andamento. Gravado direto (o envio some): avisa e relê a despensa; sem Pusher, quando o envio de produto
+ * em leitura deixa de ser o devolvido (sumiu ou outro rascunho entrou), a confirmação consultável dele decide o aviso.
  */
 export function usePantrySubmission(userId: string) {
     const queryClient = useQueryClient()
@@ -130,12 +130,13 @@ export function usePantrySubmission(userId: string) {
         queryFn: async () => {
             const before = queryClient.getQueryData<PantrySubmissionDto | null>(pantryKeys.submission)
             const data = await fetchOrderedSubmission(queryClient)
-            // Leitura de produto que sumiu sem salvar nem cancelar: foi gravada direto na despensa. A confirmação
-            // consultável traz o produto e as fotos que não entraram; sem ela, o aviso genérico.
-            if (before?.status === "processando" && before.modo === "produto" && !data && !announced.has(before.id)) {
+            // Leitura de produto que saiu da tela (o GET não devolve mais ESSE envio: nenhum, ou outro rascunho aberto
+            // por outra aba): pode ter sido gravada direto. Só a confirmação consultável desse envio (produto, embalagens
+            // e fotos que não entraram) dispara o aviso; sem ela (cancelado, descartado), nada é anunciado.
+            if (before?.status === "processando" && before.modo === "produto" && data?.id !== before.id && !announced.has(before.id)) {
                 announced.add(before.id)
                 const receipt = await fetchSaveReceipt(before.id)
-                void announceSavedProduct(queryClient, receipt ?? { id: before.id, status: "gravado" })
+                if (receipt) void announceSavedProduct(queryClient, receipt)
             }
             return data
         },
