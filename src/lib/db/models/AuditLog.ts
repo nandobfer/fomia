@@ -38,6 +38,13 @@ export const ACOES_AUDITORIA = [
     // "Adicionar produto" gravado direto num produto já cadastrado e depara da nota concluído.
     "ATUALIZAR_PRODUTO_DESPENSA",
     "CONCLUIR_NOTA_DESPENSA",
+    // Receitas: gerada e ajustada pelo Agente Chef, versão restaurada, excluída, avaliada e cozinhada (desconto na despensa).
+    "GERAR_RECEITA",
+    "AJUSTAR_RECEITA",
+    "RESTAURAR_VERSAO_RECEITA",
+    "EXCLUIR_RECEITA",
+    "AVALIAR_RECEITA",
+    "COZINHAR_RECEITA",
 ] as const
 
 export type AcaoAuditoria = (typeof ACOES_AUDITORIA)[number]

@@ -38,13 +38,16 @@ vi.mock("@/lib/db/models/PantryStorageTrash", () => ({ PantryStorageTrash: plain
 vi.mock("@/lib/db/models/PantrySaveReceipt", () => ({ PantrySaveReceipt: plain("PantrySaveReceipt") }))
 vi.mock("@/lib/db/models/PantrySubmission", () => ({ PantrySubmission: plain("PantrySubmission") }))
 vi.mock("@/lib/db/models/PendingAudit", () => ({ PendingAudit: plain("PendingAudit") }))
+vi.mock("@/lib/db/models/Recipe", () => ({ Recipe: plain("Recipe") }))
+vi.mock("@/lib/db/models/RecipeGeneration", () => ({ RecipeGeneration: plain("RecipeGeneration") }))
+vi.mock("@/lib/db/models/RecipePreference", () => ({ RecipePreference: plain("RecipePreference") }))
 vi.mock("@/lib/db/models/AuditLog", () => ({ AuditLog }))
 vi.mock("@/features/engramind/server/models", () => ({ EngramindWebhookEvent: plain("EngramindWebhookEvent"), PendingWrite: plain("PendingWrite") }))
 
 const { ensureAppIndexes } = await import("@/lib/db/migrations/ensure-app-indexes")
 
 describe("índices da subida", () => {
-    it("audit_logs: os índices só começam depois do init() e a subida espera os dois", async () => {
+    it("audit_logs: os índices só começam depois do init() e a subida espera os dois e cria os índices das receitas", async () => {
         let done = false
         const running = ensureAppIndexes().then(() => {
             done = true
@@ -62,5 +65,6 @@ describe("índices da subida", () => {
         await running
         expect(done).toBe(true)
         expect(log).toContain("PendingAudit.createIndexes")
+        expect(log).toEqual(expect.arrayContaining(["Recipe.createIndexes", "RecipeGeneration.createIndexes", "RecipePreference.createIndexes"]))
     })
 })
