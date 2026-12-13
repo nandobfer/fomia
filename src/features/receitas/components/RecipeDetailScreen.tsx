@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Clock, CookingPot, History, Loader2, MoreVertical, RotateCw, Sparkles, Trash2, Users, Wand2, X } from "lucide-react"
 import { toast } from "sonner"
 import { ErrorState } from "@/components/feedback/ErrorState"
@@ -18,7 +19,7 @@ import { apiErrorMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { RECIPE_MESSAGES, deleteRecipeQuestion } from "../constants"
 import { cookedLabel, formatPrepTime, formatServings } from "../format"
-import { apiStatus, isGenerationBusy, useDeleteRecipe, useDiscardGeneration, useRateRecipe, useRecipe, useRecipeGenerations, useRecipeOptions, useRecipesRealtime, useRetryGeneration } from "../hooks/useRecipes"
+import { apiStatus, isGenerationBusy, recipeKeys, useDeleteRecipe, useDiscardGeneration, useRateRecipe, useRecipe, useRecipeGenerations, useRecipeOptions, useRecipesRealtime, useRetryGeneration } from "../hooks/useRecipes"
 import type { RecipeDetailDto } from "../types"
 import { AdjustPanel } from "./AdjustPanel"
 import { ChefUnavailableNotice } from "./ChefUnavailableNotice"
@@ -50,6 +51,18 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
         router.replace("/receitas")
     }, [gone, router])
     const state = recipe.isPending || gone ? "carregando" : recipe.isError || !recipe.data ? "erro" : "receita"
+    // O ajuste exibido vem da lista de pedidos (a mesma fonte do detalhe) assim que ela chega — inclusive quando a primeira
+    // leitura já vem em `erro` sem Pusher: o aviso "ajustando" nunca fica preso ao detalhe antigo.
+    const listedAdjust = generations.data ? (generations.data.find((row) => row.tipo === "ajustar" && row.receitaId === id) ?? null) : undefined
+    const shown = recipe.data && listedAdjust !== undefined ? { ...recipe.data, ajuste: listedAdjust } : recipe.data
+    const queryClient = useQueryClient()
+    const detailAdjusting = recipe.data?.ajuste?.status === "processando"
+    useEffect(() => {
+        // O detalhe ainda mostra o ajuste em andamento, mas ele já terminou (sumiu ou falhou): relê a receita (versão nova).
+        if (detailAdjusting && listedAdjust !== undefined && listedAdjust?.status !== "processando") void queryClient.invalidateQueries({ queryKey: recipeKeys.detail(id) })
+        // Só a cada leitura nova da lista: o detalhe relido não dispara outra releitura.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [generations.dataUpdatedAt, detailAdjusting])
 
     return (
         <div className="mx-auto flex min-h-full w-full min-w-0 max-w-3xl flex-1 flex-col gap-5 lg:max-w-5xl" data-testid="recipe-detail">
@@ -67,7 +80,7 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
                 ) : state === "erro" || !recipe.data ? (
                     <ErrorState title="Não foi possível carregar a receita" onRetry={() => void recipe.refetch()} />
                 ) : (
-                    <RecipeDetail userId={userId} recipe={recipe.data} busy={isGenerationBusy(generations.data)} available={options.data ? options.data.disponivel : true} />
+                    <RecipeDetail userId={userId} recipe={shown ?? recipe.data} busy={isGenerationBusy(generations.data)} available={options.data ? options.data.disponivel : true} />
                 )}
             </PresenceSwap>
         </div>

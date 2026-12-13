@@ -47,7 +47,10 @@ interface RecipeComposerProps {
 export function RecipeComposer({ userId, restricoes, preferencias, available, busy }: RecipeComposerProps) {
     const ids = useId()
     const { value: texto, setValue: setTexto } = usePersistentState(recipeRequestDraftKey(userId), draftSchema, "")
-    const [selected, setSelected] = useState<string[]>(preferencias.restricoes)
+    // A seleção guarda o rótulo que a pessoa viu ao marcar: quando o catálogo é relido e a opção foi renomeada (mesma
+    // chave, outro rótulo) ou removida, ela sai da seleção — nada é enviado sem a pessoa ter escolhido.
+    const [picked, setPicked] = useState<RestrictionOption[]>(() => restricoes.filter((option) => preferencias.restricoes.includes(option.chave)))
+    const selected = restricoes.filter((option) => picked.some((row) => row.chave === option.chave && row.rotulo === option.rotulo)).map((option) => option.chave)
     const [porcoes, setPorcoes] = useState(preferencias.porcoes)
     const [slider, setSlider] = useState<PantryUsageLevel>(PANTRY_USAGE_DEFAULT)
     const [priorizar, setPriorizar] = useState(preferencias.priorizarVencimento)
@@ -61,7 +64,11 @@ export function RecipeComposer({ userId, restricoes, preferencias, available, bu
         if (disabled) return
         create.mutate({ texto, restricoes: selected, porcoes, slider, priorizarVencimento: priorizar }, { onSuccess: () => setTexto("") })
     }
-    const toggle = (chave: string) => setSelected((current) => (current.includes(chave) ? current.filter((item) => item !== chave) : [...current, chave]))
+    const toggle = (chave: string) => {
+        const option = restricoes.find((row) => row.chave === chave)
+        if (!option) return
+        setPicked((current) => (selected.includes(chave) ? current.filter((row) => row.chave !== chave) : [...current.filter((row) => row.chave !== chave), { chave, rotulo: option.rotulo }]))
+    }
 
     return (
         <section aria-labelledby={`${ids}-titulo`} className="flex flex-col gap-3 rounded-2xl border bg-card p-3 shadow-sm md:p-4">

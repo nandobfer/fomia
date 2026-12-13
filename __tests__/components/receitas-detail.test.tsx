@@ -84,6 +84,18 @@ describe("detalhe da receita", () => {
         expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
     }, 10000)
 
+    it("sem Pusher, aberto depois da falha: o detalhe diz 'ajustando' mas a lista de pedidos já vem em erro — mostra a falha", async () => {
+        const running = generation({ id: "g8", tipo: "ajustar", receitaId: "r1" })
+        receitasApiState.detail = detail({ ajuste: running })
+        receitasApiState.generations = [{ ...running, status: "erro", erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." }]
+        renderDetail()
+        expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
+        await waitFor(() => expect(screen.queryByText("O chef está ajustando a receita…")).toBeNull())
+        expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
+        // O detalhe é relido para trazer o estado atual da receita.
+        await waitFor(() => expect(receitasApiState.calls.filter((call) => call.method === "get" && call.url === "/receitas/r1").length).toBeGreaterThanOrEqual(2))
+    })
+
     it("Cozinhei: edita, desmarca e desconta só o confirmado; o item que saiu fica fora", async () => {
         receitasApiState.cook = cookRows()
         renderDetail()

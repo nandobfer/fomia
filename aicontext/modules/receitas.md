@@ -73,7 +73,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   - as chaves que o admin removeu são ignoradas. A receita guarda o rótulo da época;
   - responde **202** com o pedido em `processando`, e o chef roda em `runAfterResponse`;
   - a última escolha (restrições como `{ chave, rotulo }`, porções e vencimento) fica em `recipe_preferences`. Uma
-    restrição que o admin renomeou ou removeu sai da seleção lembrada (a receita antiga mantém o rótulo da época). O
+    restrição que o admin renomeou ou removeu sai da seleção lembrada (a receita antiga mantém o rótulo da época); na
+  tela, a seleção guarda o rótulo marcado e, com o catálogo relido, o chip renomeado ou removido sai da seleção. O
     slider **não** é lembrado e sempre começa em "Apenas itens da despensa";
   - a reserva do pedido e a gravação das preferências (no ajuste: a limpeza do ajuste anterior que falhou) vão numa
     transação, e a execução só é agendada depois do commit: uma falha não deixa pedido `processando` sem execução.
@@ -100,6 +101,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   (`{ id, tipo }`) em `private-user-{id}`, com payload mínimo. Sem Pusher, a tela consulta os pedidos a cada 3 s
   enquanto há um em andamento. Com Pusher, a consulta é a cada 15 s, como rede de segurança. Quando um pedido em
   andamento some ou passa a `erro`, o livro e o detalhe da receita são relidos (o aviso "ajustando" vira o de falha).
+  No detalhe, o ajuste exibido vem da lista de pedidos assim que ela chega (mesmo quando a primeira leitura já vem em
+  `erro`), e o detalhe é relido se ainda dizia "ajustando".
 
 ## O chef: prompt, resposta e validação
 
@@ -122,16 +125,22 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   - `{ titulo, descricao, porcoes, tempoPreparoMin, ingredientes: [{ id, nome, quantidade|null, medida, origem, ref?,
     consumoEmbalagens? }], passos: [{ numero, texto, usa }], oQueMudou }`;
   - `origem`: `despensa`, `basico` ou `comprar`;
-  - o servidor troca a `ref` pelo `itemId` e guarda também o nome, a embalagem e a validade do item.
+  - o servidor troca a `ref` pelo `itemId` e guarda também o nome, a embalagem e a validade do item. O ingrediente de
+    origem despensa passa a se chamar como o item (nome canônico), na lista e no preparo;
+  - a medida conversivel aceita abreviação com pontuação ("g.", "Kg,").
 - **Validação** (`validateChefAnswer`). A resposta é recusada quando:
   1. vem fora do schema (inclui quantidade ausente sem "a gosto" e medida vazia);
   2. tem id de ingrediente repetido ou passos fora da ordem 1..n;
   3. uma referência `{iN}` do texto não existe, o `usa` contradiz as referências do texto ou um ingrediente da lista
      não é citado em nenhum passo;
-  4. um termo do vocabulário aparece por extenso no texto do passo (fora da lista, ou sem a referência);
+  4. um termo do vocabulário aparece por extenso no texto do passo (fora da lista, ou sem a referência), ou o texto
+     livre tem uma palavra que não é de preparo (`preparation-lexicon.ts`: conectivos, verbos de cozinha por radical,
+     utensílios, tempo, temperatura, ponto e textura). Assim um ingrediente fora da lista é barrado mesmo fora do
+     vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio;
   5. outro nome vem com a origem "básico";
-  6. na origem despensa: a `ref` não existe, aponta para **outro produto** (o nome do ingrediente e o do item não
-     compartilham nenhuma palavra que identifique o produto, `sameProduct`), o item está em falta ou vencido, o consumo
+  6. na origem despensa: a `ref` não existe, aponta para **outro produto** (`sameProduct`: todo termo do vocabulário
+     no nome do ingrediente precisa aparecer no nome do item, com o termo mais longo valendo — "Farinha de mandioca" não
+     liga a "Farinha de trigo"; sem termo conhecido, basta uma palavra do produto em comum), o item está em falta ou vencido, o consumo
      é ≤ 0 ou a soma do consumo do item passa do disponível. Quando a medida é de peso, volume ou unidades compatível
      com o conteúdo do item, ou o próprio tipo da embalagem ("1 lata"), a fração é **derivada da quantidade exibida**
      (`derivedConsumption`, 600 g de um pacote de 500 g = 1,2) e substitui a informada; com medida caseira, vale a
@@ -235,7 +244,8 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
     - Enter envia e Shift+Enter quebra a linha (`enterKeyHint="send"`);
     - botão redondo "Pedir receita ao chef" e contador a partir de 900 caracteres;
     - rascunho no `localStorage` isolado pela conta (`fomia:receitas:<userId>:pedido`), apagado quando o pedido é
-      aceito; o logout apaga todos os rascunhos das Receitas (`clearRecipeDrafts`, `src/features/receitas/drafts.ts`);
+      aceito; o logout apaga todos os rascunhos das Receitas (`clearRecipeDrafts`, `src/features/receitas/drafts.ts`),
+      sem nunca impedir o `signOut` (com o `localStorage` bloqueado, a limpeza não lança);
   - "Preferências" recolhíveis, com o resumo: chips de restrição (a última escolha marcada), porções (− / +), o slider
     (`PantryUsageSlider`, com o rótulo atual em destaque e os extremos abaixo) e o switch de vencimento. O slider e o
     switch têm área de toque de 44 px de altura no celular (a raiz do slider e um pseudo-elemento no switch);
@@ -283,5 +293,6 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
 - `__tests__/features/receitas-recipes.test.ts`: busca, ordens, filtros e páginas; restaurar; nota; excluir; 404 em
   tudo; Cozinhei (sugerido, desconto até 0, repetir, 409 sem gravar, item removido).
 - `__tests__/features/receitas-permission.test.ts`: a migração uma única vez e o Membro.
+- `__tests__/components/logout-button.test.tsx`: o logout apaga os rascunhos e segue com o `localStorage` bloqueado.
 - `__tests__/lib/db-connect-migrations.test.ts`: `dbConnect()` termina com a reconciliação das gerações na subida.
 - `__tests__/components/receitas-screen.test.tsx`, `receitas-detail.test.tsx` e `chef-agent-tab.test.tsx`: as telas.

@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient } from "@tanstack/react-query"
 import { withQuery } from "../helpers/despensa-api"
 import { card, generation, httpError, receitasApi, receitasApiState, resetReceitasApi } from "../helpers/receitas-api"
 
@@ -20,6 +21,7 @@ vi.mock("@nandobfer/perfix/react", () => ({ usePermissions: () => ({ can: (key: 
 
 const { ReceitasScreen } = await import("@/features/receitas/components/ReceitasScreen")
 const { clearRecipeDrafts } = await import("@/features/receitas/drafts")
+const { recipeKeys } = await import("@/features/receitas/hooks/useRecipes")
 
 const renderScreen = () => render(withQuery(<ReceitasScreen userId="u1" />))
 const field = () => screen.findByLabelText("O que você está com vontade de comer?", { selector: "textarea" }) as Promise<HTMLTextAreaElement>
@@ -77,6 +79,30 @@ describe("pedido de receita", () => {
         expect((await field()).value).toBe("sem glúten, para minha filha")
         clearRecipeDrafts()
         expect(window.localStorage.getItem("fomia:receitas:u1:pedido")).toBeNull()
+    })
+
+    it("com o catálogo relido (opção renomeada), o chip renomeado sai da seleção e não é enviado", async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+        render(withQuery(<ReceitasScreen userId="u1" />, client))
+        fireEvent.click(await screen.findByRole("button", { name: /Preferências/ }))
+        expect(screen.getByRole("button", { name: "Sem glúten" }).getAttribute("aria-pressed")).toBe("true")
+
+        receitasApiState.options = {
+            ...receitasApiState.options,
+            restricoes: [
+                { chave: "vegano", rotulo: "Vegano" },
+                { chave: "sem-gluten", rotulo: "Sem lactose" },
+            ],
+            preferencias: { ...receitasApiState.options.preferencias, restricoes: [] },
+        }
+        await client.invalidateQueries({ queryKey: recipeKeys.options })
+        const renamed = await screen.findByRole("button", { name: "Sem lactose" })
+        expect(renamed.getAttribute("aria-pressed")).toBe("false")
+
+        fireEvent.change(await field(), { target: { value: "algo leve" } })
+        fireEvent.click(screen.getByRole("button", { name: "Pedir receita ao chef" }))
+        await waitFor(() => expect(postCalls()).toHaveLength(1))
+        expect((postCalls()[0]!.body as { restricoes: string[] }).restricoes).toEqual([])
     })
 
     it("mostra o contador perto do limite de 1.000 caracteres", async () => {
