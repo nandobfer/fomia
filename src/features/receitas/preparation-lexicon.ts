@@ -73,16 +73,26 @@ export function unknownPreparationWords(freeText: string): string[] {
 
 const INDEFINITE = new Set(["um", "uma"])
 const DEFINITE = new Set(["o", "a", "do", "da", "no", "na", "ao", "pelo", "pela", "esse", "essa", "este", "esta", "desse", "dessa", "deste", "desta", "nesse", "nessa", "neste", "nesta"])
-/** Verbos de ACRESCENTAR um insumo: "adicione um caldo" é insumo, não algo produzido. */
-const INSERTION_STEMS = ["adicion", "acrescent", "junt", "coloq", "coloc", "ponh", "us", "utiliz", "despej", "reg", "inclu", "mistur", "pass", "cubr", "cobr", "unt", "pincel", "temper", "sirv", "serv"]
-/** Conectivos que indicam acrescentar ("com um molho", "de um caldo", "e um creme"). */
-const INSERTION_WORDS = new Set(["com", "de", "e", "em", "sobre"])
 const FEMININE = new Set(["massa", "cobertura"])
-const isInsertion = (word: string) => INSERTION_WORDS.has(word) || INSERTION_STEMS.some((stem) => word.startsWith(stem))
+/**
+ * Verbos de PRODUÇÃO logo antes do artigo indefinido: só eles apresentam uma preparação feita na receita ("até formar
+ * uma massa", "faça um molho", "obtendo um caldo", "até virar um purê"). Qualquer outra palavra antes ("junte também
+ * um caldo") não produz nada: é insumo.
+ */
+const PRODUCTION_WORDS = new Set([
+    "formar", "forme", "formando", "forma", "formem",
+    "obter", "obtenha", "obtendo", "obtem",
+    "virar", "vire", "virando", "vira",
+    "fazer", "faca", "fazendo", "faz",
+    "preparar", "prepare", "preparando",
+    "resultar", "resulte", "resultando",
+    "criar", "crie", "criando",
+])
+const isProduction = (word: string) => PRODUCTION_WORDS.has(word)
 
 /**
  * Preparações no preparo (`massa`, `molho`, `caldo`, `recheio`, `cobertura`, `creme`, `purê`): só valem quando PRODUZIDAS
- * na receita. A produção é apresentada com artigo indefinido sem verbo de acrescentar antes ("bata até formar uma
+ * na receita. A produção é explícita: um verbo de produção logo antes do artigo indefinido ("bata até formar uma
  * massa", "faça um molho"); depois disso, a mesma preparação é citada com artigo definido ("abra a massa", "regue com o
  * molho"), no mesmo passo ou nos seguintes. Sem artigo, com artigo definido antes de ser produzida, ou acrescentada
  * ("adicione caldo", "junte um caldo"), é insumo: precisa estar na lista e ser citada por {iN}.
@@ -97,7 +107,7 @@ export function preparationProblems(steps: readonly { numero: number; free: stri
             if (!PREPARATION_PRODUCTS.has(word) || step.skip?.has(word)) return
             const prev = words[index - 1] ?? ""
             const before = words[index - 2] ?? ""
-            if (INDEFINITE.has(prev) && !isInsertion(before)) {
+            if (INDEFINITE.has(prev) && isProduction(before)) {
                 produced.add(word)
                 return
             }

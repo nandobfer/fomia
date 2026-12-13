@@ -141,6 +141,8 @@ describe("validação da resposta do chef", () => {
         expect(problems(insumo).some((text) => text.includes('passo 2 cita "caldo" como insumo'))).toBe(true)
         const acrescentado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e junte um caldo.", usa: ["i1", "i4"] }] })
         expect(problems(acrescentado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        const adverbio = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e junte também um caldo.", usa: ["i1", "i4"] }] })
+        expect(problems(adverbio).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         const semProduzir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e regue com o molho.", usa: ["i1", "i4"] }] })
         expect(problems(semProduzir).some((text) => text.includes('cita "molho" como insumo'))).toBe(true)
 
@@ -195,6 +197,18 @@ describe("validação da resposta do chef", () => {
         // Qualificador que muda o produto: "Leite sem lactose" não liga a "Leite integral"; "Leite" e "Leite integral" ligam.
         expect(withIngredient({ id: "i5", nome: "Leite sem lactose", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 }).some((text) => text.includes("que é outro produto"))).toBe(true)
         expect(withIngredient({ id: "i5", nome: "Leite", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 })).toEqual([])
+        // Desnatado ≠ semidesnatado, nos dois sentidos.
+        const skim = [...despensa, { ref: "D7", itemId: "item-semi", nome: "Leite semidesnatado", quantidade: 1, embalagem: "caixa" as const, conteudoValor: 1, conteudoUnidade: "l" as const, validade: null }, { ref: "D8", itemId: "item-desn", nome: "Leite desnatado", quantidade: 1, embalagem: "caixa" as const, conteudoValor: 1, conteudoUnidade: "l" as const, validade: null }]
+        const link = (nome: string, ref: string) => {
+            const base = answer()
+            base.ingredientes.push({ id: "i5", nome, quantidade: 200, medida: "ml", origem: "despensa", ref, consumoEmbalagens: 0.2 })
+            base.passos[1] = { ...base.passos[1]!, texto: "Junte {i1}, {i4} e {i5}.", usa: ["i1", "i4", "i5"] }
+            return problems(base, ctx({ despensa: skim }))
+        }
+        expect(link("Leite desnatado", "D7").some((text) => text.includes("que é outro produto"))).toBe(true)
+        expect(link("Leite semi-desnatado", "D8").some((text) => text.includes("que é outro produto"))).toBe(true)
+        expect(link("Leite semi desnatado", "D7")).toEqual([])
+        expect(link("Leite desnatado", "D8")).toEqual([])
         expect(withIngredient({ id: "i5", nome: "Leite integral morno", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 })).toEqual([])
     })
 
