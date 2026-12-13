@@ -8,10 +8,14 @@ export const RECIPE_DRAFT_PREFIX = "fomia:receitas:"
 export const recipeRequestDraftKey = (userId: string) => `${RECIPE_DRAFT_PREFIX}${userId}:pedido`
 export const adjustDraftKey = (userId: string, recipeId: string) => `${RECIPE_DRAFT_PREFIX}${userId}:ajuste:${recipeId}`
 
-/** Apaga todos os rascunhos das Receitas deste navegador (de qualquer conta). Nunca lança. */
-export function clearRecipeDrafts(storage: Storage | undefined = typeof window === "undefined" ? undefined : window.localStorage): void {
-    if (!storage) return
+/**
+ * Apaga todos os rascunhos das Receitas deste navegador (de qualquer conta). Nunca lança: o acesso ao `localStorage`
+ * (que pode lançar `SecurityError` quando o navegador bloqueia o armazenamento) fica dentro do bloco protegido.
+ */
+export function clearRecipeDrafts(given?: Storage): void {
     try {
+        const storage = given ?? (typeof window === "undefined" ? undefined : window.localStorage)
+        if (!storage) return
         const keys: string[] = []
         for (let index = 0; index < storage.length; index++) {
             const key = storage.key(index)

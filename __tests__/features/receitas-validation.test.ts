@@ -129,6 +129,23 @@ describe("validação da resposta do chef", () => {
         expect(list.some((text) => text.includes('"D9" não existe'))).toBe(true)
     })
 
+    it("recusa ingrediente fora da lista e fora do vocabulário no texto livre (queijo ralado, wasabi)", () => {
+        const base = answer({ passos: [answer().passos[0], { numero: 2, texto: "Junte {i1} e {i4}, cozinhe por 20 minutos e finalize com queijo ralado e wasabi.", usa: ["i1", "i4"] }] })
+        const list = problems(base)
+        expect(list.some((text) => text.includes('passo 2 usa a palavra "queijo"'))).toBe(true)
+        expect(list.some((text) => text.includes('passo 2 usa a palavra "wasabi"'))).toBe(true)
+    })
+
+    it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {
+        const base = answer({
+            passos: [
+                { numero: 1, texto: "Aqueça uma frigideira antiaderente em fogo médio e doure {i2} em cubos com {i3}, mexendo sempre, por cerca de 8 minutos.", usa: ["i2", "i3"] },
+                { numero: 2, texto: "Junte {i1} e {i4}, tampe e deixe cozinhar em fogo baixo até secar. Leve ao forno a 180 °C sobre papel-manteiga e sirva quente.", usa: ["i1", "i4"] },
+            ],
+        })
+        expect(problems(base)).toEqual([])
+    })
+
     it("recusa vínculo com outro produto e aceita uma variação legítima do nome", () => {
         const outro = answer()
         outro.ingredientes[0] = { id: "i1", nome: "Cebola", quantidade: 1, medida: "unidade", origem: "despensa", ref: "D1", consumoEmbalagens: 0.1 }
@@ -136,7 +153,42 @@ describe("validação da resposta do chef", () => {
 
         const variacao = answer()
         variacao.ingredientes[1] = { ...variacao.ingredientes[1]!, nome: "Frango desfiado" }
-        expect(validateChefAnswer(variacao, ctx()).ok).toBe(true)
+        const result = validateChefAnswer(variacao, ctx())
+        expect(result.ok).toBe(true)
+        // Nome canônico: a receita mostra o item vinculado.
+        expect(result.ok && result.receita.ingredientes.find((row) => row.id === "i2")!.nome).toBe("Peito de frango")
+        expect(result.ok && result.receita.passos[0]!.texto).toBe("Tempere peito de frango em cubos com sal.")
+    })
+
+    it("recusa nomes parecidos de produtos diferentes (farinha de mandioca ↔ farinha de trigo, leite de coco ↔ leite integral)", () => {
+        const despensa = [
+            ...pantry,
+            { ref: "D5", itemId: "item-trigo", nome: "Farinha de trigo", quantidade: 1, embalagem: "pacote" as const, conteudoValor: 500, conteudoUnidade: "g" as const, validade: null },
+            { ref: "D6", itemId: "item-leite", nome: "Leite integral", quantidade: 2, embalagem: "caixa" as const, conteudoValor: 1, conteudoUnidade: "l" as const, validade: null },
+        ]
+        const withIngredient = (ingredient: Record<string, unknown>) => {
+            const base = answer()
+            base.ingredientes.push(ingredient as never)
+            base.passos[1] = { ...base.passos[1]!, texto: "Junte {i1}, {i4} e {i5}.", usa: ["i1", "i4", "i5"] }
+            return problems(base, ctx({ despensa }))
+        }
+        expect(withIngredient({ id: "i5", nome: "Farinha de mandioca", quantidade: 100, medida: "g", origem: "despensa", ref: "D5", consumoEmbalagens: 0.2 }).some((text) => text.includes("que é outro produto"))).toBe(true)
+        expect(withIngredient({ id: "i5", nome: "Leite de coco", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 }).some((text) => text.includes("que é outro produto"))).toBe(true)
+        expect(withIngredient({ id: "i5", nome: "Farinha", quantidade: 100, medida: "g", origem: "despensa", ref: "D5", consumoEmbalagens: 0.2 })).toEqual([])
+    })
+
+    it("abreviação pontuada (\"g.\") também converte: 600 g. de um pacote de 500 g passa do saldo; 250 g. grava 0,5", () => {
+        const despensa = [...pantry, { ref: "D5", itemId: "item-trigo", nome: "Farinha de trigo", quantidade: 1, embalagem: "pacote" as const, conteudoValor: 500, conteudoUnidade: "g" as const, validade: null }]
+        const withAmount = (quantidade: number) => {
+            const base = answer()
+            base.ingredientes.push({ id: "i5", nome: "Farinha de trigo", quantidade, medida: "g.", origem: "despensa", ref: "D5", consumoEmbalagens: 0.1 })
+            base.passos[1] = { ...base.passos[1]!, texto: "Junte {i1}, {i4} e {i5}.", usa: ["i1", "i4", "i5"] }
+            return validateChefAnswer(base, ctx({ despensa }))
+        }
+        const over = withAmount(600)
+        expect(!over.ok && over.problemas.some((text) => text.includes("D5 (Farinha de trigo) soma 1.2"))).toBe(true)
+        const fits = withAmount(250)
+        expect(fits.ok && fits.receita.ingredientes.find((row) => row.id === "i5")!.consumoEmbalagens).toBe(0.5)
     })
 
     it("a fração vem da quantidade exibida quando a conversão é direta: 1.200 g passa do saldo mesmo com fração informada baixa", () => {

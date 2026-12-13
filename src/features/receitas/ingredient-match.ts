@@ -1,7 +1,7 @@
 import type { PantryContentUnit, PantryPackageType } from "@/features/despensa/constants"
 import { contentUnitsCompatible, convertContent, packageLabel, roundQuantity } from "@/features/despensa/units"
 import { comparableName } from "./basics"
-import { singular, wordsOf } from "./vocabulary"
+import { isTermCovered, mentionedTerms, singular, wordsOf } from "./vocabulary"
 
 /**
  * Ligação entre o ingrediente da receita e o item da despensa (módulo PURO): as referências `{iN}` do preparo, a
@@ -33,10 +33,15 @@ const STOP_WORDS = new Set(["de", "da", "do", "das", "dos", "com", "sem", "em", 
 const productWords = (nome: string) => wordsOf(nome).filter((word) => !STOP_WORDS.has(word) && !/\d/.test(word) && word.length > 1)
 
 /**
- * O ingrediente é o mesmo produto do item vinculado: as duas descrições compartilham ao menos uma palavra que identifica o
- * produto ("Frango desfiado" ↔ "Peito de frango", "Ovos" ↔ "Ovo caipira"). "Cebola" ↔ "Arroz branco" não.
+ * O ingrediente é o mesmo produto do item vinculado. Com termos do vocabulário no nome do ingrediente, TODOS eles
+ * precisam aparecer no nome do item, com os termos que os distinguem (o mais longo vence): "Frango desfiado" ↔ "Peito
+ * de frango" passa; "Farinha de mandioca" ↔ "Farinha de trigo" e "Leite de coco" ↔ "Leite integral" não. Sem termo
+ * conhecido, basta uma palavra que identifique o produto em comum. Aceito, o ingrediente passa a se chamar como o item
+ * (nome canônico), para a receita mostrar exatamente o que o "Cozinhei" desconta.
  */
 export function sameProduct(nome: string, itemNome: string): boolean {
+    const terms = mentionedTerms(nome)
+    if (terms.length) return terms.every((term) => isTermCovered(term, [itemNome]))
     const item = new Set(productWords(itemNome))
     return productWords(nome).some((word) => item.has(word))
 }
@@ -50,9 +55,12 @@ const MEASURE_UNITS: readonly [RegExp, PantryContentUnit][] = [
     [/^(unidades?|un|und)$/, "unidade"],
 ]
 
-/** Unidade de conteúdo da medida exibida ("300 g", "1 litro", "2 unidades"); `null` para medidas caseiras. */
+/** Primeira palavra da medida, sem acento, caixa nem pontuação ("g." → "g", "Kg," → "kg"). */
+const firstMeasureWord = (medida: string) => comparableName(medida).split(/[^a-z0-9]+/).find(Boolean) ?? ""
+
+/** Unidade de conteúdo da medida exibida ("300 g", "g.", "1 litro", "2 unidades"); `null` para medidas caseiras. */
 export function measureUnitOf(medida: string): PantryContentUnit | null {
-    const first = comparableName(medida).split(" ")[0] ?? ""
+    const first = firstMeasureWord(medida)
     return MEASURE_UNITS.find(([pattern]) => pattern.test(first))?.[1] ?? null
 }
 
@@ -75,8 +83,8 @@ export function derivedConsumption(quantidade: number | null, medida: string, it
         const converted = convertContent(quantidade, unit, item.conteudoUnidade)
         return converted === null ? null : roundQuantity(converted / item.conteudoValor)
     }
-    const first = singular(comparableName(medida).split(" ")[0] ?? "")
-    const labels = [packageLabel(item.embalagem, 1), packageLabel(item.embalagem, 2)].map((label) => singular(comparableName(label).split(" ")[0] ?? ""))
+    const first = singular(firstMeasureWord(medida))
+    const labels = [packageLabel(item.embalagem, 1), packageLabel(item.embalagem, 2)].map((label) => singular(firstMeasureWord(label)))
     if (first && labels.includes(first)) return roundQuantity(quantidade)
     return null
 }

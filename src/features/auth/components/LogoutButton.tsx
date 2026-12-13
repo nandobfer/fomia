@@ -17,8 +17,9 @@ export function LogoutButton({ collapsed = false, className }: { collapsed?: boo
 
     async function handleLogout() {
         setPending(true)
-        clearRecipeDrafts()
         try {
+            // A limpeza nunca impede o signOut (ela não lança, e fica dentro do try por garantia).
+            clearRecipeDrafts()
             await signOut({ redirect: false })
         } finally {
             window.location.assign(withBasePath(SIGN_IN_PATH))
