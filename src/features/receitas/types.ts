@@ -1,5 +1,14 @@
 import type { PantryPackageType } from "@/features/despensa/constants"
 import type { IngredientOrigin, PantryUsageLevel, RecipeVersionOrigin, RestrictionOption } from "./constants"
+import type { ChefAgentSettings } from "./schemas"
+
+/** Configuração do Agente Chef como a aba lê (com a disponibilidade agora). */
+export interface ChefAgentSettingsDto {
+    settings: ChefAgentSettings
+    isDefault: boolean
+    disponivel: boolean
+    motivo: string | null
+}
 
 /** Tipos das Receitas compartilhados entre servidor e navegador. */
 

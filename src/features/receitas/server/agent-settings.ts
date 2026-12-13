@@ -4,6 +4,7 @@ import { agentAvailability, assertAgentCatalog, loadAgentSettings, normalizeProv
 import { DomainError } from "@/lib/api/route"
 import { DEFAULT_RECIPE_RESTRICTIONS, RECIPE_AGENT_LABEL, RECIPE_AGENT_SETTINGS_KEY } from "../constants"
 import { chefAgentSettingsSchema, type ChefAgentSettings } from "../schemas"
+import type { ChefAgentSettingsDto } from "../types"
 
 /**
  * Configuração do Agente Chef (`ai_feature_settings`, chave `receitas`): a configuração padrão dos agentes de texto mais
@@ -12,13 +13,6 @@ import { chefAgentSettingsSchema, type ChefAgentSettings } from "../schemas"
  */
 
 export const CHEF_AGENT_SETTINGS_DEFAULTS: ChefAgentSettings = { ...AI_AGENT_SETTINGS_DEFAULTS, restricoes: DEFAULT_RECIPE_RESTRICTIONS.map((option) => ({ ...option })) }
-
-export interface ChefAgentSettingsDto {
-    settings: ChefAgentSettings
-    isDefault: boolean
-    disponivel: boolean
-    motivo: string | null
-}
 
 export const loadChefAgentSettings = () => loadAgentSettings(RECIPE_AGENT_SETTINGS_KEY, chefAgentSettingsSchema, CHEF_AGENT_SETTINGS_DEFAULTS)
 
