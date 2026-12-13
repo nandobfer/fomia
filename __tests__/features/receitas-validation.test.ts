@@ -136,6 +136,23 @@ describe("validação da resposta do chef", () => {
         expect(list.some((text) => text.includes('passo 2 usa a palavra "wasabi"'))).toBe(true)
     })
 
+    it("preparação que também é insumo (caldo, molho): sem estar produzida na receita é recusada; produzida e citada depois, passa", () => {
+        const insumo = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e adicione caldo.", usa: ["i1", "i4"] }] })
+        expect(problems(insumo).some((text) => text.includes('passo 2 cita "caldo" como insumo'))).toBe(true)
+        const acrescentado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e junte um caldo.", usa: ["i1", "i4"] }] })
+        expect(problems(acrescentado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        const semProduzir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e regue com o molho.", usa: ["i1", "i4"] }] })
+        expect(problems(semProduzir).some((text) => text.includes('cita "molho" como insumo'))).toBe(true)
+
+        const produzido = answer({
+            passos: [
+                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} até formar um caldo.", usa: ["i2", "i4", "i3"] },
+                { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
+            ],
+        })
+        expect(problems(produzido)).toEqual([])
+    })
+
     it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {
         const base = answer({
             passos: [
@@ -175,6 +192,10 @@ describe("validação da resposta do chef", () => {
         expect(withIngredient({ id: "i5", nome: "Farinha de mandioca", quantidade: 100, medida: "g", origem: "despensa", ref: "D5", consumoEmbalagens: 0.2 }).some((text) => text.includes("que é outro produto"))).toBe(true)
         expect(withIngredient({ id: "i5", nome: "Leite de coco", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 }).some((text) => text.includes("que é outro produto"))).toBe(true)
         expect(withIngredient({ id: "i5", nome: "Farinha", quantidade: 100, medida: "g", origem: "despensa", ref: "D5", consumoEmbalagens: 0.2 })).toEqual([])
+        // Qualificador que muda o produto: "Leite sem lactose" não liga a "Leite integral"; "Leite" e "Leite integral" ligam.
+        expect(withIngredient({ id: "i5", nome: "Leite sem lactose", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 }).some((text) => text.includes("que é outro produto"))).toBe(true)
+        expect(withIngredient({ id: "i5", nome: "Leite", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 })).toEqual([])
+        expect(withIngredient({ id: "i5", nome: "Leite integral morno", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 })).toEqual([])
     })
 
     it("abreviação pontuada (\"g.\") também converte: 600 g. de um pacote de 500 g passa do saldo; 250 g. grava 0,5", () => {

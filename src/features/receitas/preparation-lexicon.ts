@@ -22,13 +22,13 @@ cubinho rodela tira tirinha fatia lamina lasca porcao prato travessa tigela bowl
 fogo chama fogao microonda micro onda liquidificador processador batedeira mixer fouet batedor espatula colher garfo faca tabua peneira
 escorredor ralador pincel papel toalha manteiga? filme plastico aluminio vasilha recipiente pote jarra copo xicara concha grelha chapa
 airfryer fritadeira pressao tampa vapor banho maria minuto hora segundo grau c cm centimetro unidade terco quarto dobro fervura
-fervente brando alto alta forte receita preparo mistura massa molho caldo recheio cobertura creme liquido gordura espuma bolha brilho
+fervente brando alto alta forte receita preparo mistura liquido gordura espuma bolha brilho
 pronto pronta inteiro inteira aberto aberta restante excesso sobra bastante suficiente leve levemente delicadamente rapidamente
 completamente totalmente bem cuidadosamente constantemente sem parar devagar lentamente ate que sirva servir quente frio imediatamente
 fios fio pitada punhado gota camada lado lados ambos ambas vezes dourar volume tamanho espessura cm2 mm acompanhamento guarnicao
 decoracao finalizacao primeiro primeira segundo segunda terceiro ultimo ultima seguinte proximo proxima passo etapa anterior
 antiaderente pessoa lugar local limpo limpa geladeira freezer refrigerador pirex tempo dente rapido rapida lento lenta funda raso rasa
-maior menor pouquinho ligeiramente suavemente aproximado aproximada palito pure bolinha bolinho disco rolinho tirinha cozimento
+maior menor pouquinho ligeiramente suavemente aproximado aproximada palito bolinha bolinho disco rolinho tirinha cozimento
 fervendo borbulhar borbulhando metade inteiro`
 
 /** Radicais de verbos e particípios de cozinha (prefixos). */
@@ -53,9 +53,15 @@ const STEMS = VERB_STEMS.split(/\s+/).filter(Boolean)
 /** Palavras que só aparecem como ingrediente (nunca liberadas por radical: "levedura" não passa por "lev"). */
 const INGREDIENT_WORDS = new Set(INGREDIENT_VOCABULARY.flatMap((term) => wordsOf(term)).filter((word) => !ALLOWED_WORDS.has(word)))
 
+/**
+ * Preparações que também podem ser insumo comprado ("adicione caldo", "use massa"): só valem como algo PRODUZIDO na
+ * receita, conferido por `preparationProblems` — nunca como palavra livre.
+ */
+export const PREPARATION_PRODUCTS = new Set(["massa", "molho", "caldo", "recheio", "cobertura", "creme", "pure"])
+
 export function isPreparationWord(word: string): boolean {
     if (/^\d+([.,]\d+)?$/.test(word) || /^\d/.test(word)) return true
-    if (ALLOWED_WORDS.has(word)) return true
+    if (ALLOWED_WORDS.has(word) || PREPARATION_PRODUCTS.has(word)) return true
     if (INGREDIENT_WORDS.has(word)) return false
     return STEMS.some((stem) => word.startsWith(stem))
 }
@@ -63,6 +69,46 @@ export function isPreparationWord(word: string): boolean {
 /** Palavras do texto livre (sem as referências) que não são de preparo, sem repetir. */
 export function unknownPreparationWords(freeText: string): string[] {
     return [...new Set(wordsOf(stripUtensilPhrases(freeText)).filter((word) => !isPreparationWord(word)))]
+}
+
+const INDEFINITE = new Set(["um", "uma"])
+const DEFINITE = new Set(["o", "a", "do", "da", "no", "na", "ao", "pelo", "pela", "esse", "essa", "este", "esta", "desse", "dessa", "deste", "desta", "nesse", "nessa", "neste", "nesta"])
+/** Verbos de ACRESCENTAR um insumo: "adicione um caldo" é insumo, não algo produzido. */
+const INSERTION_STEMS = ["adicion", "acrescent", "junt", "coloq", "coloc", "ponh", "us", "utiliz", "despej", "reg", "inclu", "mistur", "pass", "cubr", "cobr", "unt", "pincel", "temper", "sirv", "serv"]
+/** Conectivos que indicam acrescentar ("com um molho", "de um caldo", "e um creme"). */
+const INSERTION_WORDS = new Set(["com", "de", "e", "em", "sobre"])
+const FEMININE = new Set(["massa", "cobertura"])
+const isInsertion = (word: string) => INSERTION_WORDS.has(word) || INSERTION_STEMS.some((stem) => word.startsWith(stem))
+
+/**
+ * Preparações no preparo (`massa`, `molho`, `caldo`, `recheio`, `cobertura`, `creme`, `purê`): só valem quando PRODUZIDAS
+ * na receita. A produção é apresentada com artigo indefinido sem verbo de acrescentar antes ("bata até formar uma
+ * massa", "faça um molho"); depois disso, a mesma preparação é citada com artigo definido ("abra a massa", "regue com o
+ * molho"), no mesmo passo ou nos seguintes. Sem artigo, com artigo definido antes de ser produzida, ou acrescentada
+ * ("adicione caldo", "junte um caldo"), é insumo: precisa estar na lista e ser citada por {iN}.
+ * `steps`: o texto livre de cada passo (sem as referências), em ordem; `skip`: palavras já apontadas em cada passo.
+ */
+export function preparationProblems(steps: readonly { numero: number; free: string; skip?: ReadonlySet<string> }[]): string[] {
+    const produced = new Set<string>()
+    const problems: string[] = []
+    for (const step of steps) {
+        const words = wordsOf(stripUtensilPhrases(step.free))
+        words.forEach((word, index) => {
+            if (!PREPARATION_PRODUCTS.has(word) || step.skip?.has(word)) return
+            const prev = words[index - 1] ?? ""
+            const before = words[index - 2] ?? ""
+            if (INDEFINITE.has(prev) && !isInsertion(before)) {
+                produced.add(word)
+                return
+            }
+            if (DEFINITE.has(prev) && produced.has(word)) return
+            const [um, o] = FEMININE.has(word) ? ["uma", "a"] : ["um", "o"]
+            problems.push(
+                `O passo ${step.numero} cita "${word}" como insumo. Se for ingrediente, inclua-o na lista e cite-o por {iN}; se for preparado na própria receita, apresente-o ao produzi-lo ("até formar ${um} ${word}") e depois cite "${o} ${word}".`,
+            )
+        })
+    }
+    return [...new Set(problems)]
 }
 
 /** Utensílio com nome de ingrediente não é ingrediente: "papel-manteiga" vira "papel". */

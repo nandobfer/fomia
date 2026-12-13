@@ -6,7 +6,7 @@ import { isExpired } from "./expiry"
 import { chefAnswerSchema, type ChefAnswer } from "./schemas"
 import type { RecipeContent, RecipeIngredient } from "./types"
 import { derivedConsumption, renderStepText, sameProduct, stepRefs, stripStepRefs } from "./ingredient-match"
-import { stripUtensilPhrases, unknownPreparationWords } from "./preparation-lexicon"
+import { preparationProblems, stripUtensilPhrases, unknownPreparationWords } from "./preparation-lexicon"
 import { isTermCovered, mentionedTerms, wordsOf } from "./vocabulary"
 
 /**
@@ -148,6 +148,7 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         const entry = ingredient.ref ? byRef.get(ingredient.ref.toUpperCase()) : undefined
         return entry ? [ingredient.nome, entry.nome] : [ingredient.nome]
     })
+    const preparations: { numero: number; free: string; skip: ReadonlySet<string> }[] = []
     for (const step of answer.passos) {
         const free = stripUtensilPhrases(stripStepRefs(step.texto))
         const terms = mentionedTerms(free)
@@ -160,7 +161,10 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         const reported = new Set(terms.flatMap((term) => wordsOf(term)))
         for (const word of unknownPreparationWords(free).filter((item) => !reported.has(item)))
             problemas.push(`O passo ${step.numero} usa a palavra "${word}", que não é de preparo. Se for ingrediente, inclua-o na lista e cite-o por {iN}; senão, reescreva o passo só com verbos, utensílios, tempo, temperatura e ponto.`)
+        preparations.push({ numero: step.numero, free, skip: reported })
     }
+    // 4c. Preparações que também são insumo (caldo, molho, massa...): só valem produzidas na própria receita.
+    problemas.push(...preparationProblems(preparations))
 
     // 8. Porções e "o que mudou".
     if (ctx.tipo === "criar" && answer.porcoes !== ctx.porcoes) problemas.push(`A receita precisa render ${ctx.porcoes} porções (veio com ${answer.porcoes}).`)

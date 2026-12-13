@@ -40,10 +40,33 @@ const productWords = (nome: string) => wordsOf(nome).filter((word) => !STOP_WORD
  * (nome canônico), para a receita mostrar exatamente o que o "Cozinhei" desconta.
  */
 export function sameProduct(nome: string, itemNome: string): boolean {
+    // Qualificador que muda a identidade do produto ou a compatibilidade com uma restrição ("sem lactose", "integral",
+    // "diet"...) no nome do ingrediente precisa estar também no item: "Leite sem lactose" não liga a "Leite integral".
+    const itemQualifiers = qualifiersOf(itemNome)
+    if (qualifiersOf(nome).some((qualifier) => !itemQualifiers.includes(qualifier))) return false
     const terms = mentionedTerms(nome)
     if (terms.length) return terms.every((term) => isTermCovered(term, [itemNome]))
     const item = new Set(productWords(itemNome))
     return productWords(nome).some((word) => item.has(word))
+}
+
+/** Qualificadores de identidade (forma canônica ← variações), comparados sem acento nem caixa e no singular. */
+const QUALIFIERS: readonly [string, readonly string[]][] = [
+    ["sem lactose", ["sem lactose", "zero lactose", "deslactosado", "lactose free"]],
+    ["sem gluten", ["sem gluten", "gluten free"]],
+    ["sem acucar", ["sem acucar", "zero acucar", "diet"]],
+    ["sem sal", ["sem sal", "sem sodio", "zero sodio"]],
+    ["light", ["light", "reduzido"]],
+    ["integral", ["integral"]],
+    ["desnatado", ["desnatado", "semidesnatado", "semi desnatado"]],
+    ["vegano", ["vegano", "vegetal", "plant based"]],
+    ["organico", ["organico"]],
+    ["defumado", ["defumado"]],
+]
+
+function qualifiersOf(nome: string): string[] {
+    const text = ` ${wordsOf(nome).join(" ")} `
+    return QUALIFIERS.filter(([, variants]) => variants.some((variant) => text.includes(` ${wordsOf(variant).join(" ")} `))).map(([canonical]) => canonical)
 }
 
 const MEASURE_UNITS: readonly [RegExp, PantryContentUnit][] = [
