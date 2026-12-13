@@ -34,4 +34,12 @@ registerMigrations(
             await reconcileStaleDeparaReadings()
         },
     },
+    // Pedidos ao Agente Chef parados em `processando` (o processo caiu no meio da geração) viram `erro` acionável.
+    {
+        name: "reconcile-recipe-generations",
+        run: async () => {
+            const { reconcileStaleRecipeGenerations } = await import("@/features/receitas/server/reconcile")
+            await reconcileStaleRecipeGenerations()
+        },
+    },
 )
