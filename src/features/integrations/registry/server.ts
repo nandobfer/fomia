@@ -38,8 +38,10 @@ export const APP_SERVER_ADAPTERS: readonly IntegrationServerAdapter[] = [
     gotenbergServer(),
     internalApiAdapter,
     cronsAdapter,
-    // Teste do hub "Agentes": disponibilidade do Agente de Despensa (sem gerar: nada é gasto no teste).
-    ...aiServerAdapters({ agentsTester: aiAgentsTester(async () => [await (await import("@/features/despensa/server/agent-settings")).pantryAgentCheck()]) }),
+    // Teste do hub "Agentes": disponibilidade do Agente de Despensa e do Agente Chef (sem gerar: nada é gasto no teste).
+    ...aiServerAdapters({
+        agentsTester: aiAgentsTester(async () => [await (await import("@/features/despensa/server/agent-settings")).pantryAgentCheck(), await (await import("@/features/receitas/server/agent-settings")).chefAgentCheck()]),
+    }),
     engramindServer(ENGRAMIND_MODULE_OPTIONS),
     exaServer({ userAgent: APP_USER_AGENT }),
     ...aiCostServerAdapters(),
