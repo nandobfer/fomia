@@ -51,18 +51,26 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
         router.replace("/receitas")
     }, [gone, router])
     const state = recipe.isPending || gone ? "carregando" : recipe.isError || !recipe.data ? "erro" : "receita"
-    // O ajuste exibido vem da lista de pedidos (a mesma fonte do detalhe) assim que ela chega — inclusive quando a primeira
-    // leitura já vem em `erro` sem Pusher: o aviso "ajustando" nunca fica preso ao detalhe antigo.
-    const listedAdjust = generations.data ? (generations.data.find((row) => row.tipo === "ajustar" && row.receitaId === id) ?? null) : undefined
-    const shown = recipe.data && listedAdjust !== undefined ? { ...recipe.data, ajuste: listedAdjust } : recipe.data
+    // O ajuste exibido vem da leitura MAIS RECENTE entre o detalhe e a lista de pedidos (a mesma coleção): uma lista antiga
+    // no cache não esconde a falha que o detalhe acabou de trazer, e um detalhe antigo não prende o aviso "ajustando".
+    // Quando as duas divergem, a mais antiga é relida (no máximo 2 vezes por divergência, sem ping-pong).
     const queryClient = useQueryClient()
-    const detailAdjusting = recipe.data?.ajuste?.status === "processando"
+    const listedAdjust = generations.data ? (generations.data.find((row) => row.tipo === "ajustar" && row.receitaId === id) ?? null) : undefined
+    const detailAdjust = recipe.data?.ajuste ?? null
+    const listIsNewer = listedAdjust !== undefined && generations.dataUpdatedAt >= recipe.dataUpdatedAt
+    const shown = recipe.data && listIsNewer ? { ...recipe.data, ajuste: listedAdjust ?? null } : recipe.data
+    const signature = (row: { id: string; status: string } | null | undefined) => (row ? `${row.id}:${row.status}` : "-")
+    const mismatch = recipe.data && listedAdjust !== undefined && signature(listedAdjust) !== signature(detailAdjust) ? `${signature(listedAdjust)}|${signature(detailAdjust)}` : null
+    const resyncs = useRef(new Map<string, number>())
     useEffect(() => {
-        // O detalhe ainda mostra o ajuste em andamento, mas ele já terminou (sumiu ou falhou): relê a receita (versão nova).
-        if (detailAdjusting && listedAdjust !== undefined && listedAdjust?.status !== "processando") void queryClient.invalidateQueries({ queryKey: recipeKeys.detail(id) })
-        // Só a cada leitura nova da lista: o detalhe relido não dispara outra releitura.
+        if (!mismatch) return
+        const count = resyncs.current.get(mismatch) ?? 0
+        if (count >= 2) return
+        resyncs.current.set(mismatch, count + 1)
+        void queryClient.invalidateQueries({ queryKey: listIsNewer ? recipeKeys.detail(id) : recipeKeys.generations })
+        // A cada leitura nova de qualquer das duas fontes.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [generations.dataUpdatedAt, detailAdjusting])
+    }, [mismatch, generations.dataUpdatedAt, recipe.dataUpdatedAt])
 
     return (
         <div className="mx-auto flex min-h-full w-full min-w-0 max-w-3xl flex-1 flex-col gap-5 lg:max-w-5xl" data-testid="recipe-detail">

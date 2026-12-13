@@ -101,8 +101,9 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   (`{ id, tipo }`) em `private-user-{id}`, com payload mínimo. Sem Pusher, a tela consulta os pedidos a cada 3 s
   enquanto há um em andamento. Com Pusher, a consulta é a cada 15 s, como rede de segurança. Quando um pedido em
   andamento some ou passa a `erro`, o livro e o detalhe da receita são relidos (o aviso "ajustando" vira o de falha).
-  No detalhe, o ajuste exibido vem da lista de pedidos assim que ela chega (mesmo quando a primeira leitura já vem em
-  `erro`), e o detalhe é relido se ainda dizia "ajustando".
+  No detalhe, o ajuste exibido vem da leitura mais recente entre o detalhe e a lista de pedidos: uma lista antiga no
+  cache não esconde a falha trazida pelo detalhe, e um detalhe antigo não prende o "ajustando". Quando as duas
+  divergem, a mais antiga é relida (no máximo 2 vezes por divergência).
 
 ## O chef: prompt, resposta e validação
 
@@ -136,11 +137,16 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   4. um termo do vocabulário aparece por extenso no texto do passo (fora da lista, ou sem a referência), ou o texto
      livre tem uma palavra que não é de preparo (`preparation-lexicon.ts`: conectivos, verbos de cozinha por radical,
      utensílios, tempo, temperatura, ponto e textura). Assim um ingrediente fora da lista é barrado mesmo fora do
-     vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio;
+     vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio. Preparações que também podem ser
+     insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita: apresentadas com
+     artigo indefinido sem verbo de acrescentar ("até formar um caldo") e depois citadas com artigo definido ("junte ao
+     caldo"); "adicione caldo" ou "junte um caldo" exigem o ingrediente na lista;
   5. outro nome vem com a origem "básico";
   6. na origem despensa: a `ref` não existe, aponta para **outro produto** (`sameProduct`: todo termo do vocabulário
      no nome do ingrediente precisa aparecer no nome do item, com o termo mais longo valendo — "Farinha de mandioca" não
-     liga a "Farinha de trigo"; sem termo conhecido, basta uma palavra do produto em comum), o item está em falta ou vencido, o consumo
+     liga a "Farinha de trigo"; sem termo conhecido, basta uma palavra do produto em comum; qualificadores de identidade
+     do ingrediente — sem lactose, sem glúten, sem açúcar/diet, sem sal, light, integral, desnatado, vegano, orgânico,
+     defumado — precisam estar no item: "Leite sem lactose" não liga a "Leite integral"), o item está em falta ou vencido, o consumo
      é ≤ 0 ou a soma do consumo do item passa do disponível. Quando a medida é de peso, volume ou unidades compatível
      com o conteúdo do item, ou o próprio tipo da embalagem ("1 lata"), a fração é **derivada da quantidade exibida**
      (`derivedConsumption`, 600 g de um pacote de 500 g = 1,2) e substitui a informada; com medida caseira, vale a

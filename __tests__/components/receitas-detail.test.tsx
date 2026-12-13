@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient } from "@tanstack/react-query"
 import { withQuery } from "../helpers/despensa-api"
 import { content, detail, generation, httpError, receitasApi, receitasApiState, resetReceitasApi } from "../helpers/receitas-api"
 
@@ -20,6 +21,7 @@ vi.mock("@nandobfer/perfix/react", () => ({ usePermissions: () => ({ can: () => 
 vi.mock("@/features/receitas/expiry", async (original) => ({ ...(await original<typeof import("@/features/receitas/expiry")>()), todayIso: () => "2026-12-13" }))
 
 const { RecipeDetailScreen } = await import("@/features/receitas/components/RecipeDetailScreen")
+const { recipeKeys } = await import("@/features/receitas/hooks/useRecipes")
 
 const renderDetail = () => render(withQuery(<RecipeDetailScreen userId="u1" id="r1" />))
 const cookRows = () => [
@@ -86,14 +88,38 @@ describe("detalhe da receita", () => {
 
     it("sem Pusher, aberto depois da falha: o detalhe diz 'ajustando' mas a lista de pedidos já vem em erro — mostra a falha", async () => {
         const running = generation({ id: "g8", tipo: "ajustar", receitaId: "r1" })
+        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." }
+        // A primeira leitura do detalhe é de antes da falha; as seguintes já a trazem (o servidor é uma fonte só).
         receitasApiState.detail = detail({ ajuste: running })
-        receitasApiState.generations = [{ ...running, status: "erro", erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." }]
+        receitasApiState.generations = [failed]
+        const original = receitasApi.get.getMockImplementation()!
+        receitasApi.get.mockImplementation(async (url: string) => {
+            const response = await original(url)
+            if (url === "/receitas/r1") receitasApiState.detail = detail({ ajuste: failed })
+            return response
+        })
         renderDetail()
         expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
         await waitFor(() => expect(screen.queryByText("O chef está ajustando a receita…")).toBeNull())
         expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
         // O detalhe é relido para trazer o estado atual da receita.
         await waitFor(() => expect(receitasApiState.calls.filter((call) => call.method === "get" && call.url === "/receitas/r1").length).toBeGreaterThanOrEqual(2))
+        receitasApi.get.mockImplementation(original)
+    })
+
+    it("lista de pedidos antiga e vazia no cache não esconde a falha que o detalhe acabou de trazer; a lista é relida", async () => {
+        const failed = generation({ id: "g9", tipo: "ajustar", receitaId: "r1", status: "erro", erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." })
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })
+        client.setQueryData(recipeKeys.generations, [])
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        receitasApiState.detail = detail({ ajuste: failed })
+        receitasApiState.generations = [failed]
+        render(withQuery(<RecipeDetailScreen userId="u1" id="r1" />, client))
+        expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
+        expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
+        await waitFor(() => expect(receitasApiState.calls.some((call) => call.method === "get" && call.url === "/receitas/geracoes")).toBe(true))
+        // Depois de relida, a lista concorda com o detalhe e o aviso continua.
+        expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
     })
 
     it("Cozinhei: edita, desmarca e desconta só o confirmado; o item que saiu fica fora", async () => {
