@@ -98,7 +98,8 @@ export function useRecipeVersion(id: string, numero: number | null) {
 }
 
 export function useCookReview(id: string, enabled: boolean) {
-    return useQuery({ queryKey: recipeKeys.cook(id), enabled, staleTime: 0, queryFn: async () => unwrapApi((await api.get<ApiResponse<CookRowDto[]>>(`/receitas/${id}/cozinhar`)).data) })
+    // Sem releitura ao voltar à aba: a conferência remonta com os valores sugeridos a cada leitura nova.
+    return useQuery({ queryKey: recipeKeys.cook(id), enabled, staleTime: 0, refetchOnWindowFocus: false, queryFn: async () => unwrapApi((await api.get<ApiResponse<CookRowDto[]>>(`/receitas/${id}/cozinhar`)).data) })
 }
 
 /** Status HTTP de um erro do axios (ou `null`). */

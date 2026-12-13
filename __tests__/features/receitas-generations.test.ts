@@ -15,8 +15,8 @@ const recipes = memoryModel()
 const preferences = memoryModel()
 const pantry = memoryModel()
 const tasks: (() => Promise<unknown>)[] = []
-const publishUserEvent = vi.fn(async (..._args: unknown[]) => undefined)
-const recordAudit = vi.fn(async (..._args: unknown[]) => undefined)
+const publishUserEvent = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
+const recordAudit = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
 const availability = vi.fn(async () => ({ available: true, reason: null as string | null }))
 const runChef = vi.fn()
 const restricoes = [

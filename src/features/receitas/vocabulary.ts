@@ -207,7 +207,7 @@ export function mentionedTerms(text: string): string[] {
         .filter(({ words: inner }) => {
             const longer = found.filter(({ words: outer }) => outer.length > inner.length && containsSequence(outer, inner))
             if (!longer.length) return true
-            let remaining = [...words]
+            const remaining = [...words]
             for (const { words: outer } of longer) {
                 for (let start = 0; start + outer.length <= remaining.length; start++) {
                     if (outer.every((word, offset) => remaining[start + offset] === word)) remaining.splice(start, outer.length, "|")

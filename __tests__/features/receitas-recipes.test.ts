@@ -13,8 +13,8 @@ import type { RecipeContent } from "@/features/receitas/types"
 const recipes = memoryModel()
 const generations = memoryModel()
 const pantry = memoryModel()
-const publishUserEvent = vi.fn(async (..._args: unknown[]) => undefined)
-const recordAudit = vi.fn(async (..._args: unknown[]) => undefined)
+const publishUserEvent = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
+const recordAudit = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
 
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined) }))
 vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(recipes, pantry) }))
