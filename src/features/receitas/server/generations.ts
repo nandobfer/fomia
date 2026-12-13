@@ -52,6 +52,7 @@ function resolveRestrictions(keys: readonly string[], options: readonly Restrict
 
 /** Gerações da pessoa (em andamento ou com falha), da mais nova para a mais antiga. */
 export async function listRecipeGenerations(userId: string, now = new Date()): Promise<RecipeGenerationDto[]> {
+    await dbConnect()
     await reconcileStaleRecipeGenerations(now, userId)
     const rows = await RecipeGeneration.find({ userId: oid(userId) }).sort({ createdAt: -1, _id: -1 }).lean<IRecipeGeneration[]>()
     return rows.map(toGenerationDto)
