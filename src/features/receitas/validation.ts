@@ -5,19 +5,21 @@ import type { PantryUsageLevel } from "./constants"
 import { isExpired } from "./expiry"
 import { chefAnswerSchema, type ChefAnswer } from "./schemas"
 import type { RecipeContent, RecipeIngredient } from "./types"
+import { derivedConsumption, renderStepText, sameProduct, stepRefs, stripStepRefs } from "./ingredient-match"
 import { isTermCovered, mentionedTerms } from "./vocabulary"
 
 /**
  * Validação da resposta do Agente Chef (módulo PURO), antes de gravar ou exibir. Devolve a receita pronta para gravar
  * ou a lista de problemas em pt-BR, que vira o pedido de correção ao chef. Regras:
  *
- * 1. formato (Zod);
+ * 1. formato (Zod): medida legível e quantidade positiva (só "a gosto" dispensa o número);
  * 2. ids de ingrediente únicos e passos numerados 1..n;
- * 3. todo `usa` existe e todo ingrediente da lista é usado em algum passo;
- * 4. nenhum ingrediente citado no texto de um passo fica fora da lista (vocabulário);
+ * 3. o preparo cita ingrediente só pela referência `{iN}` da lista (o `usa` sai delas e, se vier, precisa bater), e
+ *    todo ingrediente da lista é usado em algum passo;
+ * 4. ingrediente do vocabulário escrito por extenso no texto é recusado (fora da lista, ou sem a referência);
  * 5. básicos viram origem "básico" (e só eles podem ser básicos);
- * 6. origem despensa: vínculo existente, item disponível (com quantidade e não vencido), consumo > 0 e a soma dentro
- *    do disponível;
+ * 6. origem despensa: vínculo existente com o mesmo produto, item disponível (com quantidade e não vencido), consumo
+ *    > 0 — derivado da quantidade exibida quando a conversão é direta — e a soma dentro do disponível;
  * 7. posição 1 do slider: nada para comprar;
  * 8. na criação, as porções pedidas; no ajuste, o resumo "o que mudou".
  */
@@ -73,13 +75,19 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         if (step.numero !== index + 1) problemas.push(`Os passos precisam estar numerados em ordem, de 1 a ${answer.passos.length} (o ${index + 1}º veio com o número ${step.numero}).`)
     })
 
-    // 3. `usa` existentes e ingredientes sem uso.
+    // 3. Referências `{iN}` do preparo (a única forma de citar ingrediente), `usa` coerente com elas e ingredientes sem uso.
     const used = new Set<string>()
+    const stepUses = new Map<number, string[]>()
     for (const step of answer.passos) {
-        for (const id of step.usa) {
-            if (!ids.has(id)) problemas.push(`O passo ${step.numero} usa o ingrediente "${id}", que não está na lista de ingredientes.`)
+        const refs = [...new Set(stepRefs(step.texto))]
+        for (const id of refs) {
+            if (!ids.has(id)) problemas.push(`O passo ${step.numero} cita {${id}}, que não está na lista de ingredientes.`)
             used.add(id)
         }
+        const declared = [...new Set(step.usa)]
+        if (declared.length && (declared.length !== refs.length || declared.some((id) => !refs.includes(id))))
+            problemas.push(`O passo ${step.numero} declara em "usa" [${declared.join(", ")}], mas o texto cita [${refs.join(", ")}]. Cite no texto, com {iN}, exatamente os ingredientes que o passo usa.`)
+        stepUses.set(step.numero, refs)
     }
     for (const ingredient of answer.ingredientes) {
         if (!used.has(ingredient.id)) problemas.push(`O ingrediente "${ingredient.nome}" está na lista mas não é usado em nenhum passo; use-o no preparo ou tire-o da lista.`)
@@ -113,26 +121,34 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
             problemas.push(`"${ingredient.nome}" usa ${entry.ref} (${entry.nome}), que ${why} e não pode ser usado${ctx.slider === 1 ? "" : "; se precisar dele, coloque como \"comprar\""}.`)
             continue
         }
-        if (!ingredient.consumoEmbalagens || ingredient.consumoEmbalagens <= 0) {
+        if (!sameProduct(ingredient.nome, entry.nome)) {
+            problemas.push(`"${ingredient.nome}" está ligado a ${entry.ref} (${entry.nome}), que é outro produto. Ligue cada ingrediente ao item da despensa dele, com um nome que o identifique.`)
+            continue
+        }
+        // A quantidade exibida manda quando a conversão é direta (300 g de um pacote de 500 g = 0,6): o teto do estoque e o
+        // desconto do "Cozinhei" usam a mesma fração que a pessoa lê.
+        const fracao = derivedConsumption(ingredient.quantidade, ingredient.medida, entry) ?? ingredient.consumoEmbalagens
+        if (!fracao || fracao <= 0) {
             problemas.push(`"${ingredient.nome}" (${entry.ref}) precisa de "consumoEmbalagens": a fração da embalagem usada, maior que zero.`)
             continue
         }
-        consumo.set(entry.ref, (consumo.get(entry.ref) ?? 0) + ingredient.consumoEmbalagens)
-        ingredientes.push({ ...base, origem: "despensa", itemId: entry.itemId, nomeItem: entry.nome, consumoEmbalagens: roundQuantity(ingredient.consumoEmbalagens), embalagem: entry.embalagem, validade: entry.validade })
+        consumo.set(entry.ref, (consumo.get(entry.ref) ?? 0) + fracao)
+        ingredientes.push({ ...base, origem: "despensa", itemId: entry.itemId, nomeItem: entry.nome, consumoEmbalagens: roundQuantity(fracao), embalagem: entry.embalagem, validade: entry.validade })
     }
     for (const [ref, total] of consumo) {
         const entry = byRef.get(ref.toUpperCase())!
         if (total > entry.quantidade + EPSILON) problemas.push(`O consumo de ${ref} (${entry.nome}) soma ${roundQuantity(total)} embalagem(ns), mas só há ${entry.quantidade}. Use no máximo o disponível${ctx.slider === 1 ? "" : " e coloque o excedente como \"comprar\""}.`)
     }
 
-    // 4. Ingredientes citados no preparo e fora da lista.
+    // 4. Ingrediente escrito por extenso no preparo (fora das referências): fora da lista, ou sem a referência `{iN}`.
     const names = answer.ingredientes.flatMap((ingredient) => {
         const entry = ingredient.ref ? byRef.get(ingredient.ref.toUpperCase()) : undefined
         return entry ? [ingredient.nome, entry.nome] : [ingredient.nome]
     })
     for (const step of answer.passos) {
-        for (const term of mentionedTerms(step.texto)) {
+        for (const term of mentionedTerms(stripStepRefs(step.texto))) {
             if (!isTermCovered(term, names)) problemas.push(`O passo ${step.numero} cita "${term}", que não está na lista de ingredientes. Inclua-o na lista (com quantidade e origem) ou tire-o do preparo.`)
+            else problemas.push(`O passo ${step.numero} escreve "${term}" por extenso; cite os ingredientes no texto só pela referência {iN} da lista.`)
         }
     }
 
@@ -141,9 +157,17 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
     if (ctx.tipo === "ajustar" && !answer.oQueMudou) problemas.push(`Explique em "oQueMudou" o que mudou em relação à receita anterior.`)
 
     if (problemas.length) return { ok: false, problemas: [...new Set(problemas)].slice(0, MAX_PROBLEMS) }
+    const nameById = new Map(answer.ingredientes.map((ingredient) => [ingredient.id, ingredient.nome]))
     return {
         ok: true,
         oQueMudou: ctx.tipo === "ajustar" ? answer.oQueMudou : null,
-        receita: { titulo: answer.titulo, descricao: answer.descricao, porcoes: answer.porcoes, tempoPreparoMin: answer.tempoPreparoMin, ingredientes, passos: answer.passos.map((step) => ({ numero: step.numero, texto: step.texto, usa: [...new Set(step.usa)] })) },
+        receita: {
+            titulo: answer.titulo,
+            descricao: answer.descricao,
+            porcoes: answer.porcoes,
+            tempoPreparoMin: answer.tempoPreparoMin,
+            ingredientes,
+            passos: answer.passos.map((step) => ({ numero: step.numero, texto: renderStepText(step.texto, nameById), usa: stepUses.get(step.numero) ?? [] })),
+        },
     }
 }

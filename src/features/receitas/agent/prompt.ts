@@ -22,7 +22,7 @@ const RESPONSE_SHAPE = `{
     { "id": "i3", "nome": "Cebola", "quantidade": 1, "medida": "unidade média", "origem": "comprar" }
   ],
   "passos": [
-    { "numero": 1, "texto": "Pique a cebola e refogue ...", "usa": ["i3"] }
+    { "numero": 1, "texto": "Pique {i3} e refogue ...", "usa": ["i3"] }
   ],
   "oQueMudou": null
 }`
@@ -35,11 +35,11 @@ Regras obrigatórias:
 - A receita rende exatamente o número de porções pedido, com quantidades dimensionadas para ele.
 - Respeite a regra do slider de uso da despensa.
 - Básicos sempre disponíveis, em qualquer posição: ${RECIPE_BASICS.join(", ")}. Use a origem "basico" para eles; eles nunca são compra.
-- Itens da despensa: só os da seção "Disponíveis", pela referência (D1, D2...), com "consumoEmbalagens" = fração de UMA embalagem usada (ex.: 300 g de um pacote de 1 kg = 0.3). A soma do consumo de um item não passa da quantidade disponível. Se precisar de mais, o excedente vai numa linha separada com origem "comprar" (só quando o slider permite comprar).
+- Itens da despensa: só os da seção "Disponíveis", pela referência (D1, D2...), com um nome que identifique aquele item (nunca ligue um ingrediente a outro produto) e "consumoEmbalagens" = fração de UMA embalagem usada (ex.: 300 g de um pacote de 1 kg = 0.3). Prefira medidas na unidade do conteúdo do item (g, kg, ml, L, unidades) ou na própria embalagem ("1 lata"): a fração é conferida por elas. A soma do consumo de um item não passa da quantidade disponível. Se precisar de mais, o excedente vai numa linha separada com origem "comprar" (só quando o slider permite comprar).
 - Itens da seção "Indisponíveis" (em falta ou vencidos) nunca têm origem "despensa". Itens vencidos nunca são usados.
-- Todo ingrediente citado no modo de preparo está na lista de ingredientes, inclusive água e sal. Cite-os nos passos com o mesmo nome da lista. Todo ingrediente da lista é usado em algum passo.
-- Os passos são numerados de 1 a N, em ordem lógica e coerente (pré-preparo, cozimento, finalização), e cada um lista em "usa" os ids dos ingredientes que usa.
-- Quantidades com medidas caseiras legíveis ("2 colheres de sopa", "300 g", "1 xícara"); use "quantidade": null só para "a gosto".
+- No texto dos passos, cite TODO ingrediente SOMENTE pela referência entre chaves ({i1}, {i2}...), nunca pelo nome por extenso, inclusive água e sal: "Refogue {i3} em {i4}". O app troca a referência pelo nome. Assim todo ingrediente do preparo está na lista. Todo ingrediente da lista é citado em algum passo.
+- Os passos são numerados de 1 a N, em ordem lógica e coerente (pré-preparo, cozimento, finalização), e "usa" lista exatamente os ids citados no texto do passo.
+- Todo ingrediente tem "quantidade" (número maior que zero) e "medida" legível ("2 colheres de sopa", "300 g", "1 xícara"); só "quantidade": null com "medida": "a gosto".
 - Nunca invente ingrediente fora da lista e nunca use ingrediente que fere as restrições.
 
 Responda APENAS com um objeto JSON, sem texto antes ou depois, neste formato:
@@ -146,7 +146,7 @@ export function buildChefPrompt(input: ChefPromptInput): string {
 
     if (input.tipo === "ajustar" && input.ajuste) {
         parts.push(`## Receita atual\n${JSON.stringify(recipeWithRefs(input.ajuste.receita, input.despensa), null, 2)}`)
-        parts.push(`## Ajuste pedido\n${input.ajuste.texto.trim()}\n\nDevolva a receita completa já ajustada, seguindo todas as regras, e resuma em "oQueMudou" o que mudou.`)
+        parts.push(`## Ajuste pedido\n${input.ajuste.texto.trim()}\n\nDevolva a receita completa já ajustada, seguindo todas as regras (os passos com as referências {iN} no texto), e resuma em "oQueMudou" o que mudou.`)
     } else parts.push("Crie a receita agora.")
 
     if (input.correcao) {

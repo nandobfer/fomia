@@ -54,10 +54,10 @@ const valid = JSON.stringify({
         { id: "i2", nome: "Água", quantidade: 2, medida: "xícaras", origem: "basico" },
         { id: "i3", nome: "Sal", quantidade: null, medida: "a gosto", origem: "basico" },
     ],
-    passos: [{ numero: 1, texto: "Cozinhe o arroz na água com sal.", usa: ["i1", "i2", "i3"] }],
+    passos: [{ numero: 1, texto: "Cozinhe {i1} em {i2} com {i3}.", usa: ["i1", "i2", "i3"] }],
     oQueMudou: null,
 })
-const invalid = valid.replace("Cozinhe o arroz na água com sal.", `Cozinhe o arroz na água com sal e cebola. ${SECRET}-RESPOSTA`)
+const invalid = valid.replace("Cozinhe {i1} em {i2} com {i3}.", `Cozinhe {i1} em {i2} com {i3} e cebola. ${SECRET}-RESPOSTA`)
 
 describe("Agente Chef", () => {
     beforeEach(() => {

@@ -105,19 +105,31 @@ export type RecipeListFilters = z.infer<typeof recipeListFiltersSchema>
 
 /** Resposta do chef (o que a IA devolve; os vínculos usam as referências curtas `D1…Dn`). */
 const optionalNumber = z.preprocess((value) => (value === undefined ? null : value), z.number().finite().positive().nullable())
-export const chefIngredientSchema = z.object({
-    id: z.string().trim().min(1).max(20),
-    nome: z.string().trim().min(1).max(80),
-    quantidade: optionalNumber,
-    medida: z.string().trim().max(40).default(""),
-    origem: z.enum(INGREDIENT_ORIGINS),
-    ref: z.preprocess((value) => (value === undefined || value === "" ? null : value), z.string().trim().max(10).nullable()),
-    consumoEmbalagens: optionalNumber,
-})
+/** "a gosto" (sem acento nem caixa): a única medida que dispensa a quantidade. */
+export const isToTaste = (medida: string) => normalizeName(medida) === "a gosto"
+
+/**
+ * Ingrediente da resposta: medida legível obrigatória e quantidade positiva — só `quantidade: null` com a medida "a
+ * gosto" dispensa o número. Quantidade ausente ou medida vazia são recusadas (o chef corrige).
+ */
+export const chefIngredientSchema = z
+    .object({
+        id: z.string().trim().min(1).max(20),
+        nome: z.string().trim().min(1).max(80),
+        quantidade: z.number().finite().positive().nullable(),
+        medida: z.string().trim().min(1).max(40),
+        origem: z.enum(INGREDIENT_ORIGINS),
+        ref: z.preprocess((value) => (value === undefined || value === "" ? null : value), z.string().trim().max(10).nullable()),
+        consumoEmbalagens: optionalNumber,
+    })
+    .superRefine((ingredient, ctx) => {
+        if (ingredient.quantidade === null && !isToTaste(ingredient.medida)) ctx.addIssue({ code: "custom", path: ["quantidade"], message: "Informe a quantidade (só \"a gosto\" dispensa o número)" })
+    })
 export const chefStepSchema = z.object({
     numero: z.number().int().min(1),
     texto: z.string().trim().min(1).max(1000),
-    usa: z.array(z.string().trim().min(1).max(20)).max(60),
+    /** Opcional: os ingredientes do passo vêm das referências `{iN}` do texto; se vier, precisa bater com elas. */
+    usa: z.array(z.string().trim().min(1).max(20)).max(60).default([]),
 })
 export const chefAnswerSchema = z.object({
     titulo: z.string().trim().min(1).max(120),

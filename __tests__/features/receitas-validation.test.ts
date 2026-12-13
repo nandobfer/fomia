@@ -29,8 +29,8 @@ const answer = (over: Record<string, unknown> = {}) => ({
         { id: "i4", nome: "Água", quantidade: 2, medida: "xícaras", origem: "basico" },
     ],
     passos: [
-        { numero: 1, texto: "Tempere o frango em cubos com sal.", usa: ["i2", "i3"] },
-        { numero: 2, texto: "Junte o arroz e a água e cozinhe por 20 minutos.", usa: ["i1", "i4"] },
+        { numero: 1, texto: "Tempere {i2} em cubos com {i3}.", usa: ["i2", "i3"] },
+        { numero: 2, texto: "Junte {i1} e {i4} e cozinhe por 20 minutos.", usa: ["i1", "i4"] },
     ],
     oQueMudou: null,
     ...over,
@@ -42,13 +42,15 @@ const problems = (raw: unknown, context = ctx()) => {
 }
 
 describe("validação da resposta do chef", () => {
-    it("aceita uma receita válida e liga os ingredientes da despensa aos itens", () => {
+    it("aceita uma receita válida, liga os ingredientes da despensa aos itens e escreve o preparo com os nomes", () => {
         const result = validateChefAnswer(answer(), ctx())
         expect(result.ok).toBe(true)
         if (!result.ok) return
         const frango = result.receita.ingredientes.find((row) => row.id === "i2")!
         expect(frango).toMatchObject({ origem: "despensa", itemId: "item-frango", nomeItem: "Peito de frango", consumoEmbalagens: 0.3, embalagem: "bandeja", validade: "2026-12-15" })
         expect(result.receita.ingredientes.find((row) => row.id === "i3")!.origem).toBe("basico")
+        expect(result.receita.passos[0]).toEqual({ numero: 1, texto: "Tempere peito de frango em cubos com sal.", usa: ["i2", "i3"] })
+        expect(result.receita.passos[1]!.texto).toBe("Junte arroz branco e água e cozinhe por 20 minutos.")
     })
 
     it("recusa a resposta fora do formato", () => {
@@ -56,27 +58,45 @@ describe("validação da resposta do chef", () => {
         expect(problems("texto solto")[0]).toMatch(/formato JSON/)
     })
 
-    it("recusa um ingrediente citado no preparo que não está na lista (cebola e água)", () => {
+    it("exige quantidade e medida; só 'a gosto' dispensa o número", () => {
+        const semQuantidade = answer()
+        semQuantidade.ingredientes[3] = { id: "i4", nome: "Água", medida: "xícaras", origem: "basico" } as never
+        expect(problems(semQuantidade)[0]).toMatch(/ingredientes\.3\.quantidade/)
+        const semMedida = answer()
+        semMedida.ingredientes[3] = { id: "i4", nome: "Água", quantidade: 2, medida: " ", origem: "basico" }
+        expect(problems(semMedida)[0]).toMatch(/ingredientes\.3\.medida/)
+        const nulaSemGosto = answer()
+        nulaSemGosto.ingredientes[3] = { id: "i4", nome: "Água", quantidade: null, medida: "xícaras", origem: "basico" }
+        expect(problems(nulaSemGosto)[0]).toMatch(/ingredientes\.3\.quantidade/)
+        expect(validateChefAnswer(answer(), ctx()).ok).toBe(true)
+    })
+
+    it("recusa ingrediente escrito por extenso no preparo: fora da lista (cebola, água, pistache) ou sem a referência", () => {
         const semAgua = answer({
             ingredientes: answer().ingredientes.filter((row) => row.id !== "i4"),
             passos: [
-                { numero: 1, texto: "Refogue a cebola e tempere o frango com sal.", usa: ["i2", "i3"] },
-                { numero: 2, texto: "Junte o arroz e cubra com água.", usa: ["i1"] },
+                { numero: 1, texto: "Refogue a cebola e tempere {i2} com {i3}.", usa: ["i2", "i3"] },
+                { numero: 2, texto: "Junte {i1}, cubra com água e finalize com pistache.", usa: ["i1"] },
             ],
         })
         const list = problems(semAgua)
         expect(list.some((text) => text.includes('passo 1 cita "cebola"'))).toBe(true)
         expect(list.some((text) => text.includes('passo 2 cita "agua"'))).toBe(true)
+        expect(list.some((text) => text.includes('passo 2 cita "pistache"'))).toBe(true)
+
+        const porExtenso = answer({ passos: [{ numero: 1, texto: "Tempere o frango com {i3}.", usa: ["i3"] }, answer().passos[1]] })
+        expect(problems(porExtenso).some((text) => text.includes('escreve "frango" por extenso'))).toBe(true)
     })
 
-    it("recusa um `usa` inexistente e um ingrediente sem uso", () => {
-        const list = problems(answer({ passos: [{ numero: 1, texto: "Tempere o frango com sal.", usa: ["i2", "i3", "i9"] }, { numero: 2, texto: "Cozinhe com água.", usa: ["i4"] }] }))
-        expect(list.some((text) => text.includes('"i9"'))).toBe(true)
+    it("recusa referência inexistente, `usa` que contradiz o texto e ingrediente sem uso", () => {
+        const list = problems(answer({ passos: [{ numero: 1, texto: "Tempere {i2} com {i3} e {i9}." }, { numero: 2, texto: "Cozinhe com {i4}.", usa: ["i4", "i1"] }] }))
+        expect(list.some((text) => text.includes("{i9}"))).toBe(true)
+        expect(list.some((text) => text.includes('passo 2 declara em "usa"'))).toBe(true)
         expect(list.some((text) => text.includes('"Arroz branco" está na lista mas não é usado'))).toBe(true)
     })
 
     it("recusa passos fora de ordem e ids repetidos", () => {
-        const list = problems(answer({ passos: [{ numero: 2, texto: "Tempere o frango com sal.", usa: ["i2", "i3"] }, { numero: 1, texto: "Junte o arroz e a água.", usa: ["i1", "i4"] }] }))
+        const list = problems(answer({ passos: [{ ...answer().passos[0]!, numero: 2 }, { ...answer().passos[1]!, numero: 1 }] }))
         expect(list.some((text) => text.includes("numerados em ordem"))).toBe(true)
         const ids = answer()
         ids.ingredientes[3] = { ...ids.ingredientes[3]!, id: "i3" }
@@ -91,7 +111,7 @@ describe("validação da resposta do chef", () => {
 
         const azeite = answer()
         azeite.ingredientes.push({ id: "i5", nome: "Azeite", quantidade: 1, medida: "colher de sopa", origem: "basico" })
-        azeite.passos[0] = { ...azeite.passos[0]!, texto: "Tempere o frango com sal e azeite.", usa: ["i2", "i3", "i5"] }
+        azeite.passos[0] = { ...azeite.passos[0]!, texto: "Tempere {i2} com {i3} e {i5}.", usa: ["i2", "i3", "i5"] }
         expect(problems(azeite).some((text) => text.includes('"Azeite" não é um dos básicos'))).toBe(true)
     })
 
@@ -102,25 +122,46 @@ describe("validação da resposta do chef", () => {
             { id: "i6", nome: "Iogurte natural", quantidade: 1, medida: "pote", origem: "despensa", ref: "D4", consumoEmbalagens: 1 },
             { id: "i7", nome: "Ervilha", quantidade: 50, medida: "g", origem: "despensa", ref: "D9", consumoEmbalagens: 0.2 },
         )
-        base.passos[1] = { ...base.passos[1]!, texto: "Junte o arroz, a água, o leite, o iogurte e a ervilha.", usa: ["i1", "i4", "i5", "i6", "i7"] }
+        base.passos[1] = { ...base.passos[1]!, texto: "Junte {i1}, {i4}, {i5}, {i6} e {i7}.", usa: ["i1", "i4", "i5", "i6", "i7"] }
         const list = problems(base)
         expect(list.some((text) => text.includes("em falta"))).toBe(true)
         expect(list.some((text) => text.includes("vencido"))).toBe(true)
         expect(list.some((text) => text.includes('"D9" não existe'))).toBe(true)
     })
 
+    it("recusa vínculo com outro produto e aceita uma variação legítima do nome", () => {
+        const outro = answer()
+        outro.ingredientes[0] = { id: "i1", nome: "Cebola", quantidade: 1, medida: "unidade", origem: "despensa", ref: "D1", consumoEmbalagens: 0.1 }
+        expect(problems(outro).some((text) => text.includes('"Cebola" está ligado a D1 (Arroz branco), que é outro produto'))).toBe(true)
+
+        const variacao = answer()
+        variacao.ingredientes[1] = { ...variacao.ingredientes[1]!, nome: "Frango desfiado" }
+        expect(validateChefAnswer(variacao, ctx()).ok).toBe(true)
+    })
+
+    it("a fração vem da quantidade exibida quando a conversão é direta: 1.200 g passa do saldo mesmo com fração informada baixa", () => {
+        const base = answer()
+        base.ingredientes[1] = { ...base.ingredientes[1]!, quantidade: 1200, medida: "g", consumoEmbalagens: 0.1 }
+        expect(problems(base).some((text) => text.includes("D2 (Peito de frango) soma 1.2"))).toBe(true)
+
+        const derivada = answer()
+        derivada.ingredientes[1] = { ...derivada.ingredientes[1]!, quantidade: 0.5, medida: "kg", consumoEmbalagens: 0.9 }
+        const result = validateChefAnswer(derivada, ctx())
+        expect(result.ok && result.receita.ingredientes.find((row) => row.id === "i2")!.consumoEmbalagens).toBe(0.5)
+    })
+
     it("recusa consumo acima do disponível, somando as linhas do mesmo item", () => {
         const base = answer()
-        base.ingredientes[1] = { ...base.ingredientes[1]!, consumoEmbalagens: 0.7 }
-        base.ingredientes.push({ id: "i5", nome: "Peito de frango desfiado", quantidade: 200, medida: "g", origem: "despensa", ref: "D2", consumoEmbalagens: 0.4 })
-        base.passos[0] = { ...base.passos[0]!, usa: ["i2", "i3", "i5"] }
+        base.ingredientes[1] = { ...base.ingredientes[1]!, quantidade: 700 }
+        base.ingredientes.push({ id: "i5", nome: "Peito de frango desfiado", quantidade: 400, medida: "g", origem: "despensa", ref: "D2", consumoEmbalagens: 0.4 })
+        base.passos[0] = { ...base.passos[0]!, texto: "Tempere {i2} e {i5} com {i3}.", usa: ["i2", "i3", "i5"] }
         expect(problems(base).some((text) => text.includes("só há 1"))).toBe(true)
     })
 
     it("posição 1: nada para comprar; nas outras, compra é aceita", () => {
         const base = answer()
         base.ingredientes.push({ id: "i5", nome: "Cebola", quantidade: 1, medida: "unidade", origem: "comprar" })
-        base.passos[0] = { numero: 1, texto: "Refogue a cebola e tempere o frango com sal.", usa: ["i2", "i3", "i5"] }
+        base.passos[0] = { numero: 1, texto: "Refogue {i5} e tempere {i2} com {i3}.", usa: ["i2", "i3", "i5"] }
         expect(problems(base, ctx({ slider: 1 })).some((text) => text.includes('"Cebola" está como "comprar"'))).toBe(true)
         expect(validateChefAnswer(base, ctx({ slider: 3 })).ok).toBe(true)
     })
