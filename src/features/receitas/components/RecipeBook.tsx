@@ -131,7 +131,10 @@ export function RecipeBook({ restricoes, generations }: RecipeBookProps) {
                                 ))}
                             </AnimatePresence>
                         </ul>
-                        {recipes.length === 0 && filtered && <p className="text-sm text-muted-foreground">{RECIPE_MESSAGES.noResults}.</p>}
+                        {recipes.length === 0 && filtered && (
+                            // Pedidos (em andamento ou com falha) não são receitas: o filtro sem resultado mantém o "Limpar filtros".
+                            <EmptyState icon={SearchX} title={RECIPE_MESSAGES.noResults} description="Mude a busca ou os filtros." actionLabel="Limpar filtros" onAction={resetFilters} />
+                        )}
                         {book.hasNextPage && <div ref={sentinelRef} aria-hidden className="h-px" />}
                         {book.hasNextPage && (!supported || book.isFetchNextPageError) && (
                             <Button type="button" variant="outline" className="h-11 self-center md:h-9" disabled={book.isFetchingNextPage} onClick={() => void book.fetchNextPage()}>

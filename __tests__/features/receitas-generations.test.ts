@@ -25,7 +25,7 @@ const restricoes = [
 ]
 
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined) }))
-vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(generations, recipes) }))
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(generations, recipes, preferences) }))
 vi.mock("@/lib/db/models/RecipeGeneration", () => ({ RecipeGeneration: generations }))
 vi.mock("@/lib/db/models/Recipe", () => ({ Recipe: recipes }))
 vi.mock("@/lib/db/models/RecipePreference", () => ({ RecipePreference: preferences }))
@@ -41,6 +41,7 @@ vi.mock("@/features/receitas/server/chef", () => ({ runChef: (input: unknown) =>
 
 const service = await import("@/features/receitas/server/generations")
 const { getRecipeOptions } = await import("@/features/receitas/server/preferences")
+const { deleteRecipe } = await import("@/features/receitas/server/recipes")
 
 const userId = new Types.ObjectId().toHexString()
 const runTasks = async () => {
@@ -173,8 +174,76 @@ describe("pedidos ao Agente Chef", () => {
         await service.startRecipeGeneration(userId, request({ restricoes: ["vegano", "sem-gluten", "apagada"], porcoes: 4 }))
         const options = await getRecipeOptions(userId)
         expect(options.preferencias).toEqual({ restricoes: ["vegano", "sem-gluten"], porcoes: 4, priorizarVencimento: true })
-        await preferences.updateOne({}, { $set: { restricoes: ["vegano", "sumiu"] } })
+        await preferences.updateOne({}, { $set: { restricoes: [{ chave: "vegano", rotulo: "Vegano" }, { chave: "sumiu", rotulo: "Sumiu" }] } })
         expect((await getRecipeOptions(userId)).preferencias.restricoes).toEqual(["vegano"])
+    })
+
+    it("a restrição renomeada pelo admin sai da seleção lembrada, sem mudar a receita antiga", async () => {
+        await service.startRecipeGeneration(userId, request({ restricoes: ["sem-gluten"] }))
+        runChef.mockResolvedValue({ kind: "receita", receita: content({ porcoes: 3 }), oQueMudou: null, tentativas: 1 })
+        await runTasks()
+        restricoes[1] = { chave: "sem-gluten", rotulo: "Sem lactose" }
+        try {
+            expect((await getRecipeOptions(userId)).preferencias.restricoes).toEqual([])
+            expect(recipes.docs[0]).toMatchObject({ restricoes: [{ chave: "sem-gluten", rotulo: "Sem glúten" }] })
+        } finally {
+            restricoes[1] = { chave: "sem-gluten", rotulo: "Sem glúten" }
+        }
+    })
+
+    it("falha ao gravar as preferências desfaz a reserva: nada agendado e um pedido novo segue livre", async () => {
+        const original = preferences.updateOne
+        preferences.updateOne = async () => {
+            throw new Error("falha no banco")
+        }
+        try {
+            await expect(service.startRecipeGeneration(userId, request())).rejects.toThrow("falha no banco")
+        } finally {
+            preferences.updateOne = original
+        }
+        expect(generations.docs).toHaveLength(0)
+        expect(tasks).toHaveLength(0)
+        await expect(service.startRecipeGeneration(userId, request())).resolves.toMatchObject({ status: "processando" })
+    })
+
+    it("falha ao limpar o ajuste anterior desfaz a reserva do ajuste", async () => {
+        const recipe = seedRecipe()
+        const original = generations.deleteMany
+        generations.deleteMany = async () => {
+            throw new Error("falha no banco")
+        }
+        try {
+            await expect(service.startRecipeAdjustment(userId, String(recipe._id), { texto: "x", versaoAtual: 1 })).rejects.toThrow("falha no banco")
+        } finally {
+            generations.deleteMany = original
+        }
+        expect(generations.docs).toHaveLength(0)
+        expect(tasks).toHaveLength(0)
+    })
+
+    it("agente desligado enquanto o chef responde: a resposta é descartada e o pedido termina em erro", async () => {
+        await service.startRecipeGeneration(userId, request())
+        runChef.mockImplementation(async () => {
+            availability.mockResolvedValue({ available: false, reason: "desligado" })
+            return { kind: "receita", receita: content({ porcoes: 3 }), oQueMudou: null, tentativas: 1 }
+        })
+        await runTasks()
+        expect(runChef).toHaveBeenCalledTimes(1)
+        expect(recipes.docs).toHaveLength(0)
+        expect(generations.docs[0]).toMatchObject({ status: "erro", erro: "O Agente Chef está indisponível no momento. Fale com quem administra o FomIA." })
+    })
+
+    it("receita excluída depois que o ajuste a leu: nenhum pedido órfão e nada gravado", async () => {
+        const recipe = seedRecipe()
+        await service.startRecipeAdjustment(userId, String(recipe._id), { texto: "sem cebola", versaoAtual: 1 })
+        runChef.mockImplementation(async () => {
+            await deleteRecipe(userId, String(recipe._id))
+            return { kind: "receita", receita: content({ titulo: "Outro" }), oQueMudou: "x", tentativas: 1 }
+        })
+        await runTasks()
+        expect(recipes.docs).toHaveLength(0)
+        expect(generations.docs).toHaveLength(0)
+        expect(await service.listRecipeGenerations(userId)).toEqual([])
     })
 
     it("pedido de outra pessoa responde 404", async () => {

@@ -11,16 +11,26 @@ import { chefAgentAvailability, loadChefAgentSettings } from "./agent-settings"
 /** Só as chaves que ainda existem na lista do admin, na ordem da lista. */
 export const knownRestrictionKeys = (keys: readonly string[], options: readonly RestrictionOption[]) => options.filter((option) => keys.includes(option.chave)).map((option) => option.chave)
 
+/**
+ * Escolha lembrada que ainda vale: a opção existe e tem o MESMO rótulo que a pessoa viu ao escolher. Renomeada pelo
+ * admin (ex.: "Sem glúten" → "Sem lactose"), sai da seleção; removida, também. Registro antigo sem rótulo é descartado.
+ */
+export function rememberedRestrictionKeys(saved: readonly unknown[], options: readonly RestrictionOption[]): string[] {
+    const chosen = saved.filter((row): row is RestrictionOption => typeof row === "object" && row !== null && typeof (row as RestrictionOption).chave === "string" && typeof (row as RestrictionOption).rotulo === "string")
+    return options.filter((option) => chosen.some((row) => row.chave === option.chave && row.rotulo === option.rotulo)).map((option) => option.chave)
+}
+
 export async function loadRecipePreferences(userId: string, options: readonly RestrictionOption[]): Promise<RecipePreferencesDto> {
     await dbConnect()
     const row = await RecipePreference.findOne({ userId: new Types.ObjectId(userId) }).lean<IRecipePreference>()
-    return { restricoes: knownRestrictionKeys(row?.restricoes ?? [], options), porcoes: row?.porcoes ?? RECIPE_SERVINGS_DEFAULT, priorizarVencimento: Boolean(row?.priorizarVencimento) }
+    return { restricoes: rememberedRestrictionKeys(row?.restricoes ?? [], options), porcoes: row?.porcoes ?? RECIPE_SERVINGS_DEFAULT, priorizarVencimento: Boolean(row?.priorizarVencimento) }
 }
 
-export async function saveRecipePreferences(userId: string, prefs: RecipePreferencesDto, session?: ClientSession): Promise<void> {
+/** Grava a última escolha com o rótulo atual de cada restrição (`restricoes` já resolvidas pela lista do admin). */
+export async function saveRecipePreferences(userId: string, prefs: Omit<RecipePreferencesDto, "restricoes"> & { restricoes: readonly RestrictionOption[] }, session?: ClientSession): Promise<void> {
     await RecipePreference.updateOne(
         { userId: new Types.ObjectId(userId) },
-        { $set: { restricoes: prefs.restricoes, porcoes: prefs.porcoes, priorizarVencimento: prefs.priorizarVencimento }, $setOnInsert: { userId: new Types.ObjectId(userId) } },
+        { $set: { restricoes: prefs.restricoes.map(({ chave, rotulo }) => ({ chave, rotulo })), porcoes: prefs.porcoes, priorizarVencimento: prefs.priorizarVencimento }, $setOnInsert: { userId: new Types.ObjectId(userId) } },
         { upsert: true, ...(session ? { session } : {}) },
     )
 }

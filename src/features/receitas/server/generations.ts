@@ -19,7 +19,7 @@ import { chefAgentAvailability, loadChefAgentSettings } from "./agent-settings"
 import { runChef, type ChefRunResult } from "./chef"
 import { RECIPE_AUDIT_ENTITY, generationNotFound, oid, recipeNotFound, toGenerationDto, toObjectId, toRequest } from "./dto"
 import { notifyGeneration } from "./events"
-import { knownRestrictionKeys, saveRecipePreferences } from "./preferences"
+import { saveRecipePreferences } from "./preferences"
 import { reconcileStaleRecipeGenerations } from "./reconcile"
 
 /**
@@ -58,11 +58,21 @@ export async function listRecipeGenerations(userId: string, now = new Date()): P
     return rows.map(toGenerationDto)
 }
 
-async function insertProcessing(doc: Omit<IRecipeGeneration, "_id" | "createdAt" | "updatedAt" | "status" | "erro" | "tentativa" | "processandoDesde">, now: Date): Promise<IRecipeGeneration> {
+type NewGeneration = Omit<IRecipeGeneration, "_id" | "createdAt" | "updatedAt" | "status" | "erro" | "tentativa" | "processandoDesde">
+
+/**
+ * Reserva a geração (`processando`) e as gravações ligadas a ela (`alongside`) numa transação: se qualquer uma falhar,
+ * nada fica gravado — nenhuma reserva sem execução agendada trava os próximos pedidos. A execução só é agendada
+ * depois do commit (por quem chama).
+ */
+async function reserveGeneration(doc: NewGeneration, now: Date, alongside: (session: ClientSession) => Promise<unknown>): Promise<IRecipeGeneration> {
     const tentativa = randomUUID()
     try {
-        const [created] = await RecipeGeneration.insertMany([{ ...doc, status: "processando", erro: null, tentativa, processandoDesde: now }])
-        return (typeof (created as { toObject?: () => unknown }).toObject === "function" ? (created as unknown as { toObject: () => IRecipeGeneration }).toObject() : created) as IRecipeGeneration
+        return await withTransaction(async (session) => {
+            const [created] = await RecipeGeneration.insertMany([{ ...doc, status: "processando", erro: null, tentativa, processandoDesde: now }], { session })
+            await alongside(session)
+            return (typeof (created as { toObject?: () => unknown }).toObject === "function" ? (created as unknown as { toObject: () => IRecipeGeneration }).toObject() : created) as IRecipeGeneration
+        })
     } catch (error) {
         if (isDuplicateKey(error)) throw busy()
         throw error
@@ -82,8 +92,9 @@ export async function startRecipeGeneration(userId: string, input: RecipeRequest
     await reconcileStaleRecipeGenerations(now, userId)
     const restricoes = resolveRestrictions(input.restricoes, settings.restricoes)
     const pedido: RecipeRequest = { texto: input.texto.trim(), restricoes, porcoes: input.porcoes, slider: input.slider as RecipeRequest["slider"], priorizarVencimento: input.priorizarVencimento }
-    const generation = await insertProcessing({ userId: oid(userId), tipo: "criar", receitaId: null, versaoBase: null, pedido, ajuste: null }, now)
-    await saveRecipePreferences(userId, { restricoes: knownRestrictionKeys(input.restricoes, settings.restricoes), porcoes: input.porcoes, priorizarVencimento: input.priorizarVencimento })
+    const generation = await reserveGeneration({ userId: oid(userId), tipo: "criar", receitaId: null, versaoBase: null, pedido, ajuste: null }, now, (session) =>
+        saveRecipePreferences(userId, { restricoes, porcoes: input.porcoes, priorizarVencimento: input.priorizarVencimento }, session),
+    )
     schedule(userId, generation)
     return toGenerationDto(generation)
 }
@@ -98,9 +109,10 @@ export async function startRecipeAdjustment(userId: string, recipeId: string, in
     if (recipe.versaoAtual !== input.versaoAtual) throw recipeChanged()
     await assertChefAvailable()
     await reconcileStaleRecipeGenerations(now, userId)
-    const generation = await insertProcessing({ userId: oid(userId), tipo: "ajustar", receitaId: _id, versaoBase: recipe.versaoAtual, pedido: toRequest(recipe.pedido), ajuste: input.texto.trim() }, now)
-    // O ajuste novo substitui um ajuste anterior que falhou nesta receita (o aviso dele sai da tela).
-    await RecipeGeneration.deleteMany({ userId: oid(userId), receitaId: _id, status: "erro" })
+    // O ajuste novo substitui um ajuste anterior que falhou nesta receita (o aviso dele sai da tela), na mesma transação.
+    const generation = await reserveGeneration({ userId: oid(userId), tipo: "ajustar", receitaId: _id, versaoBase: recipe.versaoAtual, pedido: toRequest(recipe.pedido), ajuste: input.texto.trim() }, now, (session) =>
+        RecipeGeneration.deleteMany({ userId: oid(userId), receitaId: _id, status: "erro" }, { session }),
+    )
     schedule(userId, generation)
     return toGenerationDto(generation)
 }
@@ -208,6 +220,13 @@ export async function processRecipeGeneration(userId: string, id: string, tentat
             log.warn({ generationId: id, motivo: result.motivo, tentativas: result.tentativas }, "[receitas] O chef não montou uma receita válida")
             return await fail(RECIPE_MESSAGES.generationFailed)
         }
+        // O admin pode ter desligado o chef (ou trocado para um provedor inválido) enquanto o modelo respondia: a resposta
+        // dessa execução é descartada.
+        const after = await chefAgentAvailability((await loadChefAgentSettings()).settings)
+        if (!after.available) {
+            log.warn({ generationId: id }, "[receitas] Agente Chef ficou indisponível durante a geração; resultado descartado")
+            return await fail(RECIPE_MESSAGES.agentUnavailable)
+        }
 
         const { receita, oQueMudou } = result
         if (generation.tipo === "criar") {
@@ -256,6 +275,11 @@ export async function processRecipeGeneration(userId: string, id: string, tentat
     } catch (error) {
         if (error instanceof SupersededAttempt) return
         if (error instanceof RecipeVersionConflict) {
+            if (generation.receitaId && !(await Recipe.findOne({ _id: generation.receitaId, userId: oid(userId) }).lean<IRecipe>())) {
+                // A receita foi excluída durante o ajuste: o pedido não tem mais a que se aplicar.
+                await RecipeGeneration.deleteOne(current)
+                return
+            }
             log.warn({ generationId: id }, "[receitas] A receita mudou de versão durante o ajuste; nada foi gravado")
             return await fail(RECIPE_MESSAGES.recipeChanged)
         }

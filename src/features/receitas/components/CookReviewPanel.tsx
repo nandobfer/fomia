@@ -32,7 +32,7 @@ export function cookedMessage(descontados: number, indisponiveis: readonly strin
     return indisponiveis.length ? `${base} Fora do desconto (saíram da despensa): ${indisponiveis.join(", ")}.` : base
 }
 
-function CookRows({ rows, recipeId, onDone }: { rows: CookRowDto[]; recipeId: string; onDone: () => void }) {
+function CookRows({ rows, versaoAtual, recipeId, onDone }: { rows: CookRowDto[]; versaoAtual: number; recipeId: string; onDone: () => void }) {
     const [choices, setChoices] = useState(() => initialChoices(rows))
     const cook = useCookRecipe(recipeId)
     const invalid = rows.some((row) => choices[row.itemId]?.checked && (choices[row.itemId]?.desconto === null || (choices[row.itemId]?.desconto ?? 0) < 0))
@@ -40,13 +40,13 @@ function CookRows({ rows, recipeId, onDone }: { rows: CookRowDto[]; recipeId: st
     const confirm = () => {
         const itens = rows.filter((row) => !row.indisponivel && choices[row.itemId]?.checked).map((row) => ({ itemId: row.itemId, versao: row.versao ?? 0, desconto: choices[row.itemId]!.desconto ?? 0 }))
         cook.mutate(
-            { itens },
+            { versaoAtual, itens },
             {
                 onSuccess: (result) => {
                     toast.success(cookedMessage(result.descontados, result.indisponiveis))
                     onDone()
                 },
-                onError: (error) => toast.error(apiErrorCode(error) === "PANTRY_CHANGED" ? apiErrorMessage(error) : apiErrorMessage(error, "Não foi possível descontar da despensa.")),
+                onError: (error) => toast.error(apiErrorCode(error) === "PANTRY_CHANGED" || apiErrorCode(error) === "RECIPE_CHANGED" ? apiErrorMessage(error) : apiErrorMessage(error, "Não foi possível descontar da despensa.")),
             },
         )
     }
@@ -133,7 +133,7 @@ export function CookReviewPanel({ open, onOpenChange, recipeId, returnFocus }: C
                 ) : review.isError ? (
                     <ErrorState title="Não foi possível carregar a conferência" onRetry={() => void review.refetch()} />
                 ) : (
-                    <CookRows key={review.dataUpdatedAt} rows={review.data} recipeId={recipeId} onDone={() => onOpenChange(false)} />
+                    <CookRows key={review.dataUpdatedAt} rows={review.data.itens} versaoAtual={review.data.versaoAtual} recipeId={recipeId} onDone={() => onOpenChange(false)} />
                 )}
             </PresenceSwap>
         </ResponsivePanel>

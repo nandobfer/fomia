@@ -74,7 +74,7 @@ function route(method: string, url: string, body?: unknown) {
         return ok(created)
     }
     if (method === "get" && path === "/receitas") return ok({ itens: receitasApiState.recipes, total: receitasApiState.recipes.length, proximaPagina: null })
-    if (method === "get" && /\/cozinhar$/.test(path)) return ok(receitasApiState.cook)
+    if (method === "get" && /\/cozinhar$/.test(path)) return ok({ versaoAtual: receitasApiState.detail?.versaoAtual ?? 1, itens: receitasApiState.cook })
     if (method === "post" && /\/cozinhar$/.test(path)) return ok({ descontados: (body as { itens: unknown[] }).itens.length, indisponiveis: [], cozinhadaVezes: 1, ultimaVezCozinhada: "2026-12-13T12:00:00.000Z" })
     if (method === "put" && /\/nota$/.test(path)) return ok({ ...card(), nota: (body as { nota: number }).nota })
     if (method === "delete" && /^\/receitas\/[^/]+$/.test(path)) return ok({ id: path.split("/")[2] })

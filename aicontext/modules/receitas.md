@@ -25,7 +25,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
     do livro e a resposta do chef; `restrictionKeyOf` (a chave estável de uma restrição nova);
   - `types.ts`: conteúdo da receita e os DTOs;
   - `validation.ts`: `validateChefAnswer`, a validação da resposta antes de gravar ou exibir;
-  - `basics.ts` (`basicOf`), `vocabulary.ts` (a checagem léxica do preparo), `expiry.ts` (vencimento no dia de São
+  - `basics.ts` (`basicOf`), `vocabulary.ts` (a checagem léxica do preparo), `ingredient-match.ts` (referências
+    `{iN}`, `sameProduct` e `derivedConsumption`), `drafts.ts` (rascunhos por conta), `expiry.ts` (vencimento no dia de São
     Paulo), `cook-plan.ts` (`suggestedDiscounts`, `planCookDiscount`) e `format.ts` (exibição);
   - `agent/`: definição do agente e o prompt (`buildChefInstructions`, `buildChefPantry`, `buildChefPrompt`);
   - `server/`: configuração do agente, execução do chef com correções (`chef.ts`), pedidos em segundo plano
@@ -71,27 +72,34 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   - campos: `{ texto ≤ 1000, restricoes: chaves[], porcoes 1..12, slider 1..5, priorizarVencimento }`;
   - as chaves que o admin removeu são ignoradas. A receita guarda o rótulo da época;
   - responde **202** com o pedido em `processando`, e o chef roda em `runAfterResponse`;
-  - a última escolha (restrições, porções e vencimento) fica em `recipe_preferences`. O slider **não** é lembrado e
-    sempre começa em "Apenas itens da despensa".
+  - a última escolha (restrições como `{ chave, rotulo }`, porções e vencimento) fica em `recipe_preferences`. Uma
+    restrição que o admin renomeou ou removeu sai da seleção lembrada (a receita antiga mantém o rótulo da época). O
+    slider **não** é lembrado e sempre começa em "Apenas itens da despensa";
+  - a reserva do pedido e a gravação das preferências (no ajuste: a limpeza do ajuste anterior que falhou) vão numa
+    transação, e a execução só é agendada depois do commit: uma falha não deixa pedido `processando` sem execução.
 - **Uma geração ou ajuste por vez** por pessoa, garantida pelo índice único parcial
   `recipe_generations_user_processing_unique` (`{ userId }` só com `status: "processando"`). A corrida responde 409
   `RECIPE_GENERATION_BUSY`. Um pedido que falhou **não** bloqueia um novo.
 - **Agente indisponível** (desligado, sem provedor de texto ou modelo): o pedido responde 409
   `RECIPE_AGENT_UNAVAILABLE`. Se isso acontece no meio da geração, o pedido vira `erro` sem chamar a IA.
-- **Execução** (`processRecipeGeneration`): grava só se o pedido ainda estiver nesta `tentativa`.
+- **Execução** (`processRecipeGeneration`): grava só se o pedido ainda estiver nesta `tentativa`. A disponibilidade
+  do agente é conferida antes de chamar a IA e de novo antes de gravar: desligado no meio, a resposta é descartada e o
+  pedido vira `erro`.
   - Sucesso, numa transação: cria a receita (v1, origem "gerada") ou grava a versão nova do ajuste (só sobre a
     `versaoBase`) e apaga o pedido.
   - Falha, versão mudada no meio ou erro inesperado: o pedido fica em `erro` com a mensagem da tela.
-  - Ajuste de uma receita excluída no meio: o pedido é apagado.
+  - Ajuste de uma receita excluída no meio: o pedido é apagado (a exclusão já o apaga; a tentativa não grava nada).
 - **Pedido parado:** `processando` há mais de 15 min vira `erro` ("Tentar novamente"). Conferido na leitura (livro,
-  detalhe), antes de um pedido novo e a cada subida (`reconcile-recipe-generations`). A geração tem teto técnico de 10
-  min (`AbortSignal`).
+  detalhe), antes de um pedido novo e a cada subida (`reconcile-recipe-generations`). Na subida, a reconciliação roda
+  dentro do `dbConnect()` e usa a conexão já aberta (chamar `dbConnect()` ali esperaria as próprias migrações). A
+  geração tem teto técnico de 10 min (`AbortSignal`).
 - **Tentar novamente** (`POST /api/receitas/geracoes/{id}/tentar`, 202): refaz o mesmo pedido. No ajuste, aplica sobre a
   versão atual. Só vale para pedido em `erro` (senão, 409 `RECIPE_GENERATION_NOT_FAILED`).
 - **Descartar** (`DELETE /api/receitas/geracoes/{id}`): apaga o pedido em `erro`.
 - **Tempo real:** `receitas-geracao-atualizada` (`{ id, status: "pronta" | "erro", receitaId }`) e `receitas-mudou`
   (`{ id, tipo }`) em `private-user-{id}`, com payload mínimo. Sem Pusher, a tela consulta os pedidos a cada 3 s
-  enquanto há um em andamento. Com Pusher, a consulta é a cada 15 s, como rede de segurança.
+  enquanto há um em andamento. Com Pusher, a consulta é a cada 15 s, como rede de segurança. Quando um pedido em
+  andamento some ou passa a `erro`, o livro e o detalhe da receita são relidos (o aviso "ajustando" vira o de falha).
 
 ## O chef: prompt, resposta e validação
 
@@ -99,8 +107,10 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   - cozinheiro amigável e prático;
   - nunca pergunta;
   - respeita restrições, porções, slider, básicos e quantidades;
-  - todo ingrediente do preparo está na lista, com o mesmo nome;
-  - passos numerados, cada um com `usa`;
+  - o texto dos passos cita os ingredientes **só pela referência** `{i1}`, `{i2}`… da lista; o app troca a referência
+    pelo nome ao gravar;
+  - passos numerados; `usa`, se vier, lista exatamente as referências do texto;
+  - todo ingrediente com quantidade positiva e medida legível (só "a gosto" dispensa o número);
   - resposta só em JSON.
 - **Prompt:**
   - a despensa com referências curtas `D1…Dn`, ordenada pelo vencimento (sem validade por último) e por nome **antes**
@@ -114,13 +124,18 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   - `origem`: `despensa`, `basico` ou `comprar`;
   - o servidor troca a `ref` pelo `itemId` e guarda também o nome, a embalagem e a validade do item.
 - **Validação** (`validateChefAnswer`). A resposta é recusada quando:
-  1. vem fora do schema;
+  1. vem fora do schema (inclui quantidade ausente sem "a gosto" e medida vazia);
   2. tem id de ingrediente repetido ou passos fora da ordem 1..n;
-  3. um `usa` não existe ou um ingrediente da lista não é usado em nenhum passo;
-  4. um termo do vocabulário citado num passo não casa com nenhum nome da lista;
+  3. uma referência `{iN}` do texto não existe, o `usa` contradiz as referências do texto ou um ingrediente da lista
+     não é citado em nenhum passo;
+  4. um termo do vocabulário aparece por extenso no texto do passo (fora da lista, ou sem a referência);
   5. outro nome vem com a origem "básico";
-  6. na origem despensa: a `ref` não existe, o item está em falta ou vencido, o consumo é ≤ 0 ou a soma do consumo do
-     item passa do disponível;
+  6. na origem despensa: a `ref` não existe, aponta para **outro produto** (o nome do ingrediente e o do item não
+     compartilham nenhuma palavra que identifique o produto, `sameProduct`), o item está em falta ou vencido, o consumo
+     é ≤ 0 ou a soma do consumo do item passa do disponível. Quando a medida é de peso, volume ou unidades compatível
+     com o conteúdo do item, ou o próprio tipo da embalagem ("1 lata"), a fração é **derivada da quantidade exibida**
+     (`derivedConsumption`, 600 g de um pacote de 500 g = 1,2) e substitui a informada; com medida caseira, vale a
+     informada;
   7. na posição 1 do slider, existe origem "comprar";
   8. na criação, as porções diferem das pedidas; no ajuste, falta `oQueMudou`.
   - **Básicos** (água, sal, óleo, açúcar e pimenta-do-reino, `basicOf`) viram "básico" em silêncio.
@@ -174,17 +189,19 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
     andamento, 409 `RECIPE_ADJUST_IN_PROGRESS`;
   - cria uma versão **nova** (origem "restaurada", "Versão N restaurada.") e nada é apagado.
 - **Nota** (`PUT /api/receitas/{id}/nota`, `{ nota: 1..5 }`): uma por receita, alterável, sem remoção.
-- **Excluir** (`DELETE /api/receitas/{id}`): apaga a receita (versões e nota) e os pedidos dela que falharam. Um ajuste
-  em andamento é descartado ao terminar.
+- **Excluir** (`DELETE /api/receitas/{id}`): numa transação, apaga a receita (versões e nota) e todos os pedidos dela,
+  com falha ou em andamento. O ajuste em andamento perde a tentativa e não grava nada ao terminar.
 
 ## Cozinhei esta receita
 
-- `GET /api/receitas/{id}/cozinhar` monta a conferência:
+- `GET /api/receitas/{id}/cozinhar` monta a conferência `{ versaoAtual, itens }`:
   - uma linha por item da despensa usado (os ingredientes do mesmo item somados);
   - cada linha traz o desconto sugerido, a exibição atual ("1 bandeja de 1 kg") e a `versao`;
   - item que saiu da despensa aparece `indisponivel`;
   - básicos e compras ficam fora.
-- `POST` `{ itens: [{ itemId, versao, desconto ≥ 0 }] }`:
+- `POST` `{ versaoAtual, itens: [{ itemId, versao, desconto ≥ 0 }] }`:
+  - a conferência de outra versão da receita (restaurada ou ajustada em outra aba) responde 409 `RECIPE_CHANGED`
+    sem descontar nada; a versão também vai no filtro da contagem, na mesma transação. A tela relê a conferência;
   - os itens desmarcados não são enviados; item que não é da receita responde 400;
   - numa transação: cada item fica com `quantidade = max(0, q − d)` (0 = "Em falta") e `$inc versao`, só sobre a
     `versao` lida, e a receita ganha `cozinhadaVezes + 1` e `ultimaVezCozinhada`;
@@ -217,9 +234,11 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
     - "O que você está com vontade de comer?" e o placeholder de exemplo;
     - Enter envia e Shift+Enter quebra a linha (`enterKeyHint="send"`);
     - botão redondo "Pedir receita ao chef" e contador a partir de 900 caracteres;
-    - rascunho no `localStorage` (`fomia:receitas:pedido`), apagado quando o pedido é aceito;
+    - rascunho no `localStorage` isolado pela conta (`fomia:receitas:<userId>:pedido`), apagado quando o pedido é
+      aceito; o logout apaga todos os rascunhos das Receitas (`clearRecipeDrafts`, `src/features/receitas/drafts.ts`);
   - "Preferências" recolhíveis, com o resumo: chips de restrição (a última escolha marcada), porções (− / +), o slider
-    (`PantryUsageSlider`, com o rótulo atual em destaque e os extremos abaixo) e o switch de vencimento;
+    (`PantryUsageSlider`, com o rótulo atual em destaque e os extremos abaixo) e o switch de vencimento. O slider e o
+    switch têm área de toque de 44 px de altura no celular (a raiz do slider e um pseudo-elemento no switch);
   - bloqueios: geração em andamento ("Aguarde: o chef está preparando uma receita.") e agente indisponível (o aviso da
     especificação; o link "Configurar o Agente Chef" para `/integracoes/ia?aba=agente-chef` só com
     `integrations.view`). Com o agente indisponível, o livro continua funcionando;
@@ -228,7 +247,7 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
     - os pedidos ("Gerando…" ou "Não foi possível gerar" com "Tentar novamente"/"Descartar") no topo da grade;
     - os cards com título, resumo, data, porções, tempo, estrelas e "Cozinhada N vezes";
     - estados: vazio ("Peça sua primeira receita ao chef", com foco no campo), skeleton, erro com "Tentar novamente" e
-      "Nenhuma receita encontrada" com "Limpar filtros";
+      "Nenhuma receita encontrada" com "Limpar filtros" (também quando há cards de pedido na tela);
     - receita pronta: toast "Receita pronta: <título>" com "Abrir".
 - **Detalhe (`RecipeDetailScreen`):**
   - "Livro de receitas" para voltar;
@@ -241,7 +260,8 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
   - barra de ações em fluxo (`sticky bottom-4`): "Cozinhei", "Pedir ajuste" e o menu com "Versões anteriores (N)" e
     "Excluir receita".
 - **Painéis (`ResponsivePanel`):**
-  - `AdjustPanel`: texto ≤ 500, sugestões de um toque e rascunho por receita (`fomia:receitas:ajuste:<id>`);
+  - `AdjustPanel`: texto ≤ 500, sugestões de um toque e rascunho por conta e receita
+    (`fomia:receitas:<userId>:ajuste:<id>`);
   - `VersionsPanel`: lista de versões → versão somente leitura com "Restaurar esta versão";
   - `CookReviewPanel`: marcar/desmarcar, desconto editável e "Fica: …"/"Fica em falta".
   - A exclusão usa `ConfirmDialog` ("Excluir <título> do seu livro de receitas?").
@@ -263,4 +283,5 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
 - `__tests__/features/receitas-recipes.test.ts`: busca, ordens, filtros e páginas; restaurar; nota; excluir; 404 em
   tudo; Cozinhei (sugerido, desconto até 0, repetir, 409 sem gravar, item removido).
 - `__tests__/features/receitas-permission.test.ts`: a migração uma única vez e o Membro.
+- `__tests__/lib/db-connect-migrations.test.ts`: `dbConnect()` termina com a reconciliação das gerações na subida.
 - `__tests__/components/receitas-screen.test.tsx`, `receitas-detail.test.tsx` e `chef-agent-tab.test.tsx`: as telas.

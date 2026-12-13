@@ -1,6 +1,7 @@
 import { DomainError } from "@/lib/api/route"
 import { recordAudit } from "@/lib/audit/record"
 import { dbConnect } from "@/lib/db"
+import { withTransaction } from "@/lib/db/transaction"
 import { Recipe, type IRecipe, type IRecipeVersion } from "@/lib/db/models/Recipe"
 import { RecipeGeneration, type IRecipeGeneration } from "@/lib/db/models/RecipeGeneration"
 import { escapeRegex, normalizeName } from "@/features/despensa/normalize"
@@ -93,12 +94,18 @@ export async function restoreRecipeVersion(userId: string, id: string, numero: n
     return getRecipe(userId, id)
 }
 
-/** Exclui a receita (todas as versões e a nota) e os pedidos ligados a ela. */
+/**
+ * Exclui a receita (todas as versões e a nota) e TODOS os pedidos ligados a ela — com falha ou em andamento — na mesma
+ * transação. Um ajuste em andamento perde a tentativa: ao terminar, não grava nada (`consumeAttempt`).
+ */
 export async function deleteRecipe(userId: string, id: string): Promise<void> {
     const recipe = await findOwned(userId, id)
-    const removed = await Recipe.findOneAndDelete({ _id: recipe._id, userId: oid(userId) }).lean<IRecipe>()
-    if (!removed) throw recipeNotFound()
-    await RecipeGeneration.deleteMany({ userId: oid(userId), receitaId: recipe._id, status: "erro" })
+    const removed = await withTransaction(async (session) => {
+        const row = await Recipe.findOneAndDelete({ _id: recipe._id, userId: oid(userId) }, { session }).lean<IRecipe>()
+        if (!row) throw recipeNotFound()
+        await RecipeGeneration.deleteMany({ userId: oid(userId), receitaId: recipe._id }, { session })
+        return row
+    })
     await recordAudit({ userId, entidade: RECIPE_AUDIT_ENTITY, entidadeId: id, acao: "EXCLUIR_RECEITA", antes: { titulo: removed.titulo, versoes: removed.versoes?.length ?? 0, nota: removed.nota ?? null, cozinhadaVezes: removed.cozinhadaVezes ?? 0 } })
     await notifyRecipeChanged(userId, { id, tipo: "excluida" })
 }

@@ -17,7 +17,7 @@ const publishUserEvent = vi.fn<(...args: unknown[]) => Promise<undefined>>(async
 const recordAudit = vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined)
 
 vi.mock("@/lib/db", () => ({ dbConnect: vi.fn(async () => undefined) }))
-vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(recipes, pantry) }))
+vi.mock("@/lib/db/transaction", () => ({ withTransaction: memoryTransaction(recipes, pantry, generations) }))
 vi.mock("@/lib/db/models/Recipe", () => ({ Recipe: recipes }))
 vi.mock("@/lib/db/models/RecipeGeneration", () => ({ RecipeGeneration: generations }))
 vi.mock("@/lib/db/models/PantryItem", () => ({ PantryItem: pantry }))
@@ -101,10 +101,14 @@ describe("livro de receitas", () => {
         expect(recordAudit).toHaveBeenCalledTimes(2)
     })
 
-    it("excluir apaga a receita (versões e nota) e audita", async () => {
+    it("excluir apaga a receita (versões e nota), os pedidos dela (com falha e em andamento) e audita", async () => {
         const recipe = seed("Arroz", { nota: 4 })
+        generations.seed({ userId: new Types.ObjectId(userId), receitaId: recipe._id, status: "processando", tipo: "ajustar" })
+        generations.seed({ userId: new Types.ObjectId(userId), receitaId: recipe._id, status: "erro", tipo: "ajustar" })
+        const outro = generations.seed({ userId: new Types.ObjectId(userId), receitaId: null, status: "erro", tipo: "criar" })
         await service.deleteRecipe(userId, String(recipe._id))
         expect(recipes.docs).toHaveLength(0)
+        expect(generations.docs.map((row) => String(row._id))).toEqual([String(outro._id)])
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "EXCLUIR_RECEITA" }))
         await expect(service.getRecipe(userId, String(recipe._id))).rejects.toMatchObject({ status: 404 })
     })
@@ -118,7 +122,7 @@ describe("livro de receitas", () => {
             service.rateRecipe(userId, id, 4),
             service.deleteRecipe(userId, id),
             cooking.getCookReview(userId, id),
-            cooking.cookRecipe(userId, id, { itens: [] }),
+            cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [] }),
             service.getRecipe(userId, "nao-e-id"),
         ]
         for (const attempt of attempts) await expect(attempt).rejects.toMatchObject({ status: 404 })
@@ -142,7 +146,9 @@ describe("Cozinhei esta receita", () => {
 
     it("a conferência traz os itens da despensa com o sugerido; o item removido aparece indisponível", async () => {
         const { arroz, removido, id } = setup()
-        const rows = await cooking.getCookReview(userId, id)
+        const review = await cooking.getCookReview(userId, id)
+        expect(review.versaoAtual).toBe(1)
+        const rows = review.itens
         expect(rows.map((row) => row.nome)).toEqual(["Arroz", "Feijão", "Bacon"])
         expect(rows[0]).toMatchObject({ itemId: String(arroz._id), sugerido: 0.3, versao: 3, exibicao: "1 pacote de 1 kg", indisponivel: false })
         expect(rows[2]).toMatchObject({ itemId: removido, indisponivel: true, versao: null })
@@ -150,27 +156,36 @@ describe("Cozinhei esta receita", () => {
 
     it("desconta só o confirmado, para em 0 (Em falta) e conta mais uma vez; pode repetir", async () => {
         const { arroz, feijao, id } = setup()
-        const result = await cooking.cookRecipe(userId, id, { itens: [{ itemId: String(arroz._id), versao: 3, desconto: 0.25 }, { itemId: String(feijao._id), versao: 1, desconto: 0.5 }] })
+        const result = await cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [{ itemId: String(arroz._id), versao: 3, desconto: 0.25 }, { itemId: String(feijao._id), versao: 1, desconto: 0.5 }] })
         expect(result).toMatchObject({ descontados: 2, cozinhadaVezes: 1, indisponiveis: [] })
         expect(pantry.docs.find((row) => row.nome === "Arroz")).toMatchObject({ quantidade: 0.75, versao: 4 })
         expect(pantry.docs.find((row) => row.nome === "Feijão")).toMatchObject({ quantidade: 0, versao: 2 })
         expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({ acao: "COZINHAR_RECEITA" }))
 
-        const again = await cooking.cookRecipe(userId, id, { itens: [] })
+        const again = await cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [] })
         expect(again).toMatchObject({ descontados: 0, cozinhadaVezes: 2 })
         expect(pantry.docs.find((row) => row.nome === "Arroz")).toMatchObject({ quantidade: 0.75 })
     })
 
     it("item alterado depois da conferência: 409 e nada é gravado", async () => {
         const { arroz, feijao, id } = setup()
-        await expect(cooking.cookRecipe(userId, id, { itens: [{ itemId: String(feijao._id), versao: 1, desconto: 0.1 }, { itemId: String(arroz._id), versao: 2, desconto: 0.3 }] })).rejects.toMatchObject({ status: 409, code: "PANTRY_CHANGED" })
+        await expect(cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [{ itemId: String(feijao._id), versao: 1, desconto: 0.1 }, { itemId: String(arroz._id), versao: 2, desconto: 0.3 }] })).rejects.toMatchObject({ status: 409, code: "PANTRY_CHANGED" })
         expect(pantry.docs.find((row) => row.nome === "Feijão")).toMatchObject({ quantidade: 0.2, versao: 1 })
         expect(recipes.docs[0]).toMatchObject({ cozinhadaVezes: 0 })
     })
 
+    it("conferência de uma versão antiga da receita: 409 RECIPE_CHANGED e nada é descontado nem contado", async () => {
+        const { arroz, id } = setup()
+        await recipes.updateOne({ _id: new Types.ObjectId(id) }, { $set: { versaoAtual: 2 } })
+        await expect(cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [{ itemId: String(arroz._id), versao: 3, desconto: 0.2 }] })).rejects.toMatchObject({ status: 409, code: "RECIPE_CHANGED" })
+        expect(pantry.docs.find((row) => row.nome === "Arroz")).toMatchObject({ quantidade: 1, versao: 3 })
+        expect(recipes.docs[0]).toMatchObject({ cozinhadaVezes: 0 })
+        expect((await cooking.getCookReview(userId, id)).versaoAtual).toBe(2)
+    })
+
     it("item removido fica fora do desconto e é avisado; item que não é da receita é recusado", async () => {
         const { removido, id } = setup()
-        expect(await cooking.cookRecipe(userId, id, { itens: [{ itemId: removido, versao: 0, desconto: 1 }] })).toMatchObject({ descontados: 0, indisponiveis: ["Bacon"] })
-        await expect(cooking.cookRecipe(userId, id, { itens: [{ itemId: new Types.ObjectId().toHexString(), versao: 0, desconto: 1 }] })).rejects.toMatchObject({ status: 400 })
+        expect(await cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [{ itemId: removido, versao: 0, desconto: 1 }] })).toMatchObject({ descontados: 0, indisponiveis: ["Bacon"] })
+        await expect(cooking.cookRecipe(userId, id, { versaoAtual: 1, itens: [{ itemId: new Types.ObjectId().toHexString(), versao: 0, desconto: 1 }] })).rejects.toMatchObject({ status: 400 })
     })
 })

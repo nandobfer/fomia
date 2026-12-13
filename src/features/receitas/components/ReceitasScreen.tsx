@@ -38,7 +38,7 @@ export function ReceitasScreen({ userId }: { userId: string }) {
                 ) : (
                     <div className="flex flex-col gap-3">
                         {!options.data.disponivel && <ChefUnavailableNotice />}
-                        <RecipeComposer restricoes={options.data.restricoes} preferencias={options.data.preferencias} available={options.data.disponivel} busy={busy} />
+                        <RecipeComposer userId={userId} restricoes={options.data.restricoes} preferencias={options.data.preferencias} available={options.data.disponivel} busy={busy} />
                     </div>
                 )}
             </PresenceSwap>

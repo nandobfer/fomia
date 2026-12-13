@@ -9,7 +9,7 @@ import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/p
 import type { ApiResponse } from "@/lib/types/api"
 import { RECIPE_CHANGED_EVENT, RECIPE_GENERATION_EVENT, recipeReadyMessage } from "../constants"
 import type { CookInput, RecipeListFilters, RecipeRequestInput } from "../schemas"
-import type { CookResultDto, CookRowDto, RecipeCardDto, RecipeChangedEventDto, RecipeDetailDto, RecipeGenerationDto, RecipeGenerationEventDto, RecipeListDto, RecipeOptionsDto, RecipeVersionDto } from "../types"
+import type { CookResultDto, CookReviewDto, RecipeCardDto, RecipeChangedEventDto, RecipeDetailDto, RecipeGenerationDto, RecipeGenerationEventDto, RecipeListDto, RecipeOptionsDto, RecipeVersionDto } from "../types"
 
 /** Dados das Receitas no navegador (TanStack Query sobre o axios do projeto, sem prefixar `/api`). */
 
@@ -49,7 +49,8 @@ const hasProcessing = (rows: readonly RecipeGenerationDto[] | undefined) => Bool
 
 /**
  * Pedidos ao chef. Sem Pusher, consulta a cada 3 s enquanto há um em andamento (com Pusher, a cada 15 s, só como rede de
- * segurança); quando um pedido em andamento some da lista, ele virou receita (ou versão): o livro e a receita são relidos.
+ * segurança); quando um pedido em andamento some da lista (virou receita ou versão) ou passa a `erro`, o livro e a receita
+ * são relidos.
  */
 export function useRecipeGenerations() {
     const queryClient = useQueryClient()
@@ -64,7 +65,9 @@ export function useRecipeGenerations() {
         const before = previous.current
         previous.current = query.data
         if (!before || !query.data) return
-        const finished = before.filter((row) => row.status === "processando" && !query.data!.some((next) => next.id === row.id))
+        // Terminou: o pedido em andamento sumiu (virou receita ou versão) ou passou a `erro` (o detalhe precisa trocar o
+        // aviso "ajustando" pelo de falha, com "Tentar novamente", mesmo sem o evento do Pusher).
+        const finished = before.filter((row) => row.status === "processando" && !query.data!.some((next) => next.id === row.id && next.status === "processando"))
         if (!finished.length) return
         void queryClient.invalidateQueries({ queryKey: recipeKeys.listRoot })
         for (const row of finished) if (row.receitaId) void queryClient.invalidateQueries({ queryKey: recipeKeys.detail(row.receitaId) })
@@ -99,7 +102,7 @@ export function useRecipeVersion(id: string, numero: number | null) {
 
 export function useCookReview(id: string, enabled: boolean) {
     // Sem releitura ao voltar à aba: a conferência remonta com os valores sugeridos a cada leitura nova.
-    return useQuery({ queryKey: recipeKeys.cook(id), enabled, staleTime: 0, refetchOnWindowFocus: false, queryFn: async () => unwrapApi((await api.get<ApiResponse<CookRowDto[]>>(`/receitas/${id}/cozinhar`)).data) })
+    return useQuery({ queryKey: recipeKeys.cook(id), enabled, staleTime: 0, refetchOnWindowFocus: false, queryFn: async () => unwrapApi((await api.get<ApiResponse<CookReviewDto>>(`/receitas/${id}/cozinhar`)).data) })
 }
 
 /** Status HTTP de um erro do axios (ou `null`). */
@@ -276,7 +279,9 @@ export function useCookRecipe(id: string) {
             void queryClient.invalidateQueries({ queryKey: ["despensa"] })
         },
         onError: () => {
+            // Conflito (despensa ou receita mudou): a conferência e a receita são relidas e a pessoa confirma de novo.
             void queryClient.invalidateQueries({ queryKey: recipeKeys.cook(id) })
+            void queryClient.invalidateQueries({ queryKey: recipeKeys.detail(id) })
             void queryClient.invalidateQueries({ queryKey: ["despensa"] })
         },
     })

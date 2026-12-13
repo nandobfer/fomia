@@ -86,6 +86,8 @@ export const ratingSchema = z.object({ nota: z.number().int().min(1).max(5) }).s
 
 export const cookSchema = z
     .object({
+        /** Versão da receita que a conferência mostrou: outra versão responde 409 sem descontar nada. */
+        versaoAtual: z.number().int().min(1),
         itens: z
             .array(z.object({ itemId: z.string().min(1).max(40), versao: z.number().int().min(0), desconto: z.number().finite().min(0, "O desconto não pode ser negativo") }).strict())
             .max(100),

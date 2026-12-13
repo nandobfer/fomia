@@ -11,16 +11,18 @@ import { usePersistentState } from "@/hooks/usePersistentState"
 import { apiErrorMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { RECIPE_ADJUST_MAX_LENGTH } from "../constants"
+import { adjustDraftKey } from "../drafts"
 import { useAdjustRecipe } from "../hooks/useRecipes"
 import { ChoiceChips } from "./ChoiceChips"
 
 const EXAMPLES = ["Mais rápido", "Sem cebola", "Para 4 pessoas", "Mais leve", "Sem forno"] as const
 const draftSchema = z.string().max(RECIPE_ADJUST_MAX_LENGTH)
-export const adjustDraftKey = (id: string) => `fomia:receitas:ajuste:${id}`
 
 interface AdjustPanelProps {
     open: boolean
     onOpenChange: (open: boolean) => void
+    /** Conta da sessão: o rascunho é isolado por ela. */
+    userId: string
     recipeId: string
     versaoAtual: number
     returnFocus: () => HTMLElement | null
@@ -30,9 +32,9 @@ interface AdjustPanelProps {
  * "Pedir ajuste ao chef": texto livre (rascunho guardado por receita, para não perder ao fechar) e sugestões de um toque.
  * O ajuste roda em segundo plano; o resultado vira a versão atual com "o que mudou".
  */
-export function AdjustPanel({ open, onOpenChange, recipeId, versaoAtual, returnFocus }: AdjustPanelProps) {
+export function AdjustPanel({ open, onOpenChange, userId, recipeId, versaoAtual, returnFocus }: AdjustPanelProps) {
     const ids = useId()
-    const { value: texto, setValue: setTexto } = usePersistentState(adjustDraftKey(recipeId), draftSchema, "")
+    const { value: texto, setValue: setTexto } = usePersistentState(adjustDraftKey(userId, recipeId), draftSchema, "")
     const adjust = useAdjustRecipe(recipeId)
     const ready = texto.trim().length > 0 && !adjust.isPending
     const submit = () => {

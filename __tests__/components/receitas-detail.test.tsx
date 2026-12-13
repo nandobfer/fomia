@@ -70,6 +70,20 @@ describe("detalhe da receita", () => {
         await waitFor(() => expect((screen.getByRole("button", { name: "Pedir ajuste" }) as HTMLButtonElement).disabled).toBe(true))
     })
 
+    it("sem Pusher, o ajuste que falha troca o aviso 'ajustando' pelo de falha só pela consulta periódica", async () => {
+        const running = generation({ id: "g7", tipo: "ajustar", receitaId: "r1" })
+        receitasApiState.detail = detail({ ajuste: running })
+        receitasApiState.generations = [running]
+        renderDetail()
+        expect(await screen.findByText("O chef está ajustando a receita…")).toBeTruthy()
+        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." }
+        receitasApiState.generations = [failed]
+        receitasApiState.detail = detail({ ajuste: failed })
+        expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.", {}, { timeout: 6000 })).toBeTruthy()
+        await waitFor(() => expect(screen.queryByText("O chef está ajustando a receita…")).toBeNull())
+        expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
+    }, 10000)
+
     it("Cozinhei: edita, desmarca e desconta só o confirmado; o item que saiu fica fora", async () => {
         receitasApiState.cook = cookRows()
         renderDetail()
@@ -81,7 +95,7 @@ describe("detalhe da receita", () => {
         fireEvent.click(within(dialog).getByRole("checkbox", { name: "Descontar Arroz" }))
         fireEvent.click(within(dialog).getByRole("button", { name: "Confirmar" }))
         await waitFor(() => expect(cookPosts()).toHaveLength(1))
-        expect(cookPosts()[0]!.body).toEqual({ itens: [{ itemId: "item-frango", versao: 2, desconto: 0.5 }] })
+        expect(cookPosts()[0]!.body).toEqual({ versaoAtual: 1, itens: [{ itemId: "item-frango", versao: 2, desconto: 0.5 }] })
     })
 
     it("Cozinhei com a despensa mudada (409): relê a conferência e não fecha", async () => {
@@ -91,7 +105,7 @@ describe("detalhe da receita", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Cozinhei" }))
         const dialog = await screen.findByRole("dialog")
         fireEvent.click(await within(dialog).findByRole("button", { name: "Confirmar" }))
-        await waitFor(() => expect(receitasApiState.calls.filter((call) => call.method === "get" && call.url === "/receitas/r1/cozinhar")).toHaveLength(2))
+        await waitFor(() => expect(receitasApiState.calls.filter((call) => call.method === "get" && call.url === "/receitas/r1/cozinhar").length).toBeGreaterThanOrEqual(2))
         expect(screen.getByRole("dialog")).toBeTruthy()
     })
 

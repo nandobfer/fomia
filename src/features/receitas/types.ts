@@ -141,6 +141,12 @@ export interface CookRowDto {
     indisponivel: boolean
 }
 
+/** Conferência do "Cozinhei": a versão da receita que ela mostra (vai de volta na confirmação) e as linhas. */
+export interface CookReviewDto {
+    versaoAtual: number
+    itens: CookRowDto[]
+}
+
 export interface CookResultDto {
     descontados: number
     indisponiveis: string[]

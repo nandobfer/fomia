@@ -8,18 +8,21 @@ import { formatPackaging } from "@/features/despensa/units"
 import { RECIPE_MESSAGES } from "../constants"
 import { planCookDiscount, suggestedDiscounts } from "../cook-plan"
 import type { CookInput } from "../schemas"
-import type { CookResultDto, CookRowDto, RecipeContent } from "../types"
+import type { CookResultDto, CookReviewDto, RecipeContent } from "../types"
 import { RECIPE_AUDIT_ENTITY, oid, recipeNotFound, toObjectId } from "./dto"
 import { notifyRecipeChanged } from "./events"
+import { recipeChanged } from "./generations"
 
 /**
  * "Cozinhei esta receita" (SOMENTE servidor): a conferência com o desconto sugerido de cada item da despensa usado e
- * a confirmação, que desconta só o que a pessoa confirmou, nunca deixa saldo negativo e respeita a `versao` de cada
- * item (conflito: 409, nada gravado). Básicos e compras ficam fora.
+ * a confirmação, que desconta só o que a pessoa confirmou, nunca deixa saldo negativo e respeita a versão da receita
+ * mostrada na conferência e a `versao` de cada item (conflito: 409, nada gravado). Básicos e compras ficam fora.
  */
 
 /** Item alterado no meio da conferência: a transação inteira é desfeita. */
 class PantryVersionConflict extends Error {}
+/** A receita mudou de versão depois da conferência: a transação inteira é desfeita. */
+class RecipeVersionConflict extends Error {}
 
 async function findOwned(userId: string, id: string): Promise<IRecipe> {
     const _id = toObjectId(id)
@@ -37,14 +40,14 @@ async function itemsById(userId: string, ids: readonly string[]): Promise<Map<st
 }
 
 /** Conferência: um item por linha (o consumo dos ingredientes do mesmo item somado), com o estado atual do item. */
-export async function getCookReview(userId: string, id: string): Promise<CookRowDto[]> {
+export async function getCookReview(userId: string, id: string): Promise<CookReviewDto> {
     const recipe = await findOwned(userId, id)
     const suggestions = suggestedDiscounts(recipe.atual as RecipeContent)
     const items = await itemsById(
         userId,
         suggestions.map((row) => row.itemId),
     )
-    return suggestions.map((row) => {
+    const itens = suggestions.map((row) => {
         const item = items.get(row.itemId)
         if (!item) return { itemId: row.itemId, ingredientes: row.ingredientes, nome: row.nomeItem, sugerido: row.sugerido, embalagem: null, quantidadeAtual: null, exibicao: null, versao: null, indisponivel: true }
         return {
@@ -59,6 +62,7 @@ export async function getCookReview(userId: string, id: string): Promise<CookRow
             indisponivel: false,
         }
     })
+    return { versaoAtual: recipe.versaoAtual, itens }
 }
 
 /**
@@ -67,6 +71,8 @@ export async function getCookReview(userId: string, id: string): Promise<CookRow
  */
 export async function cookRecipe(userId: string, id: string, input: CookInput, now = new Date()): Promise<CookResultDto> {
     const recipe = await findOwned(userId, id)
+    // A conferência era de outra versão (restaurada ou ajustada em outra aba): nada é descontado; a tela relê.
+    if (recipe.versaoAtual !== input.versaoAtual) throw recipeChanged()
     const suggestions = new Map(suggestedDiscounts(recipe.atual as RecipeContent).map((row) => [row.itemId, row]))
     const allowed = new Set(suggestions.keys())
     const requested = input.itens.filter((row) => allowed.has(row.itemId))
@@ -94,12 +100,13 @@ export async function cookRecipe(userId: string, id: string, input: CookInput, n
                 if (!updated.matchedCount) throw new PantryVersionConflict()
                 changes.push({ itemId: row.itemId, nome: item.nome, antes: item.quantidade, depois: plan.depois, descontado: plan.descontado })
             }
-            const cooked = await Recipe.findOneAndUpdate({ _id: recipe._id, userId: oid(userId) }, { $inc: { cozinhadaVezes: 1 }, $set: { ultimaVezCozinhada: now } }, { new: true, session }).lean<IRecipe>()
-            if (!cooked) throw recipeNotFound()
+            const cooked = await Recipe.findOneAndUpdate({ _id: recipe._id, userId: oid(userId), versaoAtual: input.versaoAtual }, { $inc: { cozinhadaVezes: 1 }, $set: { ultimaVezCozinhada: now } }, { new: true, session }).lean<IRecipe>()
+            if (!cooked) throw (await Recipe.findOne({ _id: recipe._id, userId: oid(userId) }, null, { session }).lean<IRecipe>()) ? new RecipeVersionConflict() : recipeNotFound()
             return { cozinhadaVezes: cooked.cozinhadaVezes, ultimaVezCozinhada: cooked.ultimaVezCozinhada ?? now }
         })
     } catch (error) {
         if (error instanceof PantryVersionConflict) throw new DomainError(409, RECIPE_MESSAGES.pantryChanged, "PANTRY_CHANGED")
+        if (error instanceof RecipeVersionConflict) throw recipeChanged()
         throw error
     }
     await recordAudit({ userId, entidade: RECIPE_AUDIT_ENTITY, entidadeId: id, acao: "COZINHAR_RECEITA", depois: { cozinhadaVezes: result.cozinhadaVezes, itens: changes.map(({ itemId, antes, depois, descontado }) => ({ itemId, antes, depois, descontado })), indisponiveis: indisponiveis.length } })

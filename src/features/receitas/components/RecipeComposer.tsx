@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { usePersistentState } from "@/hooks/usePersistentState"
 import { cn } from "@/lib/utils"
 import { PANTRY_USAGE_DEFAULT, PANTRY_USAGE_LABELS, RECIPE_MESSAGES, RECIPE_TEXT_COUNTER_FROM, RECIPE_TEXT_MAX_LENGTH, type PantryUsageLevel, type RestrictionOption } from "../constants"
+import { recipeRequestDraftKey } from "../drafts"
 import { formatServings } from "../format"
 import { useCreateRecipe } from "../hooks/useRecipes"
 import type { RecipePreferencesDto } from "../types"
@@ -20,12 +21,15 @@ import { ChoiceChips } from "./ChoiceChips"
 import { PantryUsageSlider } from "./PantryUsageSlider"
 import { ServingsStepper } from "./ServingsStepper"
 
-export const RECIPE_DRAFT_KEY = "fomia:receitas:pedido"
+/** Amplia a área de toque do interruptor para 44 px de altura (o pseudo-elemento fica dentro do `<label>` dele). */
+export const SWITCH_HIT_CLASS = "before:absolute before:inset-x-0 before:-inset-y-2.5 before:content-['']"
 /** Id fixo do campo do pedido (o estado vazio do livro leva o foco a ele). */
 export const RECIPE_TEXT_INPUT_ID = "receitas-pedido-texto"
 const draftSchema = z.string().max(RECIPE_TEXT_MAX_LENGTH)
 
 interface RecipeComposerProps {
+    /** Conta da sessão: o rascunho é isolado por ela. */
+    userId: string
     restricoes: readonly RestrictionOption[]
     preferencias: RecipePreferencesDto
     /** O chef pode gerar agora (ligado e com provedor válido). */
@@ -40,9 +44,9 @@ interface RecipeComposerProps {
  * vem marcada), porções (lembradas), o slider de uso da despensa (começa em "Apenas itens da despensa") e a opção de
  * priorizar o que vence logo (lembrada).
  */
-export function RecipeComposer({ restricoes, preferencias, available, busy }: RecipeComposerProps) {
+export function RecipeComposer({ userId, restricoes, preferencias, available, busy }: RecipeComposerProps) {
     const ids = useId()
-    const { value: texto, setValue: setTexto } = usePersistentState(RECIPE_DRAFT_KEY, draftSchema, "")
+    const { value: texto, setValue: setTexto } = usePersistentState(recipeRequestDraftKey(userId), draftSchema, "")
     const [selected, setSelected] = useState<string[]>(preferencias.restricoes)
     const [porcoes, setPorcoes] = useState(preferencias.porcoes)
     const [slider, setSlider] = useState<PantryUsageLevel>(PANTRY_USAGE_DEFAULT)
@@ -124,7 +128,7 @@ export function RecipeComposer({ restricoes, preferencias, available, busy }: Re
                         <Label htmlFor={`${ids}-vencimento`} className="text-sm font-medium">
                             Priorizar itens perto do vencimento
                         </Label>
-                        <Switch id={`${ids}-vencimento`} checked={priorizar} onCheckedChange={setPriorizar} />
+                        <Switch id={`${ids}-vencimento`} className={SWITCH_HIT_CLASS} checked={priorizar} onCheckedChange={setPriorizar} />
                     </div>
                 </div>
             </Collapse>

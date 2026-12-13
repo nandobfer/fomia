@@ -1,10 +1,13 @@
 import mongoose, { Schema, type Model, type Types } from "mongoose"
 
-/** Última escolha da pessoa no pedido (`recipe_preferences`): restrições (chaves), porções e a opção de vencimento. */
+/**
+ * Última escolha da pessoa no pedido (`recipe_preferences`): restrições (chave + o rótulo que ela viu ao escolher),
+ * porções e a opção de vencimento. O rótulo descarta a escolha quando o admin renomeia a opção.
+ */
 export interface IRecipePreference {
     _id: Types.ObjectId
     userId: Types.ObjectId
-    restricoes: string[]
+    restricoes: { chave: string; rotulo: string }[]
     porcoes: number
     priorizarVencimento: boolean
     createdAt: Date
@@ -14,7 +17,7 @@ export interface IRecipePreference {
 const RecipePreferenceSchema = new Schema<IRecipePreference>(
     {
         userId: { type: Schema.Types.ObjectId, required: true, unique: true },
-        restricoes: { type: [String], default: [] },
+        restricoes: { type: [{ _id: false, chave: { type: String, required: true }, rotulo: { type: String, required: true } }], default: [] },
         porcoes: { type: Number, required: true },
         priorizarVencimento: { type: Boolean, default: false },
     },

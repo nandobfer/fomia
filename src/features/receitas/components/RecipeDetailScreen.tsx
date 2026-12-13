@@ -67,14 +67,14 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
                 ) : state === "erro" || !recipe.data ? (
                     <ErrorState title="Não foi possível carregar a receita" onRetry={() => void recipe.refetch()} />
                 ) : (
-                    <RecipeDetail recipe={recipe.data} busy={isGenerationBusy(generations.data)} available={options.data ? options.data.disponivel : true} />
+                    <RecipeDetail userId={userId} recipe={recipe.data} busy={isGenerationBusy(generations.data)} available={options.data ? options.data.disponivel : true} />
                 )}
             </PresenceSwap>
         </div>
     )
 }
 
-function RecipeDetail({ recipe, busy, available }: { recipe: RecipeDetailDto; busy: boolean; available: boolean }) {
+function RecipeDetail({ userId, recipe, busy, available }: { userId: string; recipe: RecipeDetailDto; busy: boolean; available: boolean }) {
     const router = useRouter()
     const [panel, setPanel] = useState<Panel>(null)
     const [confirmDelete, setConfirmDelete] = useState(false)
@@ -192,7 +192,7 @@ function RecipeDetail({ recipe, busy, available }: { recipe: RecipeDetailDto; bu
             )}
 
             <CookReviewPanel open={panel === "cozinhar"} onOpenChange={(open) => !open && setPanel(null)} recipeId={recipe.id} returnFocus={returnFocus} />
-            <AdjustPanel open={panel === "ajustar"} onOpenChange={(open) => !open && setPanel(null)} recipeId={recipe.id} versaoAtual={recipe.versaoAtual} returnFocus={returnFocus} />
+            <AdjustPanel open={panel === "ajustar"} onOpenChange={(open) => !open && setPanel(null)} userId={userId} recipeId={recipe.id} versaoAtual={recipe.versaoAtual} returnFocus={returnFocus} />
             <VersionsPanel open={panel === "versoes"} onOpenChange={(open) => !open && setPanel(null)} recipe={recipe} adjusting={adjusting} returnFocus={returnFocus} />
             <ConfirmDialog
                 open={confirmDelete}
