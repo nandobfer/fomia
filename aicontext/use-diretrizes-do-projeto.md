@@ -17,25 +17,21 @@ Navegador -> Next.js (porta 4017) -> MongoDB compartilhado (banco fomia)
 A aplicação expõe `/` (apresentação), `/sign-in`, `/sign-up`, `/inicio`, `/integracoes/**`,
 `/administracao/{usuarios,perfis,auditoria}`, `/termos`, `/privacidade` e `GET /api/health`, vindos do template
 (`modules/base.md`), e a **Minha despensa** em `/minha-despensa` com o Agente de Despensa, que lê texto, fotos de
-embalagem e nota fiscal (`modules/despensa.md`). Ainda não há agente de receitas.
+embalagem e nota fiscal (`modules/despensa.md`), e as **Receitas** em `/receitas` com o Agente Chef, que monta e ajusta
+receitas a partir do pedido, das restrições e da despensa (`modules/receitas.md`).
 
-## Produto planejado
+## Produto
 
-**Implementado:** a **Despensa** (`modules/despensa.md`). Todo item entra por um envio à IA (texto, foto de
-embalagem e foto de nota fiscal, juntos ou separados) seguido da conferência. Não há cadastro por formulário.
+**Implementado:**
 
-**Planejado** (descrito pelo dono no bootstrap; ainda sem código). Cada item vira um módulo em `modules/` quando for
-implementado.
+- a **Despensa** (`modules/despensa.md`). Todo item entra por um envio à IA (texto, foto de embalagem e foto de nota
+  fiscal, juntos ou separados) seguido da conferência. Não há cadastro por formulário;
+- as **Receitas** (`modules/receitas.md`, FOM-13). Pedido ao Agente Chef com texto livre, restrições (lista editável
+  na aba do agente), porções e um slider de 5 posições entre "Apenas itens da despensa" e "Posso adquirir todos os
+  ingredientes". A receita traz os ingredientes com a origem (despensa, básico ou comprar) e o passo a passo, e fica
+  num livro com versões, nota e "Cozinhei".
 
-- **Geração de receita**: a pessoa informa:
-  - para quantas pessoas;
-  - opções como "vegetariano", "sem glúten", "saudável" (lista final TBD);
-  - um controle deslizante entre "só o que tenho na despensa" (um extremo) e "posso adquirir todos os ingredientes"
-    (outro extremo).
-- **Resultado**: o agente devolve a receita com a lista de ingredientes (indicando o que já está na despensa e o que
-  precisa comprar) e o passo a passo.
-
-Regras já decididas para quando forem implementados:
+Regras de produto:
 
 - O agente usa o hub de IA da central (`defineAiAgent`); nenhum provedor é chamado com chave própria.
 - Toda proposta da IA (item lido de foto, receita) passa por schema Zod antes de gravar ou exibir como dado.
@@ -100,7 +96,6 @@ das fotos da despensa (até 10 MB cada, uma por requisição). Um proxy na frent
 
 ## Pendências
 
-- Lista final de opções de restrição/preferência das receitas: TBD.
 - `@nandobfer/integracoes`: informar `inputModalities` de todos os provedores (hoje só OpenCode Go e Command Code), para
   o Agente de Despensa barrar no servidor também os modelos de Gemini, OpenAI, Anthropic, Gateway e customizados que
   não leem imagem (sem a informação, eles passam com o aviso de modalidade desconhecida).
