@@ -151,6 +151,9 @@ describe("validação da resposta do chef", () => {
         expect(problems(gerundio).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         const jaPronto = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até formar um caldo já pronto.", usa: ["i1", "i4"] }] })
         expect(problems(jaPronto).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        // "Pronto" entre vírgulas continua marcando o caldo como comprado.
+        const virgulas = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
+        expect(problems(virgulas).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         // Ponto que encerra a frase separa a formação dos ingredientes: insumo.
         const outraFrase = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}. Deixe até formar um caldo.", usa: ["i1", "i4"] }] })
         expect(problems(outraFrase).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
@@ -173,6 +176,18 @@ describe("validação da resposta do chef", () => {
             ],
         })
         expect(problems(massa)).toEqual([])
+    })
+
+    it("cada formação anunciada no prompt passa na validação completa (até formar, até virar, até obter; com 'até ficar pronto')", () => {
+        for (const verbo of ["formar", "virar", "obter"]) {
+            const base = answer({
+                passos: [
+                    { numero: 1, texto: `Cozinhe {i2} em {i4} com {i3} até ${verbo} um caldo, até ficar pronto.`, usa: ["i2", "i4", "i3"] },
+                    { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
+                ],
+            })
+            expect({ verbo, problemas: problems(base) }).toEqual({ verbo, problemas: [] })
+        }
     })
 
     it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {

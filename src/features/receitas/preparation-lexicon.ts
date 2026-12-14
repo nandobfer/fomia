@@ -40,7 +40,7 @@ descongel ajust prov verifiq verific observ vir gir sacud dobr achat pression ap
 form ating cheg fiq fic est tenh ter sej ser comec continu repit repet termin complet sel chamusq flamb gratin caramel bras refresq
 refresc branq escald emulsion engross afin dilu hidrat arrum organiz disp mont empilh intercal alter tost fati tritur moi moid
 pincel esquent requent cozid cozinhad ensop deglaci reg hom picad cortad ralad fatiad desfiad amassad batid derretid temperad
-aquecid escorrid lavad tritur cuid acert acompanh aproveit levant encorp avali prepar repous lev pass encaix encost rod volt
+aquecid escorrid lavad tritur cuid acert acompanh aproveit levant encorp avali prepar repous lev pass encaix encost rod volt obt
 enxagu abaf afast apag acend sirv`
 
 const toSet = (text: string) => new Set(text.split(/\s+/).flatMap((word) => wordsOf(word.replace(/\?$/, ""))))
@@ -97,20 +97,23 @@ function sentencesOf(texto: string): string[][] {
         .map((sentence) => wordsOf(sentence.replace(/\{[^{}\s]{1,20}\}/g, ` ${REF_TOKEN} `).replace(/,/g, ` ${CLAUSE_TOKEN} `)))
 }
 
-/** Palavras da oração depois da preparação (até a próxima vírgula ou o fim da frase). */
-function restOfClause(words: readonly string[], index: number): string[] {
-    const rest: string[] = []
-    for (const word of words.slice(index + 1)) {
-        if (word === CLAUSE_TOKEN) break
-        rest.push(word)
-    }
-    return rest
+/** Verbos de estado antes de "pronto": "até ficar pronto" fala do ponto do preparo, não de algo comprado pronto. */
+const STATE_WORDS = new Set(["ficar", "fique", "fica", "estar", "esteja", "esta", "ate"])
+
+/**
+ * Marca de pronto em QUALQUER ponto do resto da frase depois da preparação — vírgulas não encerram o qualificador
+ * ("um caldo, pronto, da jarra") —, exceto quando é o ponto do preparo ("até ficar pronto").
+ */
+function readyMadeAfter(words: readonly string[], index: number): boolean {
+    const rest = words.slice(index + 1).filter((word) => word !== CLAUSE_TOKEN)
+    return rest.some((word, position) => READY_MADE.has(word) && !STATE_WORDS.has(rest[position - 1] ?? ""))
 }
 
 /**
  * Preparações no preparo (`massa`, `molho`, `caldo`, `recheio`, `cobertura`, `creme`, `purê`): só valem quando PRODUZIDAS
  * na receita a partir dos ingredientes da lista: "<ingredientes {iN}> … até formar/virar/obter um(a) <preparação>", sem
- * marca de pronto no resto da oração ("um caldo já pronto" é insumo). Depois disso, a mesma preparação é citada com
+ * marca de pronto no resto da frase, mesmo depois de vírgula ("um caldo já pronto", "um caldo, pronto, da jarra" são
+ * insumo; "até ficar pronto" é o ponto do preparo). Depois disso, a mesma preparação é citada com
  * artigo definido ("abra a massa"), no mesmo passo ou nos seguintes. Fora disso ("adicione caldo", "junte também um
  * caldo", "vire um caldo pronto", "virando um caldo já pronto") é insumo: precisa estar na lista e ser citada por {iN}.
  * `steps`: o texto de cada passo (com as referências), em ordem; `skip`: palavras já apontadas em cada passo.
@@ -126,7 +129,7 @@ export function preparationProblems(steps: readonly { numero: number; texto: str
                 const verb = words[index - 2] ?? ""
                 const ate = words[index - 3] ?? ""
                 const transformsRefs = words.slice(0, Math.max(0, index - 3)).includes(REF_TOKEN)
-                const readyMade = restOfClause(words, index).some((next) => READY_MADE.has(next))
+                const readyMade = readyMadeAfter(words, index)
                 if (INDEFINITE.has(prev) && TRANSFORMATION_VERBS.has(verb) && ate === "ate" && transformsRefs && !readyMade) {
                     produced.add(word)
                     return

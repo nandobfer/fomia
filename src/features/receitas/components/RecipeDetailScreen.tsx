@@ -55,7 +55,12 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
     // carregamento só aparece sem nada carregado. Perda de acesso (401/403) tira o conteúdo da tela, mesmo em cache; o 404
     // continua levando de volta ao livro (`gone`).
     const errorStatus = apiStatus(recipe.error)
-    const denied = errorStatus === 401 || errorStatus === 403
+    const deniedNow = errorStatus === 401 || errorStatus === 403
+    // A perda de acesso vale até uma leitura BEM-SUCEDIDA: uma falha posterior (ex.: 503 ao tentar de novo) não devolve a
+    // receita do cache para a tela. Guardada no render (padrão de estado derivado do React), sem efeito.
+    const [deniedAt, setDeniedAt] = useState<number | null>(null)
+    if (deniedNow && deniedAt !== recipe.errorUpdatedAt) setDeniedAt(recipe.errorUpdatedAt)
+    const denied = deniedNow || (deniedAt !== null && recipe.dataUpdatedAt <= deniedAt)
     const state = gone ? "carregando" : denied ? "sem-acesso" : recipe.data ? "receita" : recipe.isPending ? "carregando" : "erro"
     // O ajuste exibido sai de `resolveAdjust`, pelos horários do SERVIDOR (não pela ordem de chegada ao cache): uma resposta
     // atrasada do detalhe não esconde a falha que a lista já confirmou, e uma lista antiga não esconde a do detalhe. A fonte

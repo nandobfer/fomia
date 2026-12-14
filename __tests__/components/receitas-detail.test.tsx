@@ -176,7 +176,20 @@ describe("detalhe da receita", () => {
         expect(await screen.findByText("Você não tem mais acesso a esta receita.")).toBeTruthy()
         await waitFor(() => expect(screen.queryByRole("heading", { level: 1, name: "Arroz com frango" })).toBeNull())
         expect(screen.queryByRole("button", { name: "Cozinhei" })).toBeNull()
-    })
+
+        // Sucesso → 403 → 503: a falha seguinte não devolve a receita do cache.
+        receitasApiState.errors["get /receitas/r1"] = [httpError(503, "Indisponível"), httpError(503, "Indisponível"), httpError(503, "Indisponível")]
+        await client.refetchQueries({ queryKey: recipeKeys.detail("r1") })
+        await waitFor(() => expect(receitasApiState.errors["get /receitas/r1"]!.length).toBeLessThan(3))
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(screen.queryByRole("heading", { level: 1, name: "Arroz com frango" })).toBeNull()
+        expect(screen.getByText("Você não tem mais acesso a esta receita.")).toBeTruthy()
+
+        // Só uma leitura bem-sucedida devolve a receita.
+        receitasApiState.errors["get /receitas/r1"] = []
+        await client.refetchQueries({ queryKey: recipeKeys.detail("r1") })
+        expect(await screen.findByRole("heading", { level: 1, name: "Arroz com frango" })).toBeTruthy()
+    }, 10000)
 
     it("404 numa releitura ainda volta ao livro", async () => {
         const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
