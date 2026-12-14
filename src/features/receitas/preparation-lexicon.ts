@@ -99,6 +99,8 @@ function sentencesOf(texto: string): string[][] {
 
 /** Advérbios que podem ficar entre a preparação e o seu qualificativo ("um caldo já pronto", "um caldo bem pronto"). */
 const QUALIFIER_ADVERBS = new Set(["ja", "bem", "todo", "toda", "muito", "quase", "tambem"])
+/** Verbos de servir que, depois de "pronto para", indicam o ponto de serviço do que foi preparado. */
+const SERVICE_VERBS = new Set(["servir", "comer", "consumir", "degustar", "saborear"])
 /** Advérbio de intensidade ou modo: os da lista e qualquer um terminado em "-mente" ("completamente", "totalmente"). */
 const isQualifierAdverb = (word: string) => QUALIFIER_ADVERBS.has(word) || (word.length > 6 && word.endsWith("mente"))
 
@@ -106,16 +108,25 @@ const isQualifierAdverb = (word: string) => QUALIFIER_ADVERBS.has(word) || (word
  * Qualificativo de pronto DA PRÓPRIA preparação: a primeira palavra de conteúdo depois dela, pulando vírgulas e
  * advérbios ("um caldo pronto", "um caldo já pronto", "um caldo, pronto, da jarra", "um caldo, completamente pronto"). Um "pronto" que vem depois de
  * outra ação fala do ponto do preparo ("um caldo, reserve e use quando estiver pronto") e não conta, nem "pronto para
- * servir" ("um caldo, imediatamente pronto para servir"), que é o ponto de serviço do que acabou de ser preparado.
+ * servir/comer" sem "já" ("um caldo, imediatamente pronto para servir"), que é o ponto de serviço do que acabou de ser
+ * preparado. "Já pronto" ou "pronto para usar" continuam sendo insumo.
  */
 function readyMadeAfter(words: readonly string[], index: number): boolean {
+    let already = false
     for (let position = index + 1; position < words.length; position++) {
         const word = words[position]!
-        if (word === CLAUSE_TOKEN || isQualifierAdverb(word)) continue
+        if (word === CLAUSE_TOKEN || isQualifierAdverb(word)) {
+            if (word === "ja") already = true
+            continue
+        }
         if (!READY_MADE.has(word)) return false
-        // "Pronto para servir/usar/comer" é o ponto de serviço do que acabou de ser preparado, não um insumo pré-pronto.
-        const next = words[position + 1] ?? ""
-        return !((word === "pronto" || word === "pronta") && (next === "para" || next === "pra"))
+        // "Pronto para servir/comer" é o ponto de serviço do que acabou de ser preparado — mas só com um verbo de servir
+        // logo depois e sem "já" ("já pronto para usar" é insumo pré-pronto).
+        const isReady = word === "pronto" || word === "pronta"
+        const preposition = words[position + 1] ?? ""
+        const complement = words[position + 2] ?? ""
+        const servicePoint = isReady && !already && (preposition === "para" || preposition === "pra") && SERVICE_VERBS.has(complement)
+        return !servicePoint
     }
     return false
 }

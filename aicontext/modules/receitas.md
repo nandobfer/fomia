@@ -149,7 +149,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
      "até formar/virar/obter um(a) <preparação>", com ingredientes {iN} antes, na mesma frase, e sem marca de pronto
      como qualificativo da própria preparação — a primeira palavra depois dela, pulando vírgulas e advérbios (já,
      bem, muito, quase e qualquer "-mente": "um caldo, pronto, da jarra", "um caldo já pronto" e "um caldo,
-     completamente pronto" são insumo; "pronto para servir" é o ponto de serviço do que foi preparado e vale; "reserve e use quando estiver pronto" é o ponto do
+     completamente pronto" são insumo; "pronto para servir/comer" sem "já" é o ponto de serviço do que foi preparado e vale, mas "já pronto" e "pronto
+     para usar" continuam insumo; "reserve e use quando estiver pronto" é o ponto do
      preparo e vale). Os três verbos anunciados no prompt são palavras de preparo aceitas ("bata {i1} com {i2} até virar uma massa" vale; "junte também um caldo", "vire um caldo
      pronto", "virando um caldo já pronto" e imperativos como "faça um molho" são insumo). O ponto entre algarismos
      ("12.5 minutos") não separa frases e depois citadas com artigo definido ("junte ao

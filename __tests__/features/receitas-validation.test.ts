@@ -205,6 +205,10 @@ describe("validação da resposta do chef", () => {
             ],
         })
         expect(problems(servir)).toEqual([])
+        const jarra = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo já pronto para usar da jarra na panela.", usa: ["i1", "i4"] }] })
+        expect(problems(jarra).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        const jaServir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo já pronto para servir.", usa: ["i1", "i4"] }] })
+        expect(problems(jaServir).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         const comprado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
         expect(problems(comprado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         // Advérbio de intensidade entre o caldo e o "pronto" não esconde o insumo.
