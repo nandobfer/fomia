@@ -17,7 +17,12 @@ describe("menu pelas permissões", () => {
         expect(hrefs(visibleNav(["pantry.use"])[0]!.items)).toEqual(["/inicio", "/minha-despensa"])
     })
 
+    it("a permissão das receitas mostra Receitas, depois da Minha despensa", () => {
+        expect(hrefs(visibleNav(["recipes.use"])[0]!.items)).toEqual(["/inicio", "/receitas"])
+        expect(hrefs(visibleNav(["pantry.use", "recipes.use"])[0]!.items)).toEqual(["/inicio", "/minha-despensa", "/receitas"])
+    })
+
     it("o coringa mostra tudo", () => {
-        expect(hrefs(visibleNav(["*"])[0]!.items)).toEqual(["/inicio", "/minha-despensa", "/integracoes", "/administracao/usuarios", "/administracao/perfis", "/administracao/auditoria"])
+        expect(hrefs(visibleNav(["*"])[0]!.items)).toEqual(["/inicio", "/minha-despensa", "/receitas", "/integracoes", "/administracao/usuarios", "/administracao/perfis", "/administracao/auditoria"])
     })
 })

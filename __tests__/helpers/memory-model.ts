@@ -2,7 +2,7 @@ import { Types } from "mongoose"
 
 /**
  * Modelo Mongoose em memória para os testes de serviço (sem banco): só os filtros e as atualizações que os serviços
- * usam (`$in`, `$lt`, `$ne`, `$exists`, `$regex`; `$set`, `$unset`, `$setOnInsert`, `$push` (com `$each`/`$position`), `$pull`, `$addToSet`; `upsert`).
+ * usam (`$in`, `$all`, `$lt`, `$gte`, `$ne`, `$exists`, `$regex`; `sort`/`skip`/`limit` na busca; `$set`, `$unset`, `$setOnInsert`, `$push` (com `$each`/`$position`), `$pull`, `$addToSet`; `upsert`).
  */
 
 type Doc = Record<string, unknown> & { _id: Types.ObjectId }
@@ -17,9 +17,14 @@ function matchValue(actual: unknown, expected: unknown): boolean {
             const list = ops.$in as unknown[]
             return Array.isArray(actual) ? actual.some((value) => list.some((item) => same(value, item))) : list.some((item) => same(actual, item))
         }
+        if ("$all" in ops) {
+            const list = ops.$all as unknown[]
+            return Array.isArray(actual) && list.every((item) => actual.some((value) => same(value, item)))
+        }
+        if ("$gte" in ops) return typeof actual === "number" && actual >= (ops.$gte as number)
         if ("$exists" in ops) return (actual !== undefined) === Boolean(ops.$exists)
         if ("$ne" in ops) return Array.isArray(actual) ? !actual.some((value) => same(value, ops.$ne)) : !same(actual, ops.$ne)
-        if ("$lt" in ops) return actual instanceof Date && actual.getTime() < (ops.$lt as Date).getTime()
+        if ("$lt" in ops) return ops.$lt instanceof Date ? actual instanceof Date && actual.getTime() < ops.$lt.getTime() : typeof actual === "number" && actual < (ops.$lt as number)
         if ("$regex" in ops) return typeof actual === "string" && new RegExp(String(ops.$regex)).test(actual)
         return Object.entries(ops).every(([key, value]) => matchValue((actual as Record<string, unknown> | undefined)?.[key], value))
     }
@@ -76,6 +81,36 @@ function apply(doc: Doc, update: Record<string, Record<string, unknown>>, insert
 }
 
 const clone = <T>(value: T): T => deepClone(value)
+
+/** Ordem do MongoDB para os tipos usados: `null`/ausente antes de tudo; datas, números, textos e `ObjectId`. */
+function compareValues(a: unknown, b: unknown): number {
+    const empty = (value: unknown) => value === null || value === undefined
+    if (empty(a) || empty(b)) return empty(a) && empty(b) ? 0 : empty(a) ? -1 : 1
+    const plain = (value: unknown) => (value instanceof Date ? value.getTime() : value instanceof Types.ObjectId ? String(value) : value)
+    const [x, y] = [plain(a), plain(b)] as [number | string, number | string]
+    return x < y ? -1 : x > y ? 1 : 0
+}
+
+/** Resultado de `find` com `sort`/`skip`/`limit` encadeáveis (sem `sort`, a ordem de inserção). */
+function query(rows: Doc[]) {
+    let out = rows
+    const chain = {
+        sort(spec?: Record<string, 1 | -1>) {
+            if (spec) out = [...out].sort((a, b) => Object.entries(spec).reduce((result, [key, dir]) => result || compareValues(getPath(a, key), getPath(b, key)) * dir, 0))
+            return chain
+        },
+        skip(count: number) {
+            out = out.slice(count)
+            return chain
+        },
+        limit(count: number) {
+            out = out.slice(0, count)
+            return chain
+        },
+        lean: async () => clone(out),
+    }
+    return chain
+}
 const lean = <T>(value: T) => ({ lean: async () => clone(value), sort: () => ({ lean: async () => clone(value) }), exec: async () => clone(value) })
 
 /** Chave de um índice único (parcial): `null` = o documento fica fora do índice. */
@@ -108,10 +143,7 @@ export function memoryModel(options: { unique?: UniqueKey[] } = {}) {
             docs.push(row)
             return row
         },
-        find: (filter: Filter = {}) => {
-            const rows = docs.filter((doc) => matches(doc, filter))
-            return { lean: async () => clone(rows), sort: () => ({ lean: async () => clone(rows) }) }
-        },
+        find: (filter: Filter = {}) => query(docs.filter((doc) => matches(doc, filter))),
         findOne: (filter: Filter) => lean(docs.find((doc) => matches(doc, filter)) ?? null),
         countDocuments: async (filter: Filter = {}) => docs.filter((doc) => matches(doc, filter)).length,
         exists: async (filter: Filter) => (docs.some((doc) => matches(doc, filter)) ? { _id: new Types.ObjectId() } : null),

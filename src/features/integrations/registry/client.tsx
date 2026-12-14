@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react"
 import { useRouter } from "next/navigation"
-import { Refrigerator } from "lucide-react"
+import { ChefHat, Refrigerator } from "lucide-react"
 import { IntegrationsProvider, type IntegrationClientAdapter, type IntegrationsRealtimeClient } from "@nandobfer/integracoes/react"
 import { authClient } from "@nandobfer/integracoes/auth/react"
 import { cronsClient } from "@nandobfer/integracoes/crons/react"
@@ -30,6 +30,8 @@ import { LandingPreview } from "@/features/landing/components/editor/LandingPrev
 import { ApiTokensCard } from "@/features/integrations/components/internal-api/ApiTokensCard"
 import { PantryAgentTab } from "@/features/despensa/components/PantryAgentTab"
 import { PANTRY_AGENT_ID, PANTRY_AGENT_LABEL } from "@/features/despensa/constants"
+import { ChefAgentTab } from "@/features/receitas/components/ChefAgentTab"
+import { RECIPE_AGENT_ID, RECIPE_AGENT_LABEL } from "@/features/receitas/constants"
 import { integrationsRegistry } from "./definitions"
 
 /**
@@ -55,6 +57,7 @@ function clientAdapters(onThemeSaved: () => void): readonly IntegrationClientAda
         ...aiClientAdapters({
             tabs: [
                 { id: PANTRY_AGENT_ID, label: PANTRY_AGENT_LABEL, icon: Refrigerator, component: PantryAgentTab },
+                { id: RECIPE_AGENT_ID, label: RECIPE_AGENT_LABEL, icon: ChefHat, component: ChefAgentTab },
             ],
         }),
         engramindClient({ app: APP_SLUG, appName: APP_NAME, storagePrefix: APP_SLUG, primaryAgentTokenLabel: `Token do ${AGENT_NAME}` }),

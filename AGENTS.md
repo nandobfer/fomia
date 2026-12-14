@@ -25,8 +25,8 @@ silenciosamente.
 
 Apresentação em `/`, `GET /api/health`, contas, permissões (Perfix), termos, tema, landing e central de integrações
 vindos do template. **Implementado:** a Minha despensa (`/minha-despensa`), com o Agente de Despensa que lê texto, fotos
-de embalagem e nota fiscal (`aicontext/modules/despensa.md`). O agente de receitas está **Planejado**
-(`aicontext/use-diretrizes-do-projeto.md`). Preserve nos documentos
+de embalagem e nota fiscal (`aicontext/modules/despensa.md`), e as Receitas (`/receitas`), com o Agente Chef que monta e
+ajusta receitas a partir da despensa (`aicontext/modules/receitas.md`). Preserve nos documentos
 a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura planejada como código existente.
 
 ## 3. Regras não negociáveis

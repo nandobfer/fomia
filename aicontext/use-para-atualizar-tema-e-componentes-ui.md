@@ -45,7 +45,8 @@
   layout dela e compensa a área segura no próprio elemento.
 - Componentes com responsabilidade única, até ~200 linhas. Ícones só de lucide-react; toasts só de sonner.
 - Componente de lib sem `"use client"` entra por um wrapper cliente, nunca direto num Server Component.
-- Controle deslizante (planejado para a geração de receitas): use o `@radix-ui/react-slider` já instalado.
+- Controle deslizante: use o `Slider` de `src/components/ui/slider.tsx` (sobre o `@radix-ui/react-slider`), como o
+  `PantryUsageSlider` das Receitas.
 - Mobile first: o app é pensado primeiro para o celular (360 a 430 px). Todo alvo de toque tem no mínimo 44 px no
   celular (`h-11`, voltando ao tamanho compacto a partir de `md`) e nenhuma ação depende de hover.
 - `ResponsivePanel` (`src/components/ui/responsive-panel.tsx`): painel que abre de baixo (`mobile="sheet"`) ou em tela

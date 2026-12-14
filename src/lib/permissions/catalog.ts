@@ -14,6 +14,12 @@ const TREE = [
         children: [{ key: "pantry.use", label: "Usar a minha despensa" }],
     },
     {
+        id: "receitas",
+        label: "Receitas",
+        viewKey: "recipes.use",
+        children: [{ key: "recipes.use", label: "Usar as minhas receitas" }],
+    },
+    {
         id: "usuarios",
         label: "Usuários",
         viewKey: "users.view",
@@ -64,4 +70,6 @@ export const MEMBER_ROLE_SLUG = "membro"
 
 /** Permissão da despensa: entra por padrão em todos os perfis (seed do Membro e migração `grant-pantry-permission`). */
 export const PANTRY_PERMISSION = "pantry.use" satisfies PermissionKey
+/** Permissão das receitas: perfis com a despensa recebem uma vez (migração `grant-recipes-permission`) e o Membro nasce com ela. */
+export const RECIPES_PERMISSION = "recipes.use" satisfies PermissionKey
 export { WILDCARD }

@@ -9,8 +9,9 @@ pessoas, restrições alimentares e o quanto ela aceita comprar de ingredientes.
 ## Estado atual
 
 Página de apresentação em `/`, health check em `/api/health`, contas, permissões, termos, tema, landing e a central
-de integrações vindos do template, e o primeiro módulo de negócio: a **Minha despensa** (`modules/despensa.md`). O
-agente de receitas ainda é **Planejado**. Módulos novos ganham um arquivo em `modules/` quando forem implementados.
+de integrações vindos do template, e os módulos de negócio: a **Minha despensa** (`modules/despensa.md`) e as
+**Receitas** com o Agente Chef (`modules/receitas.md`). Módulos novos ganham um arquivo em `modules/` quando forem
+implementados.
 
 ## Estado da documentação
 
@@ -44,6 +45,7 @@ Documentação planejada não prova que o código existe.
 | --- | --- | --- |
 | `modules/base.md` | Base | Health check, apresentação, contas, permissões, central de integrações, configuração e logs |
 | `modules/pwa.md` | App instalável (PWA) | Manifest, ícones do Tema, service worker, página offline, "Instalar app" e áreas seguras |
+| `modules/receitas.md` | Receitas | Pedido ao Agente Chef, geração em segundo plano, validação da receita, livro com busca e filtros, versões e ajuste, nota, "Cozinhei" com desconto na despensa e a aba do agente com as restrições |
 | `modules/despensa.md` | Minha despensa | Itens da pessoa, envio à IA ("Adicionar produto", "Enviar nota" e texto), código de barras lido na foto, gravar direto, depara da nota, fotos com capa, conferência, regras de soma e o Agente de Despensa |
 
 ## Convenções

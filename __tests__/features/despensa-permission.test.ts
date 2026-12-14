@@ -37,6 +37,6 @@ describe("permissão da despensa nos perfis", () => {
 
     it("o perfil Membro de fábrica já nasce com a despensa", async () => {
         await seedRoles()
-        expect(roles.docs.find((role) => role.slug === "membro")!.permissoes).toEqual(["pantry.use"])
+        expect(roles.docs.find((role) => role.slug === "membro")!.permissoes).toEqual(["pantry.use", "recipes.use"])
     })
 })

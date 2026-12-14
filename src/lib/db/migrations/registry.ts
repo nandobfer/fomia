@@ -5,6 +5,7 @@
 import { registerMigrations } from "./index"
 import { ensureAppIndexes } from "./ensure-app-indexes"
 import { grantPantryPermission } from "./grant-pantry-permission"
+import { grantRecipesPermission } from "./grant-recipes-permission"
 import { migratePantryPackaging } from "./migrate-pantry-packaging"
 import { migratePantryPhotoCover } from "./migrate-pantry-photo-cover"
 import { seedRoles } from "./seed-roles"
@@ -22,6 +23,8 @@ registerMigrations(
     { name: "seed-roles", run: () => seedRoles() },
     // Permissão da despensa em todos os perfis existentes, uma única vez (`app_migrations`).
     { name: "grant-pantry-permission", run: () => grantPantryPermission() },
+    // Permissão das receitas nos perfis que usam a despensa, uma única vez (`app_migrations`).
+    { name: "grant-recipes-permission", run: () => grantRecipesPermission() },
     // Envios da despensa parados em `processando` (o processo caiu no meio da leitura) viram `erro`.
     {
         name: "reconcile-pantry-submissions",
@@ -29,6 +32,14 @@ registerMigrations(
             const { reconcileStaleDeparaReadings, reconcileStalePantrySubmissions } = await import("@/features/despensa/server/reconcile")
             await reconcileStalePantrySubmissions()
             await reconcileStaleDeparaReadings()
+        },
+    },
+    // Pedidos ao Agente Chef parados em `processando` (o processo caiu no meio da geração) viram `erro` acionável.
+    {
+        name: "reconcile-recipe-generations",
+        run: async () => {
+            const { reconcileStaleRecipeGenerations } = await import("@/features/receitas/server/reconcile")
+            await reconcileStaleRecipeGenerations()
         },
     },
 )

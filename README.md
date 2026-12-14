@@ -2,8 +2,8 @@
 
 Receitas geradas por inteligência artificial a partir da sua despensa.
 
-> **Estado:** bootstrap. Estão no ar a página de apresentação, as contas, as permissões, os termos, o tema e a central
-> de integrações. A despensa e o gerador de receitas ainda serão implementados.
+> **Estado:** estão no ar a página de apresentação, as contas, as permissões, os termos, o tema, a central de
+> integrações, a Minha despensa e as Receitas com o Agente Chef.
 
 ## A ideia
 

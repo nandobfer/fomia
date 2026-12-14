@@ -3,8 +3,8 @@
 ## Estado
 
 **Implementado** no bootstrap (vindo do template Next.js com a central de integrações): apresentação, health check,
-contas, permissões, termos, tema, landing, central de integrações, API interna, rotinas e Engramind. O módulo de negócio
-fica em `modules/despensa.md`.
+contas, permissões, termos, tema, landing, central de integrações, API interna, rotinas e Engramind. Os módulos de
+negócio ficam em `modules/despensa.md` e `modules/receitas.md`.
 
 ## Arquivos
 
@@ -78,8 +78,8 @@ fica em `modules/despensa.md`.
 
 - O health check nunca chama serviços externos.
 - Rota pública nova entra em `PUBLIC_ROUTE_PATTERNS` de forma explícita.
-- O único agente de IA do app é o **Agente de Despensa** (`modules/despensa.md`); o agente de receitas é **Planejado**
-  (`use-diretrizes-do-projeto.md`).
+- Os agentes de IA do app são o **Agente de Despensa** (`modules/despensa.md`) e o **Agente Chef**
+  (`modules/receitas.md`), os dois no hub "Agentes" e no teste dele.
 - Concessão de permissão que só pode acontecer uma vez usa uma migração registrada em `app_migrations`
   (`AppMigration`), para não desfazer a retirada feita depois pelo administrador.
 
