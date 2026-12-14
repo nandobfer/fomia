@@ -25,6 +25,11 @@ export const recipeKeys = {
     detail: (id: string) => ["receitas", "receita", id] as const,
     version: (id: string, numero: number) => ["receitas", "receita", id, "versao", numero] as const,
     cook: (id: string) => ["receitas", "receita", id, "cozinhar"] as const,
+    /**
+     * Bloqueio por perda de acesso (401/403) do detalhe, por conta e receita: o `errorUpdatedAt` da negação. Fora do
+     * prefixo `receitas` para nenhuma invalidação ou remoção do módulo apagá-lo antes de uma leitura autorizada.
+     */
+    accessBlock: (userId: string, id: string) => ["receitas-acesso", userId, id] as const,
 }
 
 const POLL_MS = 3000

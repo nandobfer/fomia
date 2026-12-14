@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, Clock, CookingPot, History, Loader2, MoreVertical, RotateCw, Sparkles, Trash2, Users, Wand2, X } from "lucide-react"
 import { toast } from "sonner"
 import { ErrorState } from "@/components/feedback/ErrorState"
@@ -57,15 +57,21 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
     const errorStatus = apiStatus(recipe.error)
     const deniedNow = errorStatus === 401 || errorStatus === 403
     // A perda de acesso vale até uma leitura BEM-SUCEDIDA: uma falha posterior (ex.: 503 ao tentar de novo) não devolve a
-    // receita do cache para a tela. Guardada no render (padrão de estado derivado do React), sem efeito.
-    const [deniedAt, setDeniedAt] = useState<number | null>(null)
-    if (deniedNow && deniedAt !== recipe.errorUpdatedAt) setDeniedAt(recipe.errorUpdatedAt)
+    // receita do cache para a tela. O bloqueio fica no cache do TanStack Query junto da consulta (por conta e receita), não
+    // no estado do componente: sair e voltar pelo histórico com o mesmo cache continua bloqueado.
+    const queryClient = useQueryClient()
+    const blockKey = recipeKeys.accessBlock(userId, id)
+    const block = useQuery({ queryKey: blockKey, queryFn: () => queryClient.getQueryData<number>(blockKey) ?? null, enabled: false, staleTime: Infinity, gcTime: Infinity })
+    useEffect(() => {
+        if (deniedNow) queryClient.setQueryData(blockKey, recipe.errorUpdatedAt)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deniedNow, recipe.errorUpdatedAt])
+    const deniedAt = block.data ?? null
     const denied = deniedNow || (deniedAt !== null && recipe.dataUpdatedAt <= deniedAt)
     const state = gone ? "carregando" : denied ? "sem-acesso" : recipe.data ? "receita" : recipe.isPending ? "carregando" : "erro"
     // O ajuste exibido sai de `resolveAdjust`, pelos horários do SERVIDOR (não pela ordem de chegada ao cache): uma resposta
     // atrasada do detalhe não esconde a falha que a lista já confirmou, e uma lista antiga não esconde a do detalhe. A fonte
     // atrasada é relida (no máximo 2 vezes por divergência, sem ping-pong); se a releitura falhar, a decisão não muda.
-    const queryClient = useQueryClient()
     const listedAdjust = generations.data ? (generations.data.find((row) => row.tipo === "ajustar" && row.receitaId === id) ?? null) : undefined
     /**
      * Releitura da lista pedida depois de o detalhe chegar: a invalidação cancela a leitura em andamento, então dados mais

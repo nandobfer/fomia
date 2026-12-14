@@ -185,6 +185,15 @@ describe("detalhe da receita", () => {
         expect(screen.queryByRole("heading", { level: 1, name: "Arroz com frango" })).toBeNull()
         expect(screen.getByText("Você não tem mais acesso a esta receita.")).toBeTruthy()
 
+        // Remontagem com o mesmo cache (sair e voltar pelo histórico) e a API ainda em 503: continua bloqueado.
+        cleanup()
+        receitasApiState.errors["get /receitas/r1"] = Array.from({ length: 20 }, () => httpError(503, "Indisponível"))
+        render(withQuery(<RecipeDetailScreen userId="u1" id="r1" />, client))
+        expect(await screen.findByText("Você não tem mais acesso a esta receita.")).toBeTruthy()
+        await client.refetchQueries({ queryKey: recipeKeys.detail("r1") })
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(screen.queryByRole("heading", { level: 1, name: "Arroz com frango" })).toBeNull()
+
         // Só uma leitura bem-sucedida devolve a receita.
         receitasApiState.errors["get /receitas/r1"] = []
         await client.refetchQueries({ queryKey: recipeKeys.detail("r1") })

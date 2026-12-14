@@ -108,7 +108,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   é relida (no máximo 2 vezes por divergência); se a releitura falhar, a decisão não muda e a receita já carregada
   continua na tela (o erro de carregamento só aparece sem nada carregado; o 404 continua voltando ao livro). Perda de
   acesso (401/403) tira a receita da tela mesmo em cache, com "Você não tem mais acesso a esta receita.", até uma
-  leitura bem-sucedida (uma falha posterior, como 503, não devolve a receita); 401, 403 e 404 não são repetidos
+  leitura bem-sucedida (uma falha posterior, como 503, não devolve a receita). O bloqueio fica no cache do TanStack
+  Query por conta e receita (`recipeKeys.accessBlock`), então sair e voltar pelo histórico continua bloqueado; 401, 403 e 404 não são repetidos
   automaticamente.
 
 ## O chef: prompt, resposta e validação
@@ -146,8 +147,9 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
      vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio. Preparações que também podem ser
      insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita, de forma explícita:
      "até formar/virar/obter um(a) <preparação>", com ingredientes {iN} antes, na mesma frase, e sem marca de pronto
-     em nenhum ponto do resto da frase, mesmo depois de vírgula ("um caldo, pronto, da jarra" é insumo; "até ficar
-     pronto" é o ponto do preparo e vale). Os três verbos anunciados no prompt são palavras de preparo aceitas ("bata {i1} com {i2} até virar uma massa" vale; "junte também um caldo", "vire um caldo
+     como qualificativo da própria preparação — a primeira palavra depois dela, pulando vírgulas e advérbios ("um
+     caldo, pronto, da jarra" e "um caldo já pronto" são insumo; "reserve e use quando estiver pronto" é o ponto do
+     preparo e vale). Os três verbos anunciados no prompt são palavras de preparo aceitas ("bata {i1} com {i2} até virar uma massa" vale; "junte também um caldo", "vire um caldo
      pronto", "virando um caldo já pronto" e imperativos como "faça um molho" são insumo). O ponto entre algarismos
      ("12.5 minutos") não separa frases e depois citadas com artigo definido ("junte ao
      caldo"); "adicione caldo" ou "junte um caldo" exigem o ingrediente na lista;

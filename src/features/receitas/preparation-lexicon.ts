@@ -97,23 +97,27 @@ function sentencesOf(texto: string): string[][] {
         .map((sentence) => wordsOf(sentence.replace(/\{[^{}\s]{1,20}\}/g, ` ${REF_TOKEN} `).replace(/,/g, ` ${CLAUSE_TOKEN} `)))
 }
 
-/** Verbos de estado antes de "pronto": "até ficar pronto" fala do ponto do preparo, não de algo comprado pronto. */
-const STATE_WORDS = new Set(["ficar", "fique", "fica", "estar", "esteja", "esta", "ate"])
+/** Advérbios que podem ficar entre a preparação e o seu qualificativo ("um caldo já pronto", "um caldo bem pronto"). */
+const QUALIFIER_ADVERBS = new Set(["ja", "bem", "totalmente", "previamente", "todo", "toda"])
 
 /**
- * Marca de pronto em QUALQUER ponto do resto da frase depois da preparação — vírgulas não encerram o qualificador
- * ("um caldo, pronto, da jarra") —, exceto quando é o ponto do preparo ("até ficar pronto").
+ * Qualificativo de pronto DA PRÓPRIA preparação: a primeira palavra de conteúdo depois dela, pulando vírgulas e
+ * advérbios ("um caldo pronto", "um caldo já pronto", "um caldo, pronto, da jarra"). Um "pronto" que vem depois de
+ * outra ação fala do ponto do preparo ("um caldo, reserve e use quando estiver pronto") e não conta.
  */
 function readyMadeAfter(words: readonly string[], index: number): boolean {
-    const rest = words.slice(index + 1).filter((word) => word !== CLAUSE_TOKEN)
-    return rest.some((word, position) => READY_MADE.has(word) && !STATE_WORDS.has(rest[position - 1] ?? ""))
+    for (const word of words.slice(index + 1)) {
+        if (word === CLAUSE_TOKEN || QUALIFIER_ADVERBS.has(word)) continue
+        return READY_MADE.has(word)
+    }
+    return false
 }
 
 /**
  * Preparações no preparo (`massa`, `molho`, `caldo`, `recheio`, `cobertura`, `creme`, `purê`): só valem quando PRODUZIDAS
  * na receita a partir dos ingredientes da lista: "<ingredientes {iN}> … até formar/virar/obter um(a) <preparação>", sem
- * marca de pronto no resto da frase, mesmo depois de vírgula ("um caldo já pronto", "um caldo, pronto, da jarra" são
- * insumo; "até ficar pronto" é o ponto do preparo). Depois disso, a mesma preparação é citada com
+ * qualificativo de pronto na própria preparação, mesmo depois de vírgula ("um caldo já pronto", "um caldo, pronto, da
+ * jarra" são insumo; "reserve e use quando estiver pronto" e "até ficar pronto" são o ponto do preparo). Depois disso, a mesma preparação é citada com
  * artigo definido ("abra a massa"), no mesmo passo ou nos seguintes. Fora disso ("adicione caldo", "junte também um
  * caldo", "vire um caldo pronto", "virando um caldo já pronto") é insumo: precisa estar na lista e ser citada por {iN}.
  * `steps`: o texto de cada passo (com as referências), em ordem; `skip`: palavras já apontadas em cada passo.

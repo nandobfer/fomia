@@ -190,6 +190,18 @@ describe("validação da resposta do chef", () => {
         }
     })
 
+    it("'pronto' como ponto do preparo numa ação posterior passa; como qualificativo do caldo, entre vírgulas, é insumo", () => {
+        const ponto = answer({
+            passos: [
+                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} até formar um caldo, reserve e use quando estiver pronto.", usa: ["i2", "i4", "i3"] },
+                { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
+            ],
+        })
+        expect(problems(ponto)).toEqual([])
+        const comprado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
+        expect(problems(comprado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+    })
+
     it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {
         const base = answer({
             passos: [
