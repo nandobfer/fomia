@@ -98,16 +98,18 @@ function sentencesOf(texto: string): string[][] {
 }
 
 /** Advérbios que podem ficar entre a preparação e o seu qualificativo ("um caldo já pronto", "um caldo bem pronto"). */
-const QUALIFIER_ADVERBS = new Set(["ja", "bem", "totalmente", "previamente", "todo", "toda"])
+const QUALIFIER_ADVERBS = new Set(["ja", "bem", "todo", "toda", "muito", "quase", "tambem"])
+/** Advérbio de intensidade ou modo: os da lista e qualquer um terminado em "-mente" ("completamente", "totalmente"). */
+const isQualifierAdverb = (word: string) => QUALIFIER_ADVERBS.has(word) || (word.length > 6 && word.endsWith("mente"))
 
 /**
  * Qualificativo de pronto DA PRÓPRIA preparação: a primeira palavra de conteúdo depois dela, pulando vírgulas e
- * advérbios ("um caldo pronto", "um caldo já pronto", "um caldo, pronto, da jarra"). Um "pronto" que vem depois de
+ * advérbios ("um caldo pronto", "um caldo já pronto", "um caldo, pronto, da jarra", "um caldo, completamente pronto"). Um "pronto" que vem depois de
  * outra ação fala do ponto do preparo ("um caldo, reserve e use quando estiver pronto") e não conta.
  */
 function readyMadeAfter(words: readonly string[], index: number): boolean {
     for (const word of words.slice(index + 1)) {
-        if (word === CLAUSE_TOKEN || QUALIFIER_ADVERBS.has(word)) continue
+        if (word === CLAUSE_TOKEN || isQualifierAdverb(word)) continue
         return READY_MADE.has(word)
     }
     return false

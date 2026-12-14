@@ -147,8 +147,9 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
      vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio. Preparações que também podem ser
      insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita, de forma explícita:
      "até formar/virar/obter um(a) <preparação>", com ingredientes {iN} antes, na mesma frase, e sem marca de pronto
-     como qualificativo da própria preparação — a primeira palavra depois dela, pulando vírgulas e advérbios ("um
-     caldo, pronto, da jarra" e "um caldo já pronto" são insumo; "reserve e use quando estiver pronto" é o ponto do
+     como qualificativo da própria preparação — a primeira palavra depois dela, pulando vírgulas e advérbios (já,
+     bem, muito, quase e qualquer "-mente": "um caldo, pronto, da jarra", "um caldo já pronto" e "um caldo,
+     completamente pronto" são insumo; "reserve e use quando estiver pronto" é o ponto do
      preparo e vale). Os três verbos anunciados no prompt são palavras de preparo aceitas ("bata {i1} com {i2} até virar uma massa" vale; "junte também um caldo", "vire um caldo
      pronto", "virando um caldo já pronto" e imperativos como "faça um molho" são insumo). O ponto entre algarismos
      ("12.5 minutos") não separa frases e depois citadas com artigo definido ("junte ao

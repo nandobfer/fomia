@@ -200,6 +200,9 @@ describe("validação da resposta do chef", () => {
         expect(problems(ponto)).toEqual([])
         const comprado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
         expect(problems(comprado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        // Advérbio de intensidade entre o caldo e o "pronto" não esconde o insumo.
+        const intensidade = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, completamente pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
+        expect(problems(intensidade).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
     })
 
     it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {
