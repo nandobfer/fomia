@@ -105,12 +105,17 @@ const isQualifierAdverb = (word: string) => QUALIFIER_ADVERBS.has(word) || (word
 /**
  * Qualificativo de pronto DA PRÓPRIA preparação: a primeira palavra de conteúdo depois dela, pulando vírgulas e
  * advérbios ("um caldo pronto", "um caldo já pronto", "um caldo, pronto, da jarra", "um caldo, completamente pronto"). Um "pronto" que vem depois de
- * outra ação fala do ponto do preparo ("um caldo, reserve e use quando estiver pronto") e não conta.
+ * outra ação fala do ponto do preparo ("um caldo, reserve e use quando estiver pronto") e não conta, nem "pronto para
+ * servir" ("um caldo, imediatamente pronto para servir"), que é o ponto de serviço do que acabou de ser preparado.
  */
 function readyMadeAfter(words: readonly string[], index: number): boolean {
-    for (const word of words.slice(index + 1)) {
+    for (let position = index + 1; position < words.length; position++) {
+        const word = words[position]!
         if (word === CLAUSE_TOKEN || isQualifierAdverb(word)) continue
-        return READY_MADE.has(word)
+        if (!READY_MADE.has(word)) return false
+        // "Pronto para servir/usar/comer" é o ponto de serviço do que acabou de ser preparado, não um insumo pré-pronto.
+        const next = words[position + 1] ?? ""
+        return !((word === "pronto" || word === "pronta") && (next === "para" || next === "pra"))
     }
     return false
 }

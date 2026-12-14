@@ -198,6 +198,13 @@ describe("validação da resposta do chef", () => {
             ],
         })
         expect(problems(ponto)).toEqual([])
+        const servir = answer({
+            passos: [
+                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} até formar um caldo, imediatamente pronto para servir.", usa: ["i2", "i4", "i3"] },
+                { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
+            ],
+        })
+        expect(problems(servir)).toEqual([])
         const comprado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
         expect(problems(comprado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         // Advérbio de intensidade entre o caldo e o "pronto" não esconde o insumo.
