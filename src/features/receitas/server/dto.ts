@@ -74,10 +74,11 @@ export function toGenerationDto(generation: IRecipeGeneration): RecipeGeneration
         pedido: toRequest(generation.pedido),
         ajuste: generation.ajuste ?? null,
         createdAt: iso(generation.createdAt) ?? new Date().toISOString(),
+        atualizadoEm: iso(generation.updatedAt) ?? iso(generation.createdAt) ?? new Date().toISOString(),
     }
 }
 
-export function toDetailDto(recipe: IRecipe, ajuste: IRecipeGeneration | null): RecipeDetailDto {
+export function toDetailDto(recipe: IRecipe, ajuste: IRecipeGeneration | null, lidoEm: Date = new Date()): RecipeDetailDto {
     const versions = [...(recipe.versoes ?? [])].sort((a, b) => b.numero - a.numero)
     const current = versions.find((version) => version.numero === recipe.versaoAtual) ?? versions[0]!
     return {
@@ -88,5 +89,6 @@ export function toDetailDto(recipe: IRecipe, ajuste: IRecipeGeneration | null): 
         versao: toVersionSummary(current),
         versoes: versions.map(toVersionSummary),
         ajuste: ajuste ? toGenerationDto(ajuste) : null,
+        lidoEm: lidoEm.toISOString(),
     }
 }

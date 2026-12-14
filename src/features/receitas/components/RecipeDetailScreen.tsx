@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiErrorMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { resolveAdjust } from "../adjust-sync"
 import { RECIPE_MESSAGES, deleteRecipeQuestion } from "../constants"
 import { cookedLabel, formatPrepTime, formatServings } from "../format"
 import { apiStatus, isGenerationBusy, recipeKeys, useDeleteRecipe, useDiscardGeneration, useRateRecipe, useRecipe, useRecipeGenerations, useRecipeOptions, useRecipesRealtime, useRetryGeneration } from "../hooks/useRecipes"
@@ -51,23 +52,31 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
         router.replace("/receitas")
     }, [gone, router])
     const state = recipe.isPending || gone ? "carregando" : recipe.isError || !recipe.data ? "erro" : "receita"
-    // O ajuste exibido vem da leitura MAIS RECENTE entre o detalhe e a lista de pedidos (a mesma coleção): uma lista antiga
-    // no cache não esconde a falha que o detalhe acabou de trazer, e um detalhe antigo não prende o aviso "ajustando".
-    // Quando as duas divergem, a mais antiga é relida (no máximo 2 vezes por divergência, sem ping-pong).
+    // O ajuste exibido sai de `resolveAdjust`, pelos horários do SERVIDOR (não pela ordem de chegada ao cache): uma resposta
+    // atrasada do detalhe não esconde a falha que a lista já confirmou, e uma lista antiga não esconde a do detalhe. A fonte
+    // atrasada é relida (no máximo 2 vezes por divergência, sem ping-pong); se a releitura falhar, a decisão não muda.
     const queryClient = useQueryClient()
     const listedAdjust = generations.data ? (generations.data.find((row) => row.tipo === "ajustar" && row.receitaId === id) ?? null) : undefined
-    const detailAdjust = recipe.data?.ajuste ?? null
-    const listIsNewer = listedAdjust !== undefined && generations.dataUpdatedAt >= recipe.dataUpdatedAt
-    const shown = recipe.data && listIsNewer ? { ...recipe.data, ajuste: listedAdjust ?? null } : recipe.data
-    const signature = (row: { id: string; status: string } | null | undefined) => (row ? `${row.id}:${row.status}` : "-")
-    const mismatch = recipe.data && listedAdjust !== undefined && signature(listedAdjust) !== signature(detailAdjust) ? `${signature(listedAdjust)}|${signature(detailAdjust)}` : null
+    /**
+     * Releitura da lista pedida depois de o detalhe chegar: a invalidação cancela a leitura em andamento, então dados mais
+     * novos que os da marca vêm de uma leitura iniciada depois — logo, posterior ao detalhe daquela marca.
+     */
+    const [listMark, setListMark] = useState<{ list: number; detail: number } | null>(null)
+    const listAfterDetail = listMark !== null && listMark.detail === recipe.dataUpdatedAt && generations.dataUpdatedAt > listMark.list
+    const sync = recipe.data && listedAdjust !== undefined ? resolveAdjust({ detail: recipe.data.ajuste ?? null, detailReadAt: recipe.data.lidoEm, listed: listedAdjust, listAfterDetail }) : null
+    const shown = recipe.data && sync ? { ...recipe.data, ajuste: sync.ajuste } : recipe.data
+    const signature = (row: { id: string; status: string; atualizadoEm: string } | null | undefined) => (row ? `${row.id}:${row.status}:${row.atualizadoEm}` : "-")
+    const mismatch = sync?.refetch ? `${sync.refetch}|${signature(listedAdjust)}|${signature(recipe.data?.ajuste)}` : null
     const resyncs = useRef(new Map<string, number>())
     useEffect(() => {
-        if (!mismatch) return
+        if (!mismatch || !sync?.refetch) return
         const count = resyncs.current.get(mismatch) ?? 0
         if (count >= 2) return
         resyncs.current.set(mismatch, count + 1)
-        void queryClient.invalidateQueries({ queryKey: listIsNewer ? recipeKeys.detail(id) : recipeKeys.generations })
+        const mark = { list: generations.dataUpdatedAt, detail: recipe.dataUpdatedAt }
+        const refetching = queryClient.invalidateQueries({ queryKey: sync.refetch === "detail" ? recipeKeys.detail(id) : recipeKeys.generations })
+        if (sync.refetch === "list") void refetching.then(() => setListMark(mark))
+        else void refetching
         // A cada leitura nova de qualquer das duas fontes.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mismatch, generations.dataUpdatedAt, recipe.dataUpdatedAt])

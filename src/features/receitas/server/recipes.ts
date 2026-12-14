@@ -62,7 +62,9 @@ async function adjustmentOf(userId: string, recipe: IRecipe): Promise<IRecipeGen
 export async function getRecipe(userId: string, id: string, now = new Date()): Promise<RecipeDetailDto> {
     const recipe = await findOwned(userId, id)
     await reconcileStaleRecipeGenerations(now, userId)
-    return toDetailDto(recipe, await adjustmentOf(userId, recipe))
+    // Hora do servidor ANTES de ler o ajuste: um pedido gravado depois dela pode não ter sido visto por esta leitura.
+    const lidoEm = new Date()
+    return toDetailDto(recipe, await adjustmentOf(userId, recipe), lidoEm)
 }
 
 export async function getRecipeVersion(userId: string, id: string, numero: number): Promise<RecipeVersionDto> {

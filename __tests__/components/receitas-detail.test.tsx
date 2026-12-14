@@ -78,7 +78,7 @@ describe("detalhe da receita", () => {
         receitasApiState.generations = [running]
         renderDetail()
         expect(await screen.findByText("O chef está ajustando a receita…")).toBeTruthy()
-        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." }
+        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo.", atualizadoEm: "2026-12-13T12:05:00.000Z" }
         receitasApiState.generations = [failed]
         receitasApiState.detail = detail({ ajuste: failed })
         expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.", {}, { timeout: 6000 })).toBeTruthy()
@@ -88,7 +88,7 @@ describe("detalhe da receita", () => {
 
     it("sem Pusher, aberto depois da falha: o detalhe diz 'ajustando' mas a lista de pedidos já vem em erro — mostra a falha", async () => {
         const running = generation({ id: "g8", tipo: "ajustar", receitaId: "r1" })
-        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." }
+        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo.", atualizadoEm: "2026-12-13T12:05:00.000Z" }
         // A primeira leitura do detalhe é de antes da falha; as seguintes já a trazem (o servidor é uma fonte só).
         receitasApiState.detail = detail({ ajuste: running })
         receitasApiState.generations = [failed]
@@ -105,6 +105,37 @@ describe("detalhe da receita", () => {
         // O detalhe é relido para trazer o estado atual da receita.
         await waitFor(() => expect(receitasApiState.calls.filter((call) => call.method === "get" && call.url === "/receitas/r1").length).toBeGreaterThanOrEqual(2))
         receitasApi.get.mockImplementation(original)
+    })
+
+    it("respostas fora de ordem: o detalhe antigo ('ajustando') chega depois da lista já em erro e as releituras da lista falham — a falha continua na tela", async () => {
+        const running = generation({ id: "g6", tipo: "ajustar", receitaId: "r1" })
+        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo.", atualizadoEm: "2026-12-13T12:05:00.000Z" }
+        receitasApiState.detail = detail({ ajuste: running, lidoEm: "2026-12-13T12:01:00.000Z" })
+        receitasApiState.generations = [failed]
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => (release = resolve))
+        let listCalls = 0
+        const original = receitasApi.get.getMockImplementation()!
+        receitasApi.get.mockImplementation(async (url: string) => {
+            if (url === "/receitas/r1") {
+                // O detalhe leu "processando" e demora a chegar (todas as leituras dele são antigas).
+                await gate
+                return original(url)
+            }
+            if (url === "/receitas/geracoes" && ++listCalls > 1) throw httpError(503, "Indisponível")
+            return original(url)
+        })
+        try {
+            renderDetail()
+            await waitFor(() => expect(listCalls).toBe(1))
+            release()
+            expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            expect(screen.queryByText("O chef está ajustando a receita…")).toBeNull()
+            expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
+        } finally {
+            receitasApi.get.mockImplementation(original)
+        }
     })
 
     it("lista de pedidos antiga e vazia no cache não esconde a falha que o detalhe acabou de trazer; a lista é relida", async () => {

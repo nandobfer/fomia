@@ -38,10 +38,10 @@ export const card = (over: Partial<RecipeCardDto> = {}): RecipeCardDto => ({ id:
 export const detail = (over: Partial<RecipeDetailDto> = {}): RecipeDetailDto => {
     const atual = over.atual ?? content()
     const versao = { numero: 1, criadaEm: "2026-12-10T12:00:00.000Z", origem: "gerada" as const, pedidoAjuste: null, restauradaDe: null, oQueMudou: null, titulo: atual.titulo }
-    return { ...card(), pedido: { texto: "", restricoes: [], porcoes: 2, slider: 1, priorizarVencimento: false }, versaoAtual: 1, atual, versao, versoes: [versao], ajuste: null, ...over }
+    return { ...card(), pedido: { texto: "", restricoes: [], porcoes: 2, slider: 1, priorizarVencimento: false }, versaoAtual: 1, atual, versao, versoes: [versao], ajuste: null, lidoEm: "2026-12-13T12:00:00.000Z", ...over }
 }
 
-export const generation = (over: Partial<RecipeGenerationDto> = {}): RecipeGenerationDto => ({ id: "g1", tipo: "criar", status: "processando", receitaId: null, erro: null, pedido: { texto: "algo leve", restricoes: [], porcoes: 2, slider: 1, priorizarVencimento: false }, ajuste: null, createdAt: "2026-12-13T12:00:00.000Z", ...over })
+export const generation = (over: Partial<RecipeGenerationDto> = {}): RecipeGenerationDto => ({ id: "g1", tipo: "criar", status: "processando", receitaId: null, erro: null, pedido: { texto: "algo leve", restricoes: [], porcoes: 2, slider: 1, priorizarVencimento: false }, ajuste: null, createdAt: "2026-12-13T12:00:00.000Z", atualizadoEm: "2026-12-13T12:00:00.000Z", ...over })
 
 const defaultOptions = (): RecipeOptionsDto => ({
     restricoes: [

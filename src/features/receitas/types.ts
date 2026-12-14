@@ -92,6 +92,8 @@ export interface RecipeGenerationDto {
     pedido: RecipeRequest
     ajuste: string | null
     createdAt: string
+    /** Última gravação no servidor (`updatedAt`): ordena estados da mesma geração lidos por caminhos diferentes. */
+    atualizadoEm: string
 }
 
 export interface RecipeDetailDto extends RecipeCardDto {
@@ -104,6 +106,8 @@ export interface RecipeDetailDto extends RecipeCardDto {
     versoes: RecipeVersionSummaryDto[]
     /** Ajuste em andamento ou que falhou. */
     ajuste: RecipeGenerationDto | null
+    /** Hora do servidor logo antes de ler o ajuste (compara com `atualizadoEm` de um pedido que o detalhe não viu). */
+    lidoEm: string
 }
 
 export interface RecipeListDto {
