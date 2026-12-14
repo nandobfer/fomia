@@ -148,7 +148,7 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         const entry = ingredient.ref ? byRef.get(ingredient.ref.toUpperCase()) : undefined
         return entry ? [ingredient.nome, entry.nome] : [ingredient.nome]
     })
-    const preparations: { numero: number; free: string; skip: ReadonlySet<string> }[] = []
+    const preparations: { numero: number; texto: string; skip: ReadonlySet<string> }[] = []
     for (const step of answer.passos) {
         const free = stripUtensilPhrases(stripStepRefs(step.texto))
         const terms = mentionedTerms(free)
@@ -161,7 +161,7 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         const reported = new Set(terms.flatMap((term) => wordsOf(term)))
         for (const word of unknownPreparationWords(free).filter((item) => !reported.has(item)))
             problemas.push(`O passo ${step.numero} usa a palavra "${word}", que não é de preparo. Se for ingrediente, inclua-o na lista e cite-o por {iN}; senão, reescreva o passo só com verbos, utensílios, tempo, temperatura e ponto.`)
-        preparations.push({ numero: step.numero, free, skip: reported })
+        preparations.push({ numero: step.numero, texto: step.texto, skip: reported })
     }
     // 4c. Preparações que também são insumo (caldo, molho, massa...): só valem produzidas na própria receita.
     problemas.push(...preparationProblems(preparations))

@@ -143,6 +143,9 @@ describe("validação da resposta do chef", () => {
         expect(problems(acrescentado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         const adverbio = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e junte também um caldo.", usa: ["i1", "i4"] }] })
         expect(problems(adverbio).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        // "Vire" (despejar) um caldo pronto, numa frase sem ingrediente referenciado: é insumo.
+        const pronto = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}. Vire um caldo pronto na panela.", usa: ["i1", "i4"] }] })
+        expect(problems(pronto).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         const semProduzir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e regue com o molho.", usa: ["i1", "i4"] }] })
         expect(problems(semProduzir).some((text) => text.includes('cita "molho" como insumo'))).toBe(true)
 
@@ -153,6 +156,14 @@ describe("validação da resposta do chef", () => {
             ],
         })
         expect(problems(produzido)).toEqual([])
+        // Transformação legítima: "bata {i1} com {i2} até virar uma massa".
+        const massa = answer({
+            passos: [
+                { numero: 1, texto: "Bata {i1} com {i4} até virar uma massa.", usa: ["i1", "i4"] },
+                { numero: 2, texto: "Tempere {i2} com {i3} e cubra com a massa.", usa: ["i2", "i3"] },
+            ],
+        })
+        expect(problems(massa)).toEqual([])
     })
 
     it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {
@@ -208,6 +219,17 @@ describe("validação da resposta do chef", () => {
         expect(link("Leite desnatado", "D7").some((text) => text.includes("que é outro produto"))).toBe(true)
         expect(link("Leite semi-desnatado", "D8").some((text) => text.includes("que é outro produto"))).toBe(true)
         expect(link("Leite semi desnatado", "D7")).toEqual([])
+        expect(link("Leite parcialmente desnatado", "D7")).toEqual([])
+        expect(link("Leite parcialmente desnatado", "D8").some((text) => text.includes("que é outro produto"))).toBe(true)
+        const partial = [...skim, { ref: "D9", itemId: "item-parc", nome: "Leite parcialmente desnatado", quantidade: 1, embalagem: "caixa" as const, conteudoValor: 1, conteudoUnidade: "l" as const, validade: null }]
+        const linkPartial = (nome: string) => {
+            const base = answer()
+            base.ingredientes.push({ id: "i5", nome, quantidade: 200, medida: "ml", origem: "despensa", ref: "D9", consumoEmbalagens: 0.2 })
+            base.passos[1] = { ...base.passos[1]!, texto: "Junte {i1}, {i4} e {i5}.", usa: ["i1", "i4", "i5"] }
+            return problems(base, ctx({ despensa: partial }))
+        }
+        expect(linkPartial("Leite desnatado").some((text) => text.includes("que é outro produto"))).toBe(true)
+        expect(linkPartial("Leite semidesnatado")).toEqual([])
         expect(link("Leite desnatado", "D8")).toEqual([])
         expect(withIngredient({ id: "i5", nome: "Leite integral morno", quantidade: 200, medida: "ml", origem: "despensa", ref: "D6", consumoEmbalagens: 0.2 })).toEqual([])
     })

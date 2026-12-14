@@ -58,7 +58,8 @@ const QUALIFIERS: readonly [string, readonly string[]][] = [
     ["sem sal", ["sem sal", "sem sodio", "zero sodio"]],
     ["light", ["light", "reduzido"]],
     ["integral", ["integral"]],
-    // Desnatado e semidesnatado são produtos diferentes ("semi desnatado" vira "semidesnatado" antes da comparação).
+    // Desnatado e semidesnatado são produtos diferentes ("semi desnatado" e "parcialmente desnatado" viram "semidesnatado"
+    // antes da comparação).
     ["desnatado", ["desnatado"]],
     ["semidesnatado", ["semidesnatado"]],
     ["vegano", ["vegano", "vegetal", "plant based"]],
@@ -67,7 +68,8 @@ const QUALIFIERS: readonly [string, readonly string[]][] = [
 ]
 
 function qualifiersOf(nome: string): string[] {
-    const text = ` ${wordsOf(nome).join(" ")} `.replace(/ semi desnatado /g, " semidesnatado ")
+    // "Semi desnatado" e "parcialmente desnatado" são semidesnatado: normalizados antes de procurar "desnatado" sozinho.
+    const text = ` ${wordsOf(nome).join(" ")} `.replace(/ (semi|parcialmente) desnatado /g, " semidesnatado ")
     return QUALIFIERS.filter(([, variants]) => variants.some((variant) => text.includes(` ${wordsOf(variant).join(" ")} `))).map(([canonical]) => canonical)
 }
 

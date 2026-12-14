@@ -75,48 +75,63 @@ const INDEFINITE = new Set(["um", "uma"])
 const DEFINITE = new Set(["o", "a", "do", "da", "no", "na", "ao", "pelo", "pela", "esse", "essa", "este", "esta", "desse", "dessa", "deste", "desta", "nesse", "nessa", "neste", "nesta"])
 const FEMININE = new Set(["massa", "cobertura"])
 /**
- * Verbos de PRODUÇÃO logo antes do artigo indefinido: só eles apresentam uma preparação feita na receita ("até formar
- * uma massa", "faça um molho", "obtendo um caldo", "até virar um purê"). Qualquer outra palavra antes ("junte também
- * um caldo") não produz nada: é insumo.
+ * Verbos de PRODUÇÃO logo antes do artigo indefinido ("até formar uma massa", "faça um molho", "obtendo um caldo").
+ * "Virar" só conta no sentido de se transformar ("até virar", "virando"): o imperativo "vire"/"vira" também quer dizer
+ * despejar ("vire um caldo pronto na panela"). Qualquer outra palavra antes ("junte também um caldo") não produz nada.
  */
 const PRODUCTION_WORDS = new Set([
     "formar", "forme", "formando", "forma", "formem",
     "obter", "obtenha", "obtendo", "obtem",
-    "virar", "vire", "virando", "vira",
+    "virando",
     "fazer", "faca", "fazendo", "faz",
     "preparar", "prepare", "preparando",
     "resultar", "resulte", "resultando",
     "criar", "crie", "criando",
 ])
-const isProduction = (word: string) => PRODUCTION_WORDS.has(word)
+const isProduction = (word: string, before: string) => PRODUCTION_WORDS.has(word) || (word === "virar" && before === "ate")
+/** Preparação comprada pronta ("caldo pronto", "massa pronta", "molho industrializado"): é insumo, nunca produção. */
+const READY_MADE = new Set(["pronto", "pronta", "industrializado", "industrializada", "comprado", "comprada", "congelado", "congelada"])
+
+/** Frases de um passo (separadas por . ; ! ?), cada uma com as palavras livres e se transforma ingredientes referenciados. */
+function sentencesOf(texto: string) {
+    return stripUtensilPhrases(texto)
+        .split(/[.;!?]+/)
+        .filter((sentence) => sentence.trim())
+        .map((sentence) => ({ hasRef: STEP_REF_PATTERN_LOCAL.test(sentence), words: wordsOf(sentence.replace(/\{[^{}\s]{1,20}\}/g, " ")) }))
+}
+const STEP_REF_PATTERN_LOCAL = /\{[^{}\s]{1,20}\}/
 
 /**
  * Preparações no preparo (`massa`, `molho`, `caldo`, `recheio`, `cobertura`, `creme`, `purê`): só valem quando PRODUZIDAS
- * na receita. A produção é explícita: um verbo de produção logo antes do artigo indefinido ("bata até formar uma
- * massa", "faça um molho"); depois disso, a mesma preparação é citada com artigo definido ("abra a massa", "regue com o
- * molho"), no mesmo passo ou nos seguintes. Sem artigo, com artigo definido antes de ser produzida, ou acrescentada
- * ("adicione caldo", "junte um caldo"), é insumo: precisa estar na lista e ser citada por {iN}.
- * `steps`: o texto livre de cada passo (sem as referências), em ordem; `skip`: palavras já apontadas em cada passo.
+ * na receita, a partir dos ingredientes da lista. A produção é explícita: um verbo de produção logo antes do artigo
+ * indefinido, numa frase que transforma ingredientes referenciados por {iN} ("bata {i1} com {i2} até virar uma massa"),
+ * e sem marca de pronto ("um caldo pronto" é insumo). Depois disso, a mesma preparação é citada com artigo definido
+ * ("abra a massa"), no mesmo passo ou nos seguintes. Fora disso ("adicione caldo", "junte também um caldo", "vire um
+ * caldo pronto na panela") é insumo: precisa estar na lista e ser citada por {iN}.
+ * `steps`: o texto de cada passo (com as referências), em ordem; `skip`: palavras já apontadas em cada passo.
  */
-export function preparationProblems(steps: readonly { numero: number; free: string; skip?: ReadonlySet<string> }[]): string[] {
+export function preparationProblems(steps: readonly { numero: number; texto: string; skip?: ReadonlySet<string> }[]): string[] {
     const produced = new Set<string>()
     const problems: string[] = []
     for (const step of steps) {
-        const words = wordsOf(stripUtensilPhrases(step.free))
-        words.forEach((word, index) => {
-            if (!PREPARATION_PRODUCTS.has(word) || step.skip?.has(word)) return
-            const prev = words[index - 1] ?? ""
-            const before = words[index - 2] ?? ""
-            if (INDEFINITE.has(prev) && isProduction(before)) {
-                produced.add(word)
-                return
-            }
-            if (DEFINITE.has(prev) && produced.has(word)) return
-            const [um, o] = FEMININE.has(word) ? ["uma", "a"] : ["um", "o"]
-            problems.push(
-                `O passo ${step.numero} cita "${word}" como insumo. Se for ingrediente, inclua-o na lista e cite-o por {iN}; se for preparado na própria receita, apresente-o ao produzi-lo ("até formar ${um} ${word}") e depois cite "${o} ${word}".`,
-            )
-        })
+        for (const { hasRef, words } of sentencesOf(step.texto)) {
+            words.forEach((word, index) => {
+                if (!PREPARATION_PRODUCTS.has(word) || step.skip?.has(word)) return
+                const prev = words[index - 1] ?? ""
+                const verb = words[index - 2] ?? ""
+                const beforeVerb = words[index - 3] ?? ""
+                const next = words[index + 1] ?? ""
+                if (hasRef && INDEFINITE.has(prev) && isProduction(verb, beforeVerb) && !READY_MADE.has(next)) {
+                    produced.add(word)
+                    return
+                }
+                if (DEFINITE.has(prev) && produced.has(word)) return
+                const [um, o] = FEMININE.has(word) ? ["uma", "a"] : ["um", "o"]
+                problems.push(
+                    `O passo ${step.numero} cita "${word}" como insumo. Se for ingrediente, inclua-o na lista e cite-o por {iN}; se for preparado na própria receita, produza-o a partir dos ingredientes da lista na mesma frase ("bata {i1} com {i2} até formar ${um} ${word}") e depois cite "${o} ${word}".`,
+                )
+            })
+        }
     }
     return [...new Set(problems)]
 }
