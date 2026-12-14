@@ -51,7 +51,9 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
         toast.info(RECIPE_MESSAGES.recipeGone)
         router.replace("/receitas")
     }, [gone, router])
-    const state = recipe.isPending || gone ? "carregando" : recipe.isError || !recipe.data ? "erro" : "receita"
+    // Receita já carregada continua na tela quando uma RELEITURA falha (ex.: 503 transitório): o erro de carregamento só
+    // aparece sem nada carregado. O 404 continua tirando a pessoa da tela (`gone`).
+    const state = gone ? "carregando" : recipe.data ? "receita" : recipe.isPending ? "carregando" : "erro"
     // O ajuste exibido sai de `resolveAdjust`, pelos horários do SERVIDOR (não pela ordem de chegada ao cache): uma resposta
     // atrasada do detalhe não esconde a falha que a lista já confirmou, e uma lista antiga não esconde a do detalhe. A fonte
     // atrasada é relida (no máximo 2 vezes por divergência, sem ping-pong); se a releitura falhar, a decisão não muda.
@@ -94,7 +96,7 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
                         <Skeleton className="h-4 w-full" />
                         <Skeleton className="h-64 w-full rounded-2xl" />
                     </div>
-                ) : state === "erro" || !recipe.data ? (
+                ) : !recipe.data ? (
                     <ErrorState title="Não foi possível carregar a receita" onRetry={() => void recipe.refetch()} />
                 ) : (
                     <RecipeDetail userId={userId} recipe={shown ?? recipe.data} busy={isGenerationBusy(generations.data)} available={options.data ? options.data.disponivel : true} />

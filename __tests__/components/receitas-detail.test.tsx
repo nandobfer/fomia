@@ -138,6 +138,44 @@ describe("detalhe da receita", () => {
         }
     })
 
+    it("a releitura do detalhe falhando (503) mantém a receita e a falha já confirmada pela lista na tela", async () => {
+        const running = generation({ id: "g5", tipo: "ajustar", receitaId: "r1" })
+        const failed = { ...running, status: "erro" as const, erro: "O chef não conseguiu montar uma receita consistente. Tente de novo.", atualizadoEm: "2026-12-13T12:05:00.000Z" }
+        receitasApiState.detail = detail({ ajuste: running })
+        receitasApiState.generations = [failed]
+        let detailCalls = 0
+        let failures = 0
+        const original = receitasApi.get.getMockImplementation()!
+        receitasApi.get.mockImplementation(async (url: string) => {
+            if (url === "/receitas/r1" && ++detailCalls > 1) {
+                failures++
+                throw httpError(503, "Indisponível")
+            }
+            return original(url)
+        })
+        try {
+            renderDetail()
+            expect(await screen.findByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
+            await waitFor(() => expect(failures).toBeGreaterThanOrEqual(3), { timeout: 6000 })
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            expect(screen.queryByText("Não foi possível carregar a receita")).toBeNull()
+            expect(screen.getByRole("heading", { level: 1, name: "Arroz com frango" })).toBeTruthy()
+            expect(screen.getByText("Não foi possível ajustar a receita. A versão atual continua valendo.")).toBeTruthy()
+            expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy()
+        } finally {
+            receitasApi.get.mockImplementation(original)
+        }
+    }, 10000)
+
+    it("404 numa releitura ainda volta ao livro", async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+        render(withQuery(<RecipeDetailScreen userId="u1" id="r1" />, client))
+        await screen.findByRole("heading", { level: 1, name: "Arroz com frango" })
+        receitasApiState.detail = null
+        await client.invalidateQueries({ queryKey: recipeKeys.detail("r1") })
+        await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/receitas"))
+    })
+
     it("lista de pedidos antiga e vazia no cache não esconde a falha que o detalhe acabou de trazer; a lista é relida", async () => {
         const failed = generation({ id: "g9", tipo: "ajustar", receitaId: "r1", status: "erro", erro: "O chef não conseguiu montar uma receita consistente. Tente de novo." })
         const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } })

@@ -105,7 +105,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   servidor e não pela ordem de chegada ao cache: cada pedido traz `atualizadoEm` (o `updatedAt`) e o detalhe traz
   `lidoEm` (a hora antes de ler o ajuste). Mesmo pedido nos dois: vale o `atualizadoEm` maior; pedido só no detalhe:
   vale a lista apenas se relida depois dele; pedido só na lista: vale se gravado depois de `lidoEm`. A fonte atrasada
-  é relida (no máximo 2 vezes por divergência); se a releitura falhar, a decisão não muda.
+  é relida (no máximo 2 vezes por divergência); se a releitura falhar, a decisão não muda e a receita já carregada
+  continua na tela (o erro de carregamento só aparece sem nada carregado; o 404 continua voltando ao livro).
 
 ## O chef: prompt, resposta e validação
 
@@ -141,15 +142,17 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
      utensílios, tempo, temperatura, ponto e textura). Assim um ingrediente fora da lista é barrado mesmo fora do
      vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio. Preparações que também podem ser
      insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita: apresentadas por um
-     verbo de produção explícito logo antes do artigo indefinido (formar, obter, virar, fazer, preparar, resultar, criar:
-     "até formar um caldo"; "junte também um caldo" é insumo) e depois citadas com artigo definido ("junte ao
+     verbo de produção explícito logo antes do artigo indefinido (formar, obter, fazer, preparar, resultar, criar, "até
+     virar"/"virando" — o imperativo "vire" não, porque também é despejar), numa frase que transforma ingredientes
+     referenciados por {iN} e sem marca de pronto ("bata {i1} com {i2} até virar uma massa" vale; "junte também um
+     caldo" e "vire um caldo pronto na panela" são insumo) e depois citadas com artigo definido ("junte ao
      caldo"); "adicione caldo" ou "junte um caldo" exigem o ingrediente na lista;
   5. outro nome vem com a origem "básico";
   6. na origem despensa: a `ref` não existe, aponta para **outro produto** (`sameProduct`: todo termo do vocabulário
      no nome do ingrediente precisa aparecer no nome do item, com o termo mais longo valendo — "Farinha de mandioca" não
      liga a "Farinha de trigo"; sem termo conhecido, basta uma palavra do produto em comum; qualificadores de identidade
      do ingrediente — sem lactose, sem glúten, sem açúcar/diet, sem sal, light, integral, desnatado, semidesnatado
-     (produtos diferentes entre si), vegano, orgânico, defumado — precisam estar no item: "Leite sem lactose" não liga a "Leite integral"), o item está em falta ou vencido, o consumo
+     (produtos diferentes entre si; "semi desnatado" e "parcialmente desnatado" contam como semidesnatado), vegano, orgânico, defumado — precisam estar no item: "Leite sem lactose" não liga a "Leite integral"), o item está em falta ou vencido, o consumo
      é ≤ 0 ou a soma do consumo do item passa do disponível. Quando a medida é de peso, volume ou unidades compatível
      com o conteúdo do item, ou o próprio tipo da embalagem ("1 lata"), a fração é **derivada da quantidade exibida**
      (`derivedConsumption`, 600 g de um pacote de 500 g = 1,2) e substitui a informada; com medida caseira, vale a
