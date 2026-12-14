@@ -167,6 +167,17 @@ describe("detalhe da receita", () => {
         }
     }, 10000)
 
+    it("perda de acesso (403) numa releitura tira a receita da tela, mesmo em cache", async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+        render(withQuery(<RecipeDetailScreen userId="u1" id="r1" />, client))
+        await screen.findByRole("heading", { level: 1, name: "Arroz com frango" })
+        receitasApiState.errors["get /receitas/r1"] = [httpError(403, "Sem permissão", "FORBIDDEN")]
+        await client.invalidateQueries({ queryKey: recipeKeys.detail("r1") })
+        expect(await screen.findByText("Você não tem mais acesso a esta receita.")).toBeTruthy()
+        await waitFor(() => expect(screen.queryByRole("heading", { level: 1, name: "Arroz com frango" })).toBeNull())
+        expect(screen.queryByRole("button", { name: "Cozinhei" })).toBeNull()
+    })
+
     it("404 numa releitura ainda volta ao livro", async () => {
         const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
         render(withQuery(<RecipeDetailScreen userId="u1" id="r1" />, client))

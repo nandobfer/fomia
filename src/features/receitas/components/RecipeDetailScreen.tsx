@@ -51,9 +51,12 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
         toast.info(RECIPE_MESSAGES.recipeGone)
         router.replace("/receitas")
     }, [gone, router])
-    // Receita já carregada continua na tela quando uma RELEITURA falha (ex.: 503 transitório): o erro de carregamento só
-    // aparece sem nada carregado. O 404 continua tirando a pessoa da tela (`gone`).
-    const state = gone ? "carregando" : recipe.data ? "receita" : recipe.isPending ? "carregando" : "erro"
+    // Receita já carregada continua na tela quando uma RELEITURA falha por motivo transitório (ex.: 503): o erro de
+    // carregamento só aparece sem nada carregado. Perda de acesso (401/403) tira o conteúdo da tela, mesmo em cache; o 404
+    // continua levando de volta ao livro (`gone`).
+    const errorStatus = apiStatus(recipe.error)
+    const denied = errorStatus === 401 || errorStatus === 403
+    const state = gone ? "carregando" : denied ? "sem-acesso" : recipe.data ? "receita" : recipe.isPending ? "carregando" : "erro"
     // O ajuste exibido sai de `resolveAdjust`, pelos horários do SERVIDOR (não pela ordem de chegada ao cache): uma resposta
     // atrasada do detalhe não esconde a falha que a lista já confirmou, e uma lista antiga não esconde a do detalhe. A fonte
     // atrasada é relida (no máximo 2 vezes por divergência, sem ping-pong); se a releitura falhar, a decisão não muda.
@@ -96,6 +99,8 @@ export function RecipeDetailScreen({ userId, id }: { userId: string; id: string 
                         <Skeleton className="h-4 w-full" />
                         <Skeleton className="h-64 w-full rounded-2xl" />
                     </div>
+                ) : state === "sem-acesso" ? (
+                    <ErrorState title={RECIPE_MESSAGES.accessLost} onRetry={() => void recipe.refetch()} />
                 ) : !recipe.data ? (
                     <ErrorState title="Não foi possível carregar a receita" onRetry={() => void recipe.refetch()} />
                 ) : (

@@ -146,12 +146,21 @@ describe("validação da resposta do chef", () => {
         // "Vire" (despejar) um caldo pronto, numa frase sem ingrediente referenciado: é insumo.
         const pronto = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}. Vire um caldo pronto na panela.", usa: ["i1", "i4"] }] })
         expect(problems(pronto).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        // Gerúndio com "já pronto" na mesma frase dos ingredientes: insumo.
+        const gerundio = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}, virando um caldo já pronto na panela.", usa: ["i1", "i4"] }] })
+        expect(problems(gerundio).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        const jaPronto = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até formar um caldo já pronto.", usa: ["i1", "i4"] }] })
+        expect(problems(jaPronto).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        // Ponto que encerra a frase separa a formação dos ingredientes: insumo.
+        const outraFrase = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}. Deixe até formar um caldo.", usa: ["i1", "i4"] }] })
+        expect(problems(outraFrase).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
         const semProduzir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e regue com o molho.", usa: ["i1", "i4"] }] })
         expect(problems(semProduzir).some((text) => text.includes('cita "molho" como insumo'))).toBe(true)
 
         const produzido = answer({
             passos: [
-                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} até formar um caldo.", usa: ["i2", "i4", "i3"] },
+                // Duração decimal: o ponto entre algarismos não separa a frase.
+                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} por 12.5 minutos até formar um caldo.", usa: ["i2", "i4", "i3"] },
                 { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
             ],
         })

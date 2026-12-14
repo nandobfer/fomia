@@ -106,7 +106,9 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   `lidoEm` (a hora antes de ler o ajuste). Mesmo pedido nos dois: vale o `atualizadoEm` maior; pedido só no detalhe:
   vale a lista apenas se relida depois dele; pedido só na lista: vale se gravado depois de `lidoEm`. A fonte atrasada
   é relida (no máximo 2 vezes por divergência); se a releitura falhar, a decisão não muda e a receita já carregada
-  continua na tela (o erro de carregamento só aparece sem nada carregado; o 404 continua voltando ao livro).
+  continua na tela (o erro de carregamento só aparece sem nada carregado; o 404 continua voltando ao livro). Perda de
+  acesso (401/403) tira a receita da tela mesmo em cache, com "Você não tem mais acesso a esta receita."; 401, 403 e
+  404 não são repetidos automaticamente.
 
 ## O chef: prompt, resposta e validação
 
@@ -141,11 +143,11 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
      livre tem uma palavra que não é de preparo (`preparation-lexicon.ts`: conectivos, verbos de cozinha por radical,
      utensílios, tempo, temperatura, ponto e textura). Assim um ingrediente fora da lista é barrado mesmo fora do
      vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio. Preparações que também podem ser
-     insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita: apresentadas por um
-     verbo de produção explícito logo antes do artigo indefinido (formar, obter, fazer, preparar, resultar, criar, "até
-     virar"/"virando" — o imperativo "vire" não, porque também é despejar), numa frase que transforma ingredientes
-     referenciados por {iN} e sem marca de pronto ("bata {i1} com {i2} até virar uma massa" vale; "junte também um
-     caldo" e "vire um caldo pronto na panela" são insumo) e depois citadas com artigo definido ("junte ao
+     insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita, de forma explícita:
+     "até formar/virar/obter um(a) <preparação>", com ingredientes {iN} antes, na mesma frase, e sem marca de pronto
+     no resto da oração ("bata {i1} com {i2} até virar uma massa" vale; "junte também um caldo", "vire um caldo
+     pronto", "virando um caldo já pronto" e imperativos como "faça um molho" são insumo). O ponto entre algarismos
+     ("12.5 minutos") não separa frases e depois citadas com artigo definido ("junte ao
      caldo"); "adicione caldo" ou "junte um caldo" exigem o ingrediente na lista;
   5. outro nome vem com a origem "básico";
   6. na origem despensa: a `ref` não existe, aponta para **outro produto** (`sameProduct`: todo termo do vocabulário

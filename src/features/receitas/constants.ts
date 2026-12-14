@@ -101,6 +101,7 @@ export const RECIPE_MESSAGES = {
     generating: "Gerando…",
     adjusting: "O chef está ajustando a receita…",
     adjustFailed: "Não foi possível ajustar a receita. A versão atual continua valendo.",
+    accessLost: "Você não tem mais acesso a esta receita.",
     recipeChanged: "A receita mudou em outra aba. Ela foi recarregada; confira e tente de novo.",
     recipeGone: "Esta receita não está mais no seu livro.",
     pantryChanged: "A despensa mudou enquanto você conferia. Os valores foram atualizados; confira de novo.",

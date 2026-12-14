@@ -89,7 +89,7 @@ export function useRecipeBook(filters: BookFilters) {
 }
 
 export function useRecipe(id: string) {
-    return useQuery({ queryKey: recipeKeys.detail(id), queryFn: async () => unwrapApi((await api.get<ApiResponse<RecipeDetailDto>>(`/receitas/${id}`)).data), retry: (count, error) => apiStatus(error) !== 404 && count < 2 })
+    return useQuery({ queryKey: recipeKeys.detail(id), queryFn: async () => unwrapApi((await api.get<ApiResponse<RecipeDetailDto>>(`/receitas/${id}`)).data), retry: (count, error) => ![401, 403, 404].includes(apiStatus(error) ?? 0) && count < 2 })
 }
 
 export function useRecipeVersion(id: string, numero: number | null) {
