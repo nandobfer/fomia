@@ -38,7 +38,8 @@ instalado. Segue o padrão do Zaturno (ZC-49), que, como o FomIA, usa a integra�
   - a lista pública `GET /sw-shell.json` (`src/features/pwa/server/shell-assets.ts`): os `static/{chunks,css,media}`
     dos manifests de cliente do build (`.next/server/app/(app)/{inicio,minha-despensa}/page_client-reference-manifest.js`),
     com o layout e a página da área logada — cobre a casca autenticada mesmo instalando antes de entrar. Sem build
-    (dev) ou com manifest ilegível, a lista vem vazia.
+    (dev) ou com manifest ilegível, a lista vem vazia. O manifest é executado num contexto isolado (`vm`), e não lido como
+    texto: o Turbopack o grava compactado, com os caminhos montados por concatenação.
 
   Só os `/_next/static/*` e `/brand/*` citados (CSS, JS, fontes, marca) vão para o cache da versão; o HTML, a sessão e
   os dados nunca são guardados. Assim a primeira abertura com sessão depois de instalar (logado ou não) ou de

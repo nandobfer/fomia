@@ -121,7 +121,7 @@ a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura
 
 ## 6. Stack adotada
 
-- Framework: Next.js 16.4.5 (App Router, `output: "standalone"`) + React 19.2
+- Framework: Next.js 16 (versão exata no `package.json`; App Router, `output: "standalone"`) + React 19.2
 - Linguagem: TypeScript 5.9 (strict)
 - Banco: MongoDB 8.2 compartilhado + Mongoose 9
 - Autenticação: Auth.js (`next-auth` 5.0.0-beta.32), sessão JWT

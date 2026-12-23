@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { mkdtemp, mkdir, rm, writeFile } from "fs/promises"
 import os from "os"
 import path from "path"
-import { clearShellAssets, extractStaticFiles, loadShellAssets } from "@/features/pwa/server/shell-assets"
+import { clearShellAssets, extractStaticFiles, loadShellAssets, readManifest } from "@/features/pwa/server/shell-assets"
 
 /**
  * Lista dos arquivos do build da casca autenticada (FOM-9): lida dos manifests de cliente do `next build`, para o
@@ -48,5 +48,19 @@ describe("arquivos da casca autenticada", () => {
         )
         clearShellAssets()
         expect(await loadShellAssets(path.join(root, "nada"), "")).toEqual([])
+    })
+
+    it("lê o manifest compactado do Turbopack, com os caminhos montados por concatenação", () => {
+        const source = `(() => {
+const p0 = "/_next/static/chunks/", p1 = "server/chunks/ssr/", p2 = "static/chunks/";
+const s = [p0+"a.js",p1+"b.js",p2+"c.css",p2+"d.js"];
+const m = {"clientModules":{"x":{"chunks":[s[0]]}},"ssrModuleMapping":{"1":[s[1]]},"entryCSSFiles":{"l":[{"path":s[2],"inlined":false}]},"entryJSFiles":{"l":[s[3],s[0]]}};
+(globalThis.__RSC_MANIFEST ??= {})["/(app)/inicio/page"] = m;
+})();`
+        expect(extractStaticFiles(readManifest(source))).toEqual(["static/chunks/a.js", "static/chunks/c.css", "static/chunks/d.js"])
+    })
+
+    it("manifest ilegível não derruba a lista", () => {
+        expect(readManifest("isto não é javascript {")).toBe("")
     })
 })

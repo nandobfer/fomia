@@ -20,6 +20,15 @@
   fica fora do bundle (`serverExternalPackages`) e `public/brand/*` é rastreado para as rotas que o leem.
 - O app só instala no celular em HTTPS: prévias em `http://IP:porta` funcionam no navegador, sem instalar.
 
+## Versão do Next e build
+
+- `next` e `eslint-config-next` têm versão **exata** no `package.json`, sempre iguais. O Dependabot
+  (`.github/dependabot.yml`) abre um Pull Request quando sai uma estável nova; o merge é manual.
+- `pnpm build` usa Turbopack, como o `next dev`, e exige Next 16.5 ou mais novo (até a 16.4 a compilação consumia muito
+  mais memória). Medição de 23/12/2026 no runner do GitHub: Turbopack ~42 s e 3,8 GB; Webpack ~84 s e 4,9 GB.
+  Alternativa, se o Turbopack falhar: `next build --webpack`.
+- `.github/workflows/ci.yml` roda tipos, lint, testes e o build da imagem em todo Pull Request. Não publica nada.
+
 ## Compose
 
 - Projeto `fomia-${PORT}`, sem `container_name` no arquivo base (prévias não colidem com a produção).
@@ -53,7 +62,7 @@ Build, `up` e deploy só com pedido explícito.
 
 ## Deploy
 
-O Opex faz o deploy neste host. Pipeline do GitHub Actions: TBD (usa `docker-compose.deploy.yml`).
+O Opex faz o deploy neste host. O GitHub Actions só valida (`ci.yml`); pipeline de deploy: TBD (usa `docker-compose.deploy.yml`).
 
 ## Validação
 

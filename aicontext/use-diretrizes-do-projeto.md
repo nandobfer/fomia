@@ -44,7 +44,7 @@ Regras de produto:
 | Camada | Escolha | Versão |
 | --- | --- | --- |
 | Linguagem | TypeScript (strict) | 5.9 |
-| Framework | Next.js (App Router, standalone) + React | 16.4.5 / 19.2 |
+| Framework | Next.js (App Router, standalone) + React | 16 (exata no `package.json`) / 19.2 |
 | Banco | MongoDB compartilhado + Mongoose | 8.2 / 9 |
 | Autenticação | Auth.js (`next-auth`), sessão JWT | 5.0.0-beta.32 |
 | Integrações | `@nandobfer/integracoes` + `@nandobfer/perfix` | v0.29.4 |
