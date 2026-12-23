@@ -4,6 +4,7 @@ import type { AiProviderId } from "@nandobfer/integracoes/ia"
 import { streamAi, type AiStreamFile } from "@nandobfer/integracoes/ia/server"
 import { getFileObject } from "@nandobfer/integracoes/storage-s3/server"
 import { loggerFor } from "@/lib/logger"
+import { measureOperation } from "@/lib/observability/operations"
 import { InvalidAgentAnswerError, readAgentAnswer, readNotaAnswer } from "../agent/answer"
 import { buildPantryInstructions, buildPantryPrompt, type PromptPantryItem } from "../agent/prompt"
 import { PANTRY_AGENT_ID, type PantrySubmissionMode } from "../constants"
@@ -53,6 +54,10 @@ interface Attempt {
 }
 
 export async function readPantrySubmission(input: ReaderInput): Promise<ReaderResult> {
+    return measureOperation("pantry_read", () => executeReader(input), (result) => result.kind === "erro")
+}
+
+async function executeReader(input: ReaderInput): Promise<ReaderResult> {
     const log = loggerFor({ userId: input.userId })
     const { settings } = input
     if (!settings.provider || !settings.model) return { kind: "erro", motivo: "Agente de Despensa sem provedor ou modelo" }

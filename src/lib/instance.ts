@@ -15,3 +15,7 @@ export const PREVIEW_SCHEDULER_MESSAGE = "Agendador desligado nesta prévia: as 
 export function isPreviewInstance(): boolean {
     return process.env.APP_PREVIEW === "1"
 }
+
+export function isProductionInstance(): boolean {
+    return process.env.NODE_ENV === "production" && !isPreviewInstance() && process.env.NEXT_PHASE !== "phase-production-build"
+}

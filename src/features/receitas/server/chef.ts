@@ -3,6 +3,7 @@ import type { AiProviderId } from "@nandobfer/integracoes/ia"
 import { streamAi } from "@nandobfer/integracoes/ia/server"
 import { InvalidAgentAnswerError, parseJsonAnswer } from "@/features/despensa/agent/answer"
 import { loggerFor } from "@/lib/logger"
+import { measureOperation } from "@/lib/observability/operations"
 import { buildChefInstructions, buildChefPrompt } from "../agent/prompt"
 import { RECIPE_AGENT_ID, RECIPE_CORRECTIONS_MAX, RECIPE_GENERATION_DEADLINE_MS } from "../constants"
 import type { ChefAgentSettings } from "../schemas"
@@ -39,6 +40,10 @@ interface Attempt {
 }
 
 export async function runChef(input: ChefRunInput): Promise<ChefRunResult> {
+    return measureOperation(input.tipo === "ajustar" ? "recipe_adjust" : "recipe_create", () => executeChef(input), (result) => result.kind === "erro")
+}
+
+async function executeChef(input: ChefRunInput): Promise<ChefRunResult> {
     const log = loggerFor({ userId: input.userId })
     const { settings } = input
     if (!settings.provider || !settings.model) return { kind: "erro", motivo: "Agente Chef sem provedor ou modelo", tentativas: 0 }

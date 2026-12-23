@@ -34,6 +34,7 @@ services:
       - soketi-network
       - gotenberg-network
       - engramind-network
+      - prometheus-network
     deploy:
       resources:
         limits:
@@ -94,4 +95,6 @@ networks:
   gotenberg-network:
     external: true
   engramind-network:
+    external: true
+  prometheus-network:
     external: true

@@ -44,6 +44,7 @@ Documentação planejada não prova que o código existe.
 | Arquivo | Módulo | Quando consultar |
 | --- | --- | --- |
 | `modules/base.md` | Base | Health check, apresentação, contas, permissões, central de integrações, configuração e logs |
+| `modules/observabilidade.md` | Observabilidade | Prometheus privado, métricas de operações e navegação e eventos do Umami em produção |
 | `modules/pwa.md` | App instalável (PWA) | Manifest, ícones do Tema, service worker, página offline, "Instalar app" e áreas seguras |
 | `modules/receitas.md` | Receitas | Pedido ao Agente Chef, geração em segundo plano, validação da receita, livro com busca e filtros, versões e ajuste, nota, "Cozinhei" com desconto na despensa e a aba do agente com as restrições |
 | `modules/despensa.md` | Minha despensa | Itens da pessoa, envio à IA ("Adicionar produto", "Enviar nota" e texto), código de barras lido na foto, gravar direto, depara da nota, fotos com capa, conferência, regras de soma e o Agente de Despensa |

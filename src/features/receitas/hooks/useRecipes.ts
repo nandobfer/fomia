@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react"
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import { trackProductEvent } from "@/lib/observability/umami"
 import { userChannel } from "@/lib/pusher/channel-names"
 import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
 import type { ApiResponse } from "@/lib/types/api"
@@ -172,6 +173,7 @@ export function useCreateRecipe() {
     return useMutation({
         mutationFn: async (input: RecipeRequestInput) => unwrapApi((await api.post<ApiResponse<RecipeGenerationDto>>("/receitas/geracoes", input)).data),
         onSuccess: (generation) => {
+            trackProductEvent("receita-solicitada")
             addGeneration(queryClient, generation)
             void queryClient.invalidateQueries({ queryKey: recipeKeys.options })
         },
@@ -224,6 +226,7 @@ export function useAdjustRecipe(id: string) {
     return useMutation({
         mutationFn: async (input: { texto: string; versaoAtual: number }) => unwrapApi((await api.post<ApiResponse<RecipeGenerationDto>>(`/receitas/${id}/ajustes`, input)).data),
         onSuccess: (generation) => {
+            trackProductEvent("receita-ajuste-solicitado")
             addGeneration(queryClient, generation)
             void queryClient.invalidateQueries({ queryKey: recipeKeys.detail(id) })
         },
@@ -280,6 +283,7 @@ export function useCookRecipe(id: string) {
     return useMutation({
         mutationFn: async (input: CookInput) => unwrapApi((await api.post<ApiResponse<CookResultDto>>(`/receitas/${id}/cozinhar`, input)).data),
         onSuccess: () => {
+            trackProductEvent("receita-cozinhada")
             invalidateRecipe(queryClient, id)
             void queryClient.invalidateQueries({ queryKey: ["despensa"] })
         },

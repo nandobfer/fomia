@@ -35,6 +35,8 @@
 - Porta publicada: `${PORT}:${PORT}`, padrão `4017`, registrada em `/home/used_ports` como `4017 -> fomia`.
 - Redes externas: `mongodb-network`, `minio-network`, `soketi-network`, `gotenberg-network` e `engramind-network`.
   Elas precisam existir antes do `up`; o Compose não cria nem altera os serviços compartilhados.
+- O serviço `app` também usa a rede externa `prometheus-network`. A porta interna `9464` fica fora de `ports` e do
+  proxy público. O processo de prévia (`APP_PREVIEW=1`) não abre a porta. Ver `modules/observabilidade.md`.
 - `restart: always`, limites de 2 CPU/4G (dev 3 CPU/6G) e `healthcheck` com `fetch` em `/api/health`.
 - `docker-compose.deploy.yml` fixa `FOMIA_IMAGE` e `pull_policy: never`; `container_name` de produção, se necessário,
   entra só nele.
