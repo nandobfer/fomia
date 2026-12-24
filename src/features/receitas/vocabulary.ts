@@ -1,13 +1,11 @@
 import { comparableName } from "./basics"
 
 /**
- * Vocabulário de ingredientes (módulo PURO) para a checagem léxica do preparo: um termo citado no texto de um passo
- * precisa casar com algum ingrediente da lista. Termos genéricos que costumam nomear o que a própria receita produz
- * ou uma categoria (carne, queijo, massa, molho, caldo, tempero), ou que também são adjetivo ("clara"), ficam de fora
- * para não recusar respostas corretas.
+ * Vocabulário de ingredientes para conferir a identidade do produto vinculado à despensa (`sameProduct`).
+ * A comparação se limita aos nomes dos produtos. O texto do preparo é livre.
  * Comparação por palavra, sem acento nem caixa e no singular.
  */
-export const INGREDIENT_VOCABULARY: readonly string[] = [
+const INGREDIENT_VOCABULARY: readonly string[] = [
     // Básicos
     "agua",
     "sal",

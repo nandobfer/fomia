@@ -19,10 +19,12 @@ const RESPONSE_SHAPE = `{
   "ingredientes": [
     { "id": "i1", "nome": "Arroz branco", "quantidade": 1, "medida": "xícara", "origem": "despensa", "ref": "D1", "consumoEmbalagens": 0.2 },
     { "id": "i2", "nome": "Sal", "quantidade": null, "medida": "a gosto", "origem": "basico" },
-    { "id": "i3", "nome": "Cebola", "quantidade": 1, "medida": "unidade média", "origem": "comprar" }
+    { "id": "i3", "nome": "Cebola", "quantidade": 1, "medida": "unidade média", "origem": "comprar" },
+    { "id": "i4", "nome": "Água", "quantidade": 2, "medida": "xícaras", "origem": "basico" }
   ],
   "passos": [
-    { "numero": 1, "texto": "Pique {i3} e refogue ...", "usa": ["i3"] }
+    { "numero": 1, "texto": "Pique a {i3} e leve à panela com o {i1}, o {i2} e a {i4}." },
+    { "numero": 2, "texto": "Quando ferver, abaixe o fogo e cozinhe com a tampa entreaberta por cerca de 15 minutos, até os grãos ficarem macios." }
   ],
   "oQueMudou": null
 }`
@@ -37,11 +39,11 @@ Regras obrigatórias:
 - Básicos sempre disponíveis, em qualquer posição: ${RECIPE_BASICS.join(", ")}. Use a origem "basico" para eles; eles nunca são compra.
 - Itens da despensa: só os da seção "Disponíveis", pela referência (D1, D2...), com um nome que identifique aquele item (nunca ligue um ingrediente a outro produto) e "consumoEmbalagens" = fração de UMA embalagem usada (ex.: 300 g de um pacote de 1 kg = 0.3). Prefira medidas na unidade do conteúdo do item (g, kg, ml, L, unidades) ou na própria embalagem ("1 lata"): a fração é conferida por elas. A soma do consumo de um item não passa da quantidade disponível. Se precisar de mais, o excedente vai numa linha separada com origem "comprar" (só quando o slider permite comprar).
 - Itens da seção "Indisponíveis" (em falta ou vencidos) nunca têm origem "despensa". Itens vencidos nunca são usados.
-- No texto dos passos, cite TODO ingrediente SOMENTE pela referência entre chaves ({i1}, {i2}...), nunca pelo nome por extenso, inclusive água e sal: "Refogue {i3} em {i4}". O app troca a referência pelo nome. Assim todo ingrediente do preparo está na lista. Todo ingrediente da lista é citado em algum passo. Fora das referências, escreva só com verbos de cozinha, utensílios, tempo, temperatura, ponto e textura ("Leve ao forno a 180 °C por 25 minutos, até dourar"): nenhuma outra palavra de alimento. Massa, molho, caldo, recheio, cobertura, creme e purê só aparecem por extenso quando a própria receita os produz: apresente ao produzir com "até formar", "até virar" ou "até obter", na mesma frase e depois dos ingredientes que a formam ("bata {i1} com {i2} até formar uma massa"; nunca "pronto") e depois cite com artigo definido ("abra a massa"); se forem insumo, entram na lista e são citados por {iN}.
+- Escreva o preparo em linguagem natural, com os detalhes necessários para cozinhar. Dê a cada ingrediente um id único (i1, i2...) e cite-o nos passos pela referência entre chaves, inclusive os básicos: "Pique a {i3} e refogue até murchar". O app troca cada referência pelo nome. Descreva livremente as preparações feitas na própria receita, como o molho ou o caldo da assadeira.
 - Nos ingredientes da despensa, use como "nome" o nome do item da despensa: a receita mostra o nome do item vinculado.
-- Os passos são numerados de 1 a N, em ordem lógica e coerente (pré-preparo, cozimento, finalização), e "usa" lista exatamente os ids citados no texto do passo.
+- Numere os passos de 1 a N, em ordem lógica (pré-preparo, cozimento, finalização). Inclua apenas "numero" e "texto" em cada passo.
 - Todo ingrediente tem "quantidade" (número maior que zero) e "medida" legível ("2 colheres de sopa", "300 g", "1 xícara"); só "quantidade": null com "medida": "a gosto".
-- Nunca invente ingrediente fora da lista e nunca use ingrediente que fere as restrições.
+- Antes de responder, revise cada passo: confira se todos os ingredientes necessários estão na lista com quantidade, medida e origem, se respeitam as restrições e se cada referência existe. Confira também se cada ingrediente da lista é citado por referência em pelo menos um passo.
 
 Responda APENAS com um objeto JSON, sem texto antes ou depois, neste formato:
 ${RESPONSE_SHAPE}
@@ -118,7 +120,7 @@ function recipeWithRefs(receita: RecipeContent, despensa: readonly ChefPantryEnt
             origem: row.origem,
             ...(row.origem === "despensa" ? { ref: (row.itemId && refOf.get(row.itemId)) ?? null, consumoEmbalagens: row.consumoEmbalagens } : {}),
         })),
-        passos: receita.passos,
+        passos: receita.passos.map(({ numero, texto }) => ({ numero, texto })),
     }
 }
 

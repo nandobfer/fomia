@@ -25,7 +25,7 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
     do livro e a resposta do chef; `restrictionKeyOf` (a chave estável de uma restrição nova);
   - `types.ts`: conteúdo da receita e os DTOs;
   - `validation.ts`: `validateChefAnswer`, a validação da resposta antes de gravar ou exibir;
-  - `basics.ts` (`basicOf`), `vocabulary.ts` (a checagem léxica do preparo), `ingredient-match.ts` (referências
+  - `basics.ts` (`basicOf`), `vocabulary.ts` (comparação dos nomes de produtos da despensa), `ingredient-match.ts` (referências
     `{iN}`, `sameProduct` e `derivedConsumption`), `drafts.ts` (rascunhos por conta), `expiry.ts` (vencimento no dia de São
     Paulo), `cook-plan.ts` (`suggestedDiscounts`, `planCookDiscount`) e `format.ts` (exibição);
   - `agent/`: definição do agente e o prompt (`buildChefInstructions`, `buildChefPantry`, `buildChefPrompt`);
@@ -120,7 +120,8 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
   - respeita restrições, porções, slider, básicos e quantidades;
   - o texto dos passos cita os ingredientes **só pela referência** `{i1}`, `{i2}`… da lista; o app troca a referência
     pelo nome ao gravar;
-  - passos numerados; `usa`, se vier, lista exatamente as referências do texto;
+  - passos numerados em linguagem natural. Antes de responder, o chef revisa a lista, as quantidades, as medidas,
+    as origens, as restrições e as referências nos dois sentidos, na própria geração;
   - todo ingrediente com quantidade positiva e medida legível (só "a gosto" dispensa o número);
   - resposta só em JSON.
 - **Prompt:**
@@ -128,10 +129,15 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
     do teto de 300 itens, em duas seções: "Disponíveis" e "Indisponíveis" (em falta ou vencidos);
   - o pedido, os rótulos das restrições, as porções, a posição e a regra do slider, os itens que vencem em até 7 dias
     (quando a opção está ligada) e os básicos;
-  - no ajuste, a receita atual (com as referências de agora) e o pedido de ajuste.
+  - no ajuste, a receita atual (com os vínculos da despensa de agora e os passos já renderizados, sem `usa`) e o pedido de ajuste.
 - **Resposta:**
   - `{ titulo, descricao, porcoes, tempoPreparoMin, ingredientes: [{ id, nome, quantidade|null, medida, origem, ref?,
-    consumoEmbalagens? }], passos: [{ numero, texto, usa }], oQueMudou }`;
+    consumoEmbalagens? }], passos: [{ numero, texto }], oQueMudou }`;
+  - o servidor deriva `usa` das referências do passo, sem repetição, na ordem da primeira menção. Um `usa` enviado
+    pela IA é ignorado. O formato salvo e as versões anteriores continuam compatíveis;
+  - o texto fora das referências é livre, inclusive para descrever molhos, caldos e outras preparações. O servidor
+    não infere ingredientes pelo texto. Um insumo mencionado apenas por extenso e omitido da lista pode passar
+    despercebido e não gera compra nem desconto no “Cozinhei”;
   - `origem`: `despensa`, `basico` ou `comprar`;
   - o servidor troca a `ref` pelo `itemId` e guarda também o nome, a embalagem e a validade do item. O ingrediente de
     origem despensa passa a se chamar como o item (nome canônico), na lista e no preparo;
@@ -139,24 +145,9 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
 - **Validação** (`validateChefAnswer`). A resposta é recusada quando:
   1. vem fora do schema (inclui quantidade ausente sem "a gosto" e medida vazia);
   2. tem id de ingrediente repetido ou passos fora da ordem 1..n;
-  3. uma referência `{iN}` do texto não existe, o `usa` contradiz as referências do texto ou um ingrediente da lista
-     não é citado em nenhum passo;
-  4. um termo do vocabulário aparece por extenso no texto do passo (fora da lista, ou sem a referência), ou o texto
-     livre tem uma palavra que não é de preparo (`preparation-lexicon.ts`: conectivos, verbos de cozinha por radical,
-     utensílios, tempo, temperatura, ponto e textura). Assim um ingrediente fora da lista é barrado mesmo fora do
-     vocabulário ("queijo ralado", "wasabi"). "Papel-manteiga" conta como utensílio. Preparações que também podem ser
-     insumo (massa, molho, caldo, recheio, cobertura, creme, purê) só valem produzidas na receita, de forma explícita:
-     "até formar/virar/obter um(a) <preparação>", com ingredientes {iN} antes, na mesma frase, e sem marca de pronto
-     como qualificativo da própria preparação — a primeira palavra depois dela, pulando vírgulas e advérbios (já,
-     bem, muito, quase e qualquer "-mente": "um caldo, pronto, da jarra", "um caldo já pronto" e "um caldo,
-     completamente pronto" são insumo; "pronto para servir/comer" sem "já" é o ponto de serviço do que foi preparado e vale, mas "já pronto" e "pronto
-     para usar" continuam insumo; "reserve e use quando estiver pronto" é o ponto do
-     preparo e vale). Os três verbos anunciados no prompt são palavras de preparo aceitas ("bata {i1} com {i2} até virar uma massa" vale; "junte também um caldo", "vire um caldo
-     pronto", "virando um caldo já pronto" e imperativos como "faça um molho" são insumo). O ponto entre algarismos
-     ("12.5 minutos") não separa frases e depois citadas com artigo definido ("junte ao
-     caldo"); "adicione caldo" ou "junte um caldo" exigem o ingrediente na lista;
-  5. outro nome vem com a origem "básico";
-  6. na origem despensa: a `ref` não existe, aponta para **outro produto** (`sameProduct`: todo termo do vocabulário
+   3. uma referência `{iN}` do texto não existe ou um ingrediente da lista não é referenciado em nenhum passo;
+   4. outro nome vem com a origem "básico";
+   5. na origem despensa: a `ref` não existe, aponta para **outro produto** (`sameProduct`: todo termo do vocabulário
      no nome do ingrediente precisa aparecer no nome do item, com o termo mais longo valendo — "Farinha de mandioca" não
      liga a "Farinha de trigo"; sem termo conhecido, basta uma palavra do produto em comum; qualificadores de identidade
      do ingrediente — sem lactose, sem glúten, sem açúcar/diet, sem sal, light, integral, desnatado, semidesnatado
@@ -165,12 +156,11 @@ Não existe edição manual: o conteúdo só muda pelo chef ou ao restaurar uma 
      com o conteúdo do item, ou o próprio tipo da embalagem ("1 lata"), a fração é **derivada da quantidade exibida**
      (`derivedConsumption`, 600 g de um pacote de 500 g = 1,2) e substitui a informada; com medida caseira, vale a
      informada;
-  7. na posição 1 do slider, existe origem "comprar";
-  8. na criação, as porções diferem das pedidas; no ajuste, falta `oQueMudou`.
+   6. na posição 1 do slider, existe origem "comprar";
+   7. na criação, as porções diferem das pedidas; no ajuste, falta `oQueMudou`.
   - **Básicos** (água, sal, óleo, açúcar e pimenta-do-reino, `basicOf`) viram "básico" em silêncio.
-  - O vocabulário (`vocabulary.ts`) compara por palavra, sem acento nem caixa e no singular. O termo mais longo vence
-    ("creme de leite" não conta como "leite"). Termos genéricos (carne, queijo, massa, molho, caldo, tempero) e
-    adjetivos ("clara") ficam de fora para não recusar respostas corretas.
+   - O vocabulário (`vocabulary.ts`) compara somente nomes de produtos, por palavra, sem acento nem caixa e no
+     singular. O termo mais longo vence ("creme de leite" não conta como "leite").
 - **Correções:** a resposta recusada volta ao chef com os motivos e a resposta anterior, **até 2 vezes**. Esgotadas,
   o pedido termina com "O chef não conseguiu montar uma receita consistente. Tente de novo." e nada é salvo nem
   alterado.
@@ -302,7 +292,7 @@ hover e só tokens do Tema. As cores fixas do selo "Comprar" e do "vence em N di
 
 ## Testes
 
-- `__tests__/features/receitas-validation.test.ts`: validação da resposta, básicos, vocabulário, vencimento, formatos
+- `__tests__/features/receitas-validation.test.ts`: preparo livre, referências, básicos, identidade do produto, vencimento, formatos
   e o plano do desconto.
 - `__tests__/features/receitas-chef.test.ts`: correções (1ª, 2ª, esgotadas), reserva, logs sem conteúdo e o prompt
   (indisponíveis, ordem antes do teto).

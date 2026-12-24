@@ -13,9 +13,6 @@ export const STEP_REF_PATTERN = /\{([^{}\s]{1,20})\}/g
 
 export const stepRefs = (texto: string) => [...texto.matchAll(STEP_REF_PATTERN)].map((match) => match[1]!)
 
-/** Texto do passo sem as referências (o que sobra é texto livre). */
-export const stripStepRefs = (texto: string) => texto.replace(STEP_REF_PATTERN, " ")
-
 /** Troca cada `{iN}` pelo nome do ingrediente (minúsculo no meio da frase, como escrito no começo dela). */
 export function renderStepText(texto: string, names: ReadonlyMap<string, string>): string {
     return texto.replace(STEP_REF_PATTERN, (whole, id: string, offset: number) => {

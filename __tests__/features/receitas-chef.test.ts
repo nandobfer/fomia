@@ -54,10 +54,10 @@ const valid = JSON.stringify({
         { id: "i2", nome: "Água", quantidade: 2, medida: "xícaras", origem: "basico" },
         { id: "i3", nome: "Sal", quantidade: null, medida: "a gosto", origem: "basico" },
     ],
-    passos: [{ numero: 1, texto: "Cozinhe {i1} em {i2} com {i3}.", usa: ["i1", "i2", "i3"] }],
+    passos: [{ numero: 1, texto: "Cozinhe {i1} em {i2} com {i3} até o líquido evaporar. Solte os grãos com um garfo." }],
     oQueMudou: null,
 })
-const invalid = valid.replace("Cozinhe {i1} em {i2} com {i3}.", `Cozinhe {i1} em {i2} com {i3} e cebola. ${SECRET}-RESPOSTA`)
+const invalid = valid.replace("com {i3}", `com {i3} e {i9} (cebola) ${SECRET}-RESPOSTA`)
 
 describe("Agente Chef", () => {
     beforeEach(() => {
@@ -72,7 +72,20 @@ describe("Agente Chef", () => {
         expect(result).toMatchObject({ kind: "receita", tentativas: 1, receita: { titulo: "Arroz soltinho" } })
         expect(calls[0]).toMatchObject({ endUser: "507f1f77bcf86cd799439011", consumption: { origin: "agente-chef", subject: "g1" }, title: "Receitas" })
         expect(calls[0]!.instructions).toContain("Prefira pratos brasileiros.")
+        expect(calls[0]!.instructions).not.toContain('"usa"')
+        expect(calls).toHaveLength(1)
         expect(calls[0]!.instructions).not.toContain("2026")
+    })
+
+    it("envia a receita para ajuste sem o usa salvo e recalcula os ids pelo novo preparo", async () => {
+        answers.push(text(valid), text(valid.replace('"oQueMudou":null', '"oQueMudou":"Ajustei a ordem."').replace("{i1} em {i2}", "{i2} e {i1}")))
+        const original = await runChef(input)
+        expect(original.kind).toBe("receita")
+        if (original.kind !== "receita") return
+        const result = await runChef({ ...input, tipo: "ajustar", ajuste: { receita: original.receita, texto: "Inverta a ordem." } })
+        expect(calls[1]!.prompt).toContain("Arroz soltinho")
+        expect(calls[1]!.prompt).not.toContain('"usa"')
+        expect(result).toMatchObject({ kind: "receita", tentativas: 1, receita: { passos: [{ usa: ["i2", "i1", "i3"] }] } })
     })
 
     it("recusada, volta ao chef com os motivos e aceita a correção", async () => {
@@ -80,7 +93,7 @@ describe("Agente Chef", () => {
         const result = await runChef(input)
         expect(result).toMatchObject({ kind: "receita", tentativas: 2 })
         expect(calls[1]!.prompt).toContain("Sua resposta anterior foi recusada")
-        expect(calls[1]!.prompt).toContain('cita "cebola"')
+        expect(calls[1]!.prompt).toContain("cita {i9}, que não está na lista")
     })
 
     it("aceita na segunda correção (terceira tentativa)", async () => {

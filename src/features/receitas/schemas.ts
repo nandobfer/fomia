@@ -130,8 +130,6 @@ export const chefIngredientSchema = z
 export const chefStepSchema = z.object({
     numero: z.number().int().min(1),
     texto: z.string().trim().min(1).max(1000),
-    /** Opcional: os ingredientes do passo vêm das referências `{iN}` do texto; se vier, precisa bater com elas. */
-    usa: z.array(z.string().trim().min(1).max(20)).max(60).default([]),
 })
 export const chefAnswerSchema = z.object({
     titulo: z.string().trim().min(1).max(120),

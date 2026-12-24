@@ -5,9 +5,7 @@ import type { PantryUsageLevel } from "./constants"
 import { isExpired } from "./expiry"
 import { chefAnswerSchema, type ChefAnswer } from "./schemas"
 import type { RecipeContent, RecipeIngredient } from "./types"
-import { derivedConsumption, renderStepText, sameProduct, stepRefs, stripStepRefs } from "./ingredient-match"
-import { preparationProblems, stripUtensilPhrases, unknownPreparationWords } from "./preparation-lexicon"
-import { isTermCovered, mentionedTerms, wordsOf } from "./vocabulary"
+import { derivedConsumption, renderStepText, sameProduct, stepRefs } from "./ingredient-match"
 
 /**
  * Validação da resposta do Agente Chef (módulo PURO), antes de gravar ou exibir. Devolve a receita pronta para gravar
@@ -15,15 +13,12 @@ import { isTermCovered, mentionedTerms, wordsOf } from "./vocabulary"
  *
  * 1. formato (Zod): medida legível e quantidade positiva (só "a gosto" dispensa o número);
  * 2. ids de ingrediente únicos e passos numerados 1..n;
- * 3. o preparo cita ingrediente só pela referência `{iN}` da lista (o `usa` sai delas e, se vier, precisa bater), e
- *    todo ingrediente da lista é usado em algum passo;
- * 4. ingrediente do vocabulário escrito por extenso no texto é recusado (fora da lista, ou sem a referência), e o resto
- *    do texto livre só pode ter palavras de preparo (`preparation-lexicon.ts`): qualquer outra palavra é recusada;
- * 5. básicos viram origem "básico" (e só eles podem ser básicos);
- * 6. origem despensa: vínculo existente com o mesmo produto, item disponível (com quantidade e não vencido), consumo
+ * 3. as referências do preparo identificam ingredientes da lista e todo ingrediente é citado. O restante do texto é livre;
+ * 4. básicos viram origem "básico" (e só eles podem ser básicos);
+ * 5. origem despensa: vínculo existente com o mesmo produto, item disponível (com quantidade e não vencido), consumo
  *    > 0 — derivado da quantidade exibida quando a conversão é direta — e a soma dentro do disponível;
- * 7. posição 1 do slider: nada para comprar;
- * 8. na criação, as porções pedidas; no ajuste, o resumo "o que mudou".
+ * 6. posição 1 do slider: nada para comprar;
+ * 7. na criação, as porções pedidas; no ajuste, o resumo "o que mudou".
  */
 
 /** Item da despensa como o chef vê (`ref` curta `D1…Dn`). */
@@ -77,25 +72,21 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         if (step.numero !== index + 1) problemas.push(`Os passos precisam estar numerados em ordem, de 1 a ${answer.passos.length} (o ${index + 1}º veio com o número ${step.numero}).`)
     })
 
-    // 3. Referências `{iN}` do preparo (a única forma de citar ingrediente), `usa` coerente com elas e ingredientes sem uso.
+    // 3. Só as referências do texto determinam o `usa` de cada passo, na ordem da primeira menção.
     const used = new Set<string>()
-    const stepUses = new Map<number, string[]>()
-    for (const step of answer.passos) {
-        const refs = [...new Set(stepRefs(step.texto))]
-        for (const id of refs) {
+    const passos = answer.passos.map((step) => {
+        const usa = [...new Set(stepRefs(step.texto))]
+        for (const id of usa) {
             if (!ids.has(id)) problemas.push(`O passo ${step.numero} cita {${id}}, que não está na lista de ingredientes.`)
             used.add(id)
         }
-        const declared = [...new Set(step.usa)]
-        if (declared.length && (declared.length !== refs.length || declared.some((id) => !refs.includes(id))))
-            problemas.push(`O passo ${step.numero} declara em "usa" [${declared.join(", ")}], mas o texto cita [${refs.join(", ")}]. Cite no texto, com {iN}, exatamente os ingredientes que o passo usa.`)
-        stepUses.set(step.numero, refs)
-    }
+        return { ...step, usa }
+    })
     for (const ingredient of answer.ingredientes) {
-        if (!used.has(ingredient.id)) problemas.push(`O ingrediente "${ingredient.nome}" está na lista mas não é usado em nenhum passo; use-o no preparo ou tire-o da lista.`)
+        if (!used.has(ingredient.id)) problemas.push(`O ingrediente "${ingredient.nome}" está na lista mas não é usado em nenhum passo; cite {${ingredient.id}} no preparo ou tire-o da lista.`)
     }
 
-    // 5 e 6. Origem de cada ingrediente.
+    // 4 a 6. Origem de cada ingrediente, estoque e compras.
     const consumo = new Map<string, number>()
     const ingredientes: RecipeIngredient[] = []
     for (const ingredient of answer.ingredientes) {
@@ -143,30 +134,7 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
         if (total > entry.quantidade + EPSILON) problemas.push(`O consumo de ${ref} (${entry.nome}) soma ${roundQuantity(total)} embalagem(ns), mas só há ${entry.quantidade}. Use no máximo o disponível${ctx.slider === 1 ? "" : " e coloque o excedente como \"comprar\""}.`)
     }
 
-    // 4. Ingrediente escrito por extenso no preparo (fora das referências): fora da lista, ou sem a referência `{iN}`.
-    const names = answer.ingredientes.flatMap((ingredient) => {
-        const entry = ingredient.ref ? byRef.get(ingredient.ref.toUpperCase()) : undefined
-        return entry ? [ingredient.nome, entry.nome] : [ingredient.nome]
-    })
-    const preparations: { numero: number; texto: string; skip: ReadonlySet<string> }[] = []
-    for (const step of answer.passos) {
-        const free = stripUtensilPhrases(stripStepRefs(step.texto))
-        const terms = mentionedTerms(free)
-        for (const term of terms) {
-            if (!isTermCovered(term, names)) problemas.push(`O passo ${step.numero} cita "${term}", que não está na lista de ingredientes. Inclua-o na lista (com quantidade e origem) ou tire-o do preparo.`)
-            else problemas.push(`O passo ${step.numero} escreve "${term}" por extenso; cite os ingredientes no texto só pela referência {iN} da lista.`)
-        }
-        // 4b. O resto do texto livre só pode ter palavras de preparo: um ingrediente fora do vocabulário ("queijo ralado",
-        // "wasabi") também é barrado. As palavras dos termos já apontados acima não se repetem.
-        const reported = new Set(terms.flatMap((term) => wordsOf(term)))
-        for (const word of unknownPreparationWords(free).filter((item) => !reported.has(item)))
-            problemas.push(`O passo ${step.numero} usa a palavra "${word}", que não é de preparo. Se for ingrediente, inclua-o na lista e cite-o por {iN}; senão, reescreva o passo só com verbos, utensílios, tempo, temperatura e ponto.`)
-        preparations.push({ numero: step.numero, texto: step.texto, skip: reported })
-    }
-    // 4c. Preparações que também são insumo (caldo, molho, massa...): só valem produzidas na própria receita.
-    problemas.push(...preparationProblems(preparations))
-
-    // 8. Porções e "o que mudou".
+    // 7. Porções e "o que mudou".
     if (ctx.tipo === "criar" && answer.porcoes !== ctx.porcoes) problemas.push(`A receita precisa render ${ctx.porcoes} porções (veio com ${answer.porcoes}).`)
     if (ctx.tipo === "ajustar" && !answer.oQueMudou) problemas.push(`Explique em "oQueMudou" o que mudou em relação à receita anterior.`)
 
@@ -181,7 +149,7 @@ export function validateChefAnswer(raw: unknown, ctx: ValidationContext): Valida
             porcoes: answer.porcoes,
             tempoPreparoMin: answer.tempoPreparoMin,
             ingredientes,
-            passos: answer.passos.map((step) => ({ numero: step.numero, texto: renderStepText(step.texto, nameById), usa: stepUses.get(step.numero) ?? [] })),
+            passos: passos.map((step) => ({ ...step, texto: renderStepText(step.texto, nameById) })),
         },
     }
 }

@@ -71,27 +71,33 @@ describe("validação da resposta do chef", () => {
         expect(validateChefAnswer(answer(), ctx()).ok).toBe(true)
     })
 
-    it("recusa ingrediente escrito por extenso no preparo: fora da lista (cebola, água, pistache) ou sem a referência", () => {
-        const semAgua = answer({
-            ingredientes: answer().ingredientes.filter((row) => row.id !== "i4"),
+    it("aceita o preparo do Chester e desconta só o item da despensa, mesmo com referências repetidas", () => {
+        const despensa: ChefPantryEntry[] = [{ ref: "D1", itemId: "ave", nome: "Chester", quantidade: 1, embalagem: "unidade", conteudoValor: null, conteudoUnidade: null, validade: null }]
+        const raw = answer({
+            titulo: "Chester de Natal",
+            ingredientes: [
+                { id: "i1", nome: "Chester", quantidade: 1, medida: "unidade", origem: "despensa", ref: "D1", consumoEmbalagens: 1 },
+                { id: "i2", nome: "Manteiga", quantidade: 100, medida: "g", origem: "comprar" },
+            ],
             passos: [
-                { numero: 1, texto: "Refogue a cebola e tempere {i2} com {i3}.", usa: ["i2", "i3"] },
-                { numero: 2, texto: "Junte {i1}, cubra com água e finalize com pistache.", usa: ["i1"] },
+                { numero: 1, texto: "Retire o {i1} da embalagem, seque a pele e esfregue a {i2} sobre o {i1}.", usa: ["i9"] },
+                { numero: 2, texto: "Asse e regue com o caldo que se formou na assadeira. Reduza esse caldo para fazer o molho." },
             ],
         })
-        const list = problems(semAgua)
-        expect(list.some((text) => text.includes('passo 1 cita "cebola"'))).toBe(true)
-        expect(list.some((text) => text.includes('passo 2 cita "agua"'))).toBe(true)
-        expect(list.some((text) => text.includes('passo 2 cita "pistache"'))).toBe(true)
-
-        const porExtenso = answer({ passos: [{ numero: 1, texto: "Tempere o frango com {i3}.", usa: ["i3"] }, answer().passos[1]] })
-        expect(problems(porExtenso).some((text) => text.includes('escreve "frango" por extenso'))).toBe(true)
+        const result = validateChefAnswer(raw, ctx({ despensa, slider: 4 }))
+        expect(result.ok).toBe(true)
+        if (!result.ok) return
+        expect(result.receita.passos).toEqual([
+            { numero: 1, texto: "Retire o chester da embalagem, seque a pele e esfregue a manteiga sobre o chester.", usa: ["i1", "i2"] },
+            { numero: 2, texto: raw.passos[1]!.texto, usa: [] },
+        ])
+        expect(suggestedDiscounts(result.receita)).toEqual([{ itemId: "ave", nomeItem: "Chester", ingredientes: ["Chester"], sugerido: 1 }])
     })
 
-    it("recusa referência inexistente, `usa` que contradiz o texto e ingrediente sem uso", () => {
-        const list = problems(answer({ passos: [{ numero: 1, texto: "Tempere {i2} com {i3} e {i9}." }, { numero: 2, texto: "Cozinhe com {i4}.", usa: ["i4", "i1"] }] }))
+    it("recusa referência inexistente e ingrediente sem referência, mesmo com o nome por extenso e um usa legado", () => {
+        const list = problems(answer({ passos: [{ numero: 1, texto: "Tempere {i2} com {i3} e {i9}." }, { numero: 2, texto: "Cozinhe o arroz branco com {i4}.", usa: ["i4", "i1"] }] }))
+        expect(list).toHaveLength(2)
         expect(list.some((text) => text.includes("{i9}"))).toBe(true)
-        expect(list.some((text) => text.includes('passo 2 declara em "usa"'))).toBe(true)
         expect(list.some((text) => text.includes('"Arroz branco" está na lista mas não é usado'))).toBe(true)
     })
 
@@ -129,91 +135,19 @@ describe("validação da resposta do chef", () => {
         expect(list.some((text) => text.includes('"D9" não existe'))).toBe(true)
     })
 
-    it("recusa ingrediente fora da lista e fora do vocabulário no texto livre (queijo ralado, wasabi)", () => {
-        const base = answer({ passos: [answer().passos[0], { numero: 2, texto: "Junte {i1} e {i4}, cozinhe por 20 minutos e finalize com queijo ralado e wasabi.", usa: ["i1", "i4"] }] })
-        const list = problems(base)
-        expect(list.some((text) => text.includes('passo 2 usa a palavra "queijo"'))).toBe(true)
-        expect(list.some((text) => text.includes('passo 2 usa a palavra "wasabi"'))).toBe(true)
-    })
-
-    it("preparação que também é insumo (caldo, molho): sem estar produzida na receita é recusada; produzida e citada depois, passa", () => {
-        const insumo = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e adicione caldo.", usa: ["i1", "i4"] }] })
-        expect(problems(insumo).some((text) => text.includes('passo 2 cita "caldo" como insumo'))).toBe(true)
-        const acrescentado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e junte um caldo.", usa: ["i1", "i4"] }] })
-        expect(problems(acrescentado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        const adverbio = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e junte também um caldo.", usa: ["i1", "i4"] }] })
-        expect(problems(adverbio).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        // "Vire" (despejar) um caldo pronto, numa frase sem ingrediente referenciado: é insumo.
-        const pronto = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}. Vire um caldo pronto na panela.", usa: ["i1", "i4"] }] })
-        expect(problems(pronto).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        // Gerúndio com "já pronto" na mesma frase dos ingredientes: insumo.
-        const gerundio = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}, virando um caldo já pronto na panela.", usa: ["i1", "i4"] }] })
-        expect(problems(gerundio).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        const jaPronto = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até formar um caldo já pronto.", usa: ["i1", "i4"] }] })
-        expect(problems(jaPronto).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        // "Pronto" entre vírgulas continua marcando o caldo como comprado.
-        const virgulas = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
-        expect(problems(virgulas).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        // Ponto que encerra a frase separa a formação dos ingredientes: insumo.
-        const outraFrase = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4}. Deixe até formar um caldo.", usa: ["i1", "i4"] }] })
-        expect(problems(outraFrase).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        const semProduzir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} e regue com o molho.", usa: ["i1", "i4"] }] })
-        expect(problems(semProduzir).some((text) => text.includes('cita "molho" como insumo'))).toBe(true)
-
-        const produzido = answer({
+    it("não transforma palavras do preparo em ingredientes nem em compras no ajuste", () => {
+        const raw = answer({
             passos: [
-                // Duração decimal: o ponto entre algarismos não separa a frase.
-                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} por 12.5 minutos até formar um caldo.", usa: ["i2", "i4", "i3"] },
-                { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
+                { numero: 1, texto: "Pique o {i2} no sentido contrário das fibras, tempere com {i3} e sele até formar uma crosta." },
+                { numero: 2, texto: "Junte a {i4} e o {i1}. Cozinhe até o líquido evaporar. Sirva sem cebola ou wasabi." },
             ],
+            oQueMudou: "Ajustei o corte e o ponto do frango.",
         })
-        expect(problems(produzido)).toEqual([])
-        // Transformação legítima: "bata {i1} com {i2} até virar uma massa".
-        const massa = answer({
-            passos: [
-                { numero: 1, texto: "Bata {i1} com {i4} até virar uma massa.", usa: ["i1", "i4"] },
-                { numero: 2, texto: "Tempere {i2} com {i3} e cubra com a massa.", usa: ["i2", "i3"] },
-            ],
-        })
-        expect(problems(massa)).toEqual([])
-    })
-
-    it("cada formação anunciada no prompt passa na validação completa (até formar, até virar, até obter; com 'até ficar pronto')", () => {
-        for (const verbo of ["formar", "virar", "obter"]) {
-            const base = answer({
-                passos: [
-                    { numero: 1, texto: `Cozinhe {i2} em {i4} com {i3} até ${verbo} um caldo, até ficar pronto.`, usa: ["i2", "i4", "i3"] },
-                    { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
-                ],
-            })
-            expect({ verbo, problemas: problems(base) }).toEqual({ verbo, problemas: [] })
-        }
-    })
-
-    it("'pronto' como ponto do preparo numa ação posterior passa; como qualificativo do caldo, entre vírgulas, é insumo", () => {
-        const ponto = answer({
-            passos: [
-                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} até formar um caldo, reserve e use quando estiver pronto.", usa: ["i2", "i4", "i3"] },
-                { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
-            ],
-        })
-        expect(problems(ponto)).toEqual([])
-        const servir = answer({
-            passos: [
-                { numero: 1, texto: "Cozinhe {i2} em {i4} com {i3} até formar um caldo, imediatamente pronto para servir.", usa: ["i2", "i4", "i3"] },
-                { numero: 2, texto: "Junte {i1} ao caldo e cozinhe por 20 minutos.", usa: ["i1"] },
-            ],
-        })
-        expect(problems(servir)).toEqual([])
-        const jarra = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo já pronto para usar da jarra na panela.", usa: ["i1", "i4"] }] })
-        expect(problems(jarra).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        const jaServir = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo já pronto para servir.", usa: ["i1", "i4"] }] })
-        expect(problems(jaServir).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        const comprado = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
-        expect(problems(comprado).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
-        // Advérbio de intensidade entre o caldo e o "pronto" não esconde o insumo.
-        const intensidade = answer({ passos: [answer().passos[0], { numero: 2, texto: "Cozinhe {i1} com {i4} até virar um caldo, completamente pronto, da jarra na panela.", usa: ["i1", "i4"] }] })
-        expect(problems(intensidade).some((text) => text.includes('cita "caldo" como insumo'))).toBe(true)
+        const result = validateChefAnswer(raw, ctx({ tipo: "ajustar" }))
+        expect(result.ok).toBe(true)
+        if (!result.ok) return
+        expect(result.receita.ingredientes.map((item) => item.id)).toEqual(["i1", "i2", "i3", "i4"])
+        expect(result.receita.passos.map((step) => step.usa)).toEqual([["i2", "i3"], ["i4", "i1"]])
     })
 
     it("o texto livre de preparo comum passa (verbos, utensílios, tempo, temperatura e ponto)", () => {
