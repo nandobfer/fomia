@@ -1,6 +1,7 @@
 import { ok } from "@/lib/api/responses"
 import { parseBody } from "@/lib/api/route"
 import { withAuthRoute } from "@/lib/auth/route"
+import { measureOperation } from "@/lib/observability/operations"
 import { concludeDeparaSchema } from "@/features/despensa/schemas"
 import { concludeDepara } from "@/features/despensa/server/depara"
 
@@ -16,7 +17,7 @@ export const POST = withAuthRoute(
     async ({ req, auth }) => {
         const body = await parseBody(req, concludeDeparaSchema)
         if (!body.ok) return body.response
-        return ok(await concludeDepara(auth.userId, body.data))
+        return ok(await measureOperation("receipt_save", () => concludeDepara(auth.userId, body.data)))
     },
     { permission: "pantry.use" },
 )

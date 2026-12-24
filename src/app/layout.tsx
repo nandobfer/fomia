@@ -5,6 +5,8 @@ import { resolveThemeMode, THEME_MODE_STORAGE_KEY, themeModeAttributes, themeMod
 import "./globals.css"
 import { cn } from "@/lib/utils"
 import { APP_NAME } from "@/lib/app"
+import { isProductionInstance } from "@/lib/instance"
+import { UmamiNavigation } from "@/lib/observability/UmamiNavigation"
 import { QueryProvider } from "@/lib/react-query/QueryProvider"
 import { PusherConfigBridge } from "@/lib/pusher/PusherConfigBridge"
 import { getPusherClientConfig } from "@/lib/pusher/public-config"
@@ -37,6 +39,7 @@ export async function generateMetadata(): Promise<Metadata> {
     return {
         title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
         description: PWA_DESCRIPTION,
+        referrer: "same-origin",
         applicationName: PWA_NAME,
         icons: { icon: icons.icon, apple: icons.apple },
         // App instalável no iOS (FOM-9): tela cheia, barra de status preta e o conteúdo começando abaixo dela.
@@ -69,6 +72,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
             </head>
             <body className={cn("min-h-screen bg-background font-sans antialiased", inter.variable)}>
                 <PusherConfigBridge config={pusherConfig} />
+                {isProductionInstance() && <UmamiNavigation />}
                 <ServiceWorkerRegistrar version={pwaVersionStamp(theme)} build={appBuildId()} />
                 <ThemeColorSync colors={pwaThemeColors(theme.primaria)} />
                 <AuthSessionProvider session={session}>

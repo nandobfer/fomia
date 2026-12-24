@@ -11,6 +11,11 @@
  */
 export async function register() {
     if (process.env.NEXT_RUNTIME === "nodejs") {
+        const { isProductionInstance } = await import("@/lib/instance")
+        if (isProductionInstance()) {
+            const { startMetricsServer } = await import("@/lib/observability/prometheus")
+            startMetricsServer()
+        }
         // Central de integrações (`@nandobfer/integracoes`): o runtime do app é configurado no import.
         const { startCronScheduler } = await import("@/lib/integrations/scheduler")
         startCronScheduler()

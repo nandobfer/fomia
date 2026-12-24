@@ -1,6 +1,7 @@
 import { ok } from "@/lib/api/responses"
 import { parseBody } from "@/lib/api/route"
 import { withAuthRoute } from "@/lib/auth/route"
+import { measureOperation } from "@/lib/observability/operations"
 import { cookSchema } from "@/features/receitas/schemas"
 import { cookRecipe, getCookReview } from "@/features/receitas/server/cooking"
 
@@ -15,7 +16,7 @@ export const POST = withAuthRoute<{ id: string }>(
     async ({ req, params, auth }) => {
         const body = await parseBody(req, cookSchema)
         if (!body.ok) return body.response
-        return ok(await cookRecipe(auth.userId, params.id, body.data))
+        return ok(await measureOperation("recipe_cook", () => cookRecipe(auth.userId, params.id, body.data)))
     },
     { permission: "recipes.use" },
 )

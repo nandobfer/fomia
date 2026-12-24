@@ -5,6 +5,7 @@ import axios, { type AxiosProgressEvent } from "axios"
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { api, apiErrorMessage, unwrapApi } from "@/lib/api"
+import { trackProductEvent } from "@/lib/observability/umami"
 import { userChannel } from "@/lib/pusher/channel-names"
 import { acquireChannel, isPusherClientAvailable, releaseChannel } from "@/lib/pusher/client"
 import type { ApiResponse } from "@/lib/types/api"
@@ -331,7 +332,10 @@ export function useReadPantrySubmission() {
         /** `id`/`revisao`: o envio que a tela mostrava (nulos sem envio); mudou em outra aba, o servidor responde 409. */
         mutationFn: async (input: { texto: string; id: string | null; revisao: number | null }) => unwrapApi((await api.post<ApiResponse<PantrySubmissionDto>>("/despensa/envio/ler", input)).data),
         onMutate: () => markSent(queryClient),
-        onSuccess: (data, _input, sent) => setSubmission(queryClient, data, sent),
+        onSuccess: (data, _input, sent) => {
+            trackProductEvent("despensa-leitura-solicitada")
+            setSubmission(queryClient, data, sent)
+        },
         onError: (error) => {
             toast.error(apiErrorMessage(error, "Não foi possível enviar para leitura."))
             void queryClient.invalidateQueries({ queryKey: pantryKeys.availability })
@@ -366,6 +370,7 @@ export function useSavePantryReview(options: { successToast?: (result: PantrySav
         mutationFn: async (input: SubmissionRef & { itens: ReviewItem[] }) => unwrapApi((await api.post<ApiResponse<PantrySaveResultDto>>("/despensa/envio/salvar", input)).data),
         onMutate: () => markSent(queryClient),
         onSuccess: (result, input, sent) => {
+            trackProductEvent("despensa-conferencia-salva")
             setSubmission(queryClient, null, sent)
             toast.success(options.successToast ? options.successToast(result, input.itens) : defaultSaveToast(result))
             if (result.fotosDescartadas) toast.warning(droppedPhotosMessage(result.fotosDescartadas))
@@ -421,6 +426,7 @@ export function useConcludeDepara() {
         mutationFn: async (input: ConcludeDeparaInput) => unwrapApi((await api.post<ApiResponse<PantryDeparaResultDto>>("/despensa/envio/depara/concluir", input)).data),
         onMutate: () => markSent(queryClient),
         onSuccess: (result, _input, sent) => {
+            trackProductEvent("despensa-nota-concluida")
             setSubmission(queryClient, null, sent)
             toast.success(deparaSaveToast(result))
             if (result.fotosDescartadas) toast.warning(droppedPhotosMessage(result.fotosDescartadas))
